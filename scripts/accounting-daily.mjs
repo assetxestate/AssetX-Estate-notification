@@ -88,7 +88,10 @@ if (command === 'check') {
   const changed = newInMonthFolders(lastRun()).length
   console.log(`ดึงใหม่ ${pulled} · รอในกล่อง ${waiting} · ไฟล์ใหม่ในโฟลเดอร์เดือน ${changed}`)
   // ตั้ง exitCode แล้วปล่อยให้จบเอง: process.exit ขณะการเชื่อมต่อยังปิดไม่เสร็จทำให้ Node บน Windows ล้ม
-  process.exitCode = waiting || changed ? 10 : 0
+  // --quick (งานเฝ้ากล่องทุกนาที): เรียก Claude เฉพาะเมื่อเพิ่งดึงไฟล์ใหม่ลงมา — ไฟล์ที่ค้างในกล่องจากรอบก่อนไม่นับ
+  // ไม่งั้นไฟล์ที่จัดไม่ได้จะปลุก Claude ซ้ำทุกนาที · ของค้างและไฟล์ที่วางเองในโฟลเดอร์เดือนเป็นหน้าที่ของรอบ 08:30 น.
+  const quick = process.argv.includes('--quick')
+  process.exitCode = (quick ? pulled : waiting || changed) ? 10 : 0
 } else if (command === 'scan') {
   const since = lastRun()
   console.log(`รอบที่แล้ว: ${since ? new Date(since).toISOString() : 'ยังไม่เคยรัน'}`)
