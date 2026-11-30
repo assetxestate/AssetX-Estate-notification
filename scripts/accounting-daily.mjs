@@ -9,7 +9,9 @@
 //                              คัดลอกไฟล์จากกล่องเข้าโฟลเดอร์รายการ (ต้องมีอยู่แล้ว · ไม่เขียนทับ) แล้วย้ายต้นฉบับไป กล่องรับเอกสาร/จัดแล้ว
 //                              โฟลเดอร์ปลายทางเขียนต่อจาก "รายการค่าใช้จ่าย และการชำระเงิน" เช่น "ปี 2569/เดือน 11/ค่าเช่าอาคาร(ชำระเงินแล้ว)"
 //   hold <ไฟล์ในกล่อง>         ย้ายไฟล์ที่ซ้ำหรือไม่ใช่เอกสารบัญชีไป กล่องรับเอกสาร/ไม่ได้จัด (ไม่ลบ)
-//   report <ไฟล์ข้อความ>       ส่งสรุปเข้าห้องบอทเทเลแกรม (ห้ามชื่อลูกค้า ยอดเงิน เลขบัญชี)
+//   landlord-receipt <โฟลเดอร์รายการ> <rent|utility> <วันที่จ่าย> <ยอดในสลิป> [<ค่าน้ำ> <ค่าไฟ>]
+//                              ออกใบเสร็จรับเงินของผู้ให้เช่าเมื่อสลิปตรงกับใบแจ้งหนี้ในโฟลเดอร์ (ตรวจยอดกับ PDF ทั้งสองใบ · ไม่ออกซ้ำ)
+//   report <ไฟล์ข้อความ>     ส่งสรุปเข้าห้องบอทเทเลแกรม (ห้ามชื่อลูกค้า ยอดเงิน เลขบัญชี)
 //   done                       จดเวลารอบนี้ (ใช้เทียบของใหม่ในรอบถัดไป)
 //
 // เอกสารบัญชีทั้งหมดอยู่นอกรีโป · สถานะของงานนี้อยู่ใน .local/accounting/ (ไม่ขึ้น git)
@@ -137,6 +139,70 @@ if (command === 'check') {
   fs.mkdirSync(holdDir, { recursive: true })
   fs.renameSync(src, path.join(holdDir, path.basename(src)))
   console.log(`ย้ายไป ไม่ได้จัด: ${path.basename(src)}`)
+} else if (command === 'landlord-receipt') {
+  // ออกใบเสร็จรับเงินของผู้ให้เช่าเมื่อสลิปตรงกับใบแจ้งหนี้ (เจ้าของสั่ง 30 พ.ย. 2569) — เอกสารชนิดเดียวที่งานไม่มีคนดูสร้างได้
+  // ตัวเลขทุกตัวถูกตรวจกับใบแจ้งหนี้ในโฟลเดอร์และกับใบเสร็จที่ได้ ก่อนวางไฟล์ · ไม่เขียนทับ · ไม่ผ่านด่านไหน = ไม่ออก
+  const [, , , destRel, kind, pay, slipTotal, water, electric] = process.argv
+  const usage = 'ใช้: landlord-receipt <โฟลเดอร์รายการ> <rent|utility> <วันที่จ่าย YYYY-MM-DD> <ยอดในสลิป> [<ค่าน้ำ> <ค่าไฟ>]'
+  if (!destRel || !['rent', 'utility'].includes(kind) || !/^\d{4}-\d{2}-\d{2}$/.test(pay || '') || !slipTotal) fail(usage)
+  const cents = (v) => (/^\d+(\.\d{1,2})?$/.test(String(v || '')) ? Math.round(Number(v) * 100) : NaN)
+  const money = (c) => (c / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+  const total = cents(slipTotal)
+  if (!(total > 0)) fail('ยอดในสลิปต้องเป็นตัวเลข เช่น 10255.73')
+  if (kind === 'utility') {
+    if (!(cents(water) > 0) || !(cents(electric) > 0)) fail(usage)
+    if (cents(water) + cents(electric) !== total) fail('ค่าน้ำ + ค่าไฟ ไม่เท่ากับยอดในสลิป ไม่ออกใบเสร็จ')
+  }
+  const destDir = path.resolve(expenseRoot, destRel)
+  if (!inside(expenseRoot, destDir) || !fs.existsSync(destDir) || !fs.statSync(destDir).isDirectory()) fail(`ไม่มีโฟลเดอร์รายการนี้: ${destRel}`)
+  if (!monthFolders().some((m) => inside(path.join(expenseRoot, m), destDir))) fail('ออกได้เฉพาะรายการของเดือนนี้หรือเดือนก่อน')
+  const suffix = kind === 'rent' ? '0001' : '0002'
+  const names = fs.readdirSync(destDir)
+  const invoice = names.find((n) => new RegExp(`^INV\\d{6}${suffix}_.*\\.pdf$`, 'i').test(n))
+  if (!invoice) fail('ไม่มีใบแจ้งหนี้ที่ออกจากเครื่องมือในโฟลเดอร์นี้ ไม่ออกใบเสร็จ')
+  const ym = invoice.slice(3, 9)
+  if (names.some((n) => /^RE\d{10}/i.test(n) || n.startsWith('ใบเสร็จรับเงิน'))) fail('โฟลเดอร์นี้มีใบเสร็จรับเงินอยู่แล้ว ไม่ออกซ้ำ')
+  const payAt = Date.parse(`${pay}T00:00:00+07:00`)
+  const monthStart = Date.parse(`${ym.slice(0, 4)}-${ym.slice(4)}-01T00:00:00+07:00`)
+  if (!(payAt >= monthStart) || payAt > Date.now() || payAt - monthStart > 62 * 86400000) fail('วันที่จ่ายไม่อยู่ในช่วงของใบแจ้งหนี้นี้')
+  const { execFileSync } = await import('node:child_process')
+  const os = await import('node:os')
+  const pdfText = (file) => execFileSync('python', ['-I', '-c',
+    'import sys,pypdf;sys.stdout.buffer.write(" ".join((p.extract_text() or "") for p in pypdf.PdfReader(sys.argv[1]).pages).encode("utf-8"))', file],
+    { encoding: 'utf8', timeout: 60000 })
+  const mustShow = [money(total), ...(kind === 'utility' ? [money(cents(water)), money(cents(electric))] : [])]
+  const invoiceText = pdfText(path.join(destDir, invoice))
+  for (const figure of mustShow) if (!invoiceText.includes(figure)) fail('ยอดไม่ตรงกับใบแจ้งหนี้ในโฟลเดอร์ ไม่ออกใบเสร็จ')
+  const tool = path.join(accountingRoot, 'เครื่องมือบัญชี', 'make-landlord-docs.cjs')
+  if (!fs.existsSync(tool)) fail('ไม่พบเครื่องมือออกเอกสารผู้ให้เช่า')
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'assetx-landlord-'))
+  try {
+    const toolArgs = [tool, '--month', `${ym.slice(0, 4)}-${ym.slice(4)}`, '--out', tmp]
+    if (kind === 'rent') toolArgs.push('--rent-pay', pay)
+    else toolArgs.push('--water', (cents(water) / 100).toFixed(2), '--electric', (cents(electric) / 100).toFixed(2), '--utility-pay', pay)
+    execFileSync(process.execPath, toolArgs, { stdio: 'ignore', timeout: 120000 })
+    const made = fs.readdirSync(tmp).find((n) => n.startsWith(`RE${ym}${suffix}_`) && n.endsWith('.pdf'))
+    if (!made) fail('เครื่องมือไม่ได้สร้างใบเสร็จ')
+    const receiptText = pdfText(path.join(tmp, made))
+    if (!receiptText.includes(invoice.slice(0, 13)) || mustShow.some((figure) => !receiptText.includes(figure))) fail('ใบเสร็จที่ได้ไม่ตรงกับใบแจ้งหนี้หรือยอดในสลิป ไม่วางไฟล์')
+    const [d, m, y] = [pay.slice(8), pay.slice(5, 7), pay.slice(0, 4)]
+    if (!receiptText.includes(`${d}/${m}/${y}`)) fail('วันที่บนใบเสร็จไม่ตรงกับวันที่จ่าย ไม่วางไฟล์')
+    fs.copyFileSync(path.join(tmp, made), path.join(destDir, made), fs.constants.COPYFILE_EXCL)
+    console.log(`ออกใบเสร็จรับเงินแล้ว: ${made} (ยังต้องพิมพ์ ให้ผู้ให้เช่าเซ็น และสแกน)`)
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true })
+  }
+  // สลิปมาแล้ว = จ่ายแล้ว: เปลี่ยนคำต่อท้ายชื่อโฟลเดอร์ · เปลี่ยนไม่ได้ (มีไฟล์เปิดค้าง) ก็ไม่เป็นไร แจ้งไว้เฉย ๆ
+  if (path.basename(destDir).endsWith('(รอชำระเงิน)')) {
+    const renamed = destDir.replace(/\(รอชำระเงิน\)$/, '(ชำระเงินแล้ว)')
+    try {
+      if (fs.existsSync(renamed)) throw new Error('มีโฟลเดอร์ชื่อนี้อยู่แล้ว')
+      fs.renameSync(destDir, renamed)
+      console.log(`เปลี่ยนชื่อโฟลเดอร์เป็น: ${path.basename(renamed)}`)
+    } catch (error) {
+      console.log(`ยังเปลี่ยนชื่อโฟลเดอร์ไม่ได้: ${String(error?.message || error).slice(0, 80)}`)
+    }
+  }
 } else if (command === 'report') {
   const file = process.argv[3]
   if (!file) fail('ใช้: report <ไฟล์ข้อความ>')
@@ -156,5 +222,5 @@ if (command === 'check') {
   fs.writeFileSync(stateFile, JSON.stringify({ at: new Date().toISOString() }))
   console.log('จดเวลารอบนี้แล้ว')
 } else {
-  fail('คำสั่งที่ใช้ได้: check · scan · file · hold · report · done')
+  fail('คำสั่งที่ใช้ได้: check · scan · file · hold · landlord-receipt · report · done')
 }
