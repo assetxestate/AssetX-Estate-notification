@@ -33,6 +33,8 @@ import BrandProfiles from './components/BrandProfiles.jsx'
 import { assignSeries, findSeries, repeatedEpisode, seriesEpisodes, seriesList } from './lib/marketingSeries.js'
 import { brandList, brandProfile, brandWarnings, cleanBrandId, effectiveBrand, saveBrandSettings } from './lib/marketingBrands.js'
 import { approveContent, attachBrief, checkGate, gatePayload, getProofFlags, storeReviewer, storedReviewer } from './lib/marketingProofApi.js'
+import ContentCalendar from './components/ContentCalendar.jsx'
+import contentPlan from '../research/content_plan.json'
 
 const STORAGE_KEY = 'assetx_marketing_workspace_v5'
 
@@ -2939,7 +2941,15 @@ export default function MarketingPage({ onBack }) {
             loading={syncState.state === 'loading'}
           />
         )}
-        {view === 'calendar' && <CalendarView posts={approvedDrafts} onQueue={() => setView('queue')} />}
+        {view === 'calendar' && (
+          <ContentCalendar
+            posts={workspace.posts}
+            mediaAssets={workspace.mediaAssets}
+            plan={contentPlan}
+            onQueue={() => setView('queue')}
+            onOpenPost={(id) => { const post = workspace.posts.find((item) => item.id === id); if (post) openContent(post) }}
+          />
+        )}
         {view === 'metrics' && (
           <MetricsView
             metrics={workspace.metrics || []}
@@ -4340,44 +4350,6 @@ function LibraryView({
   )
 }
 
-function CalendarView({ posts = [], onQueue }) {
-  const [monthOffset, setMonthOffset] = useState(0)
-  const today = new Date()
-  const month = new Date(today.getFullYear(), today.getMonth() + monthOffset, 1)
-  const days = Array.from({ length: new Date(month.getFullYear(), month.getMonth() + 1, 0).getDate() }, (_, index) => index + 1)
-  const unscheduled = posts.filter((post) => post.status === 'approved' && !post.scheduledAt).length
-  const postsByDay = posts.reduce((acc, post) => {
-    const rawDate = post.status === 'posted' ? (post.postedAt || post.scheduledAt || '') : (post.scheduledAt || '')
-    const date = rawDate ? new Date(rawDate) : null
-    if (!date || Number.isNaN(date.getTime()) || date.getFullYear() !== month.getFullYear() || date.getMonth() !== month.getMonth()) return acc
-    const day = date.getDate()
-    acc[day] = [...(acc[day] || []), post]
-    return acc
-  }, {})
-  return (
-    <section className="mx-content">
-      <div className="mx-page-head">
-        <div><div className="mx-kicker">โพสต์ · ปฏิทิน</div><h1>{new Intl.DateTimeFormat('th-TH', { month: 'long', year: 'numeric' }).format(month)}</h1></div>
-        <div className="mx-row-actions"><button className="mx-secondary" onClick={() => setMonthOffset(monthOffset - 1)}>เดือนก่อน</button><button className="mx-secondary" onClick={() => setMonthOffset(0)}>เดือนนี้</button><button className="mx-secondary" onClick={() => setMonthOffset(monthOffset + 1)}>เดือนถัดไป</button></div>
-      </div>
-      {unscheduled > 0 && <div className="mx-calendar-unscheduled">อนุมัติแล้วแต่ยังไม่ตั้งเวลา {unscheduled} โพสต์ <button className="mx-secondary" onClick={onQueue}>ไปตั้งเวลาในรายการ</button></div>}
-      {Object.keys(postsByDay).length === 0 && <div className="mx-calendar-unscheduled">ไม่มีโพสต์ที่ตั้งเวลาหรือโพสต์แล้วในเดือนนี้</div>}
-      <div className="mx-calendar">
-        {['อา', 'จ', 'อ', 'พ', 'พฤ', 'ศ', 'ส'].map((day) => <div className="mx-weekday" key={day}>{day}</div>)}
-        {Array.from({ length: month.getDay() }, (_, index) => <div className="mx-day-empty" key={`blank-${index}`} />)}
-        {days.map((day) => (
-          <div className={`mx-day ${postsByDay[day]?.length ? 'has' : ''} ${monthOffset === 0 && day === today.getDate() ? 'today' : ''}`} key={day} aria-current={monthOffset === 0 && day === today.getDate() ? 'date' : undefined}>
-            <strong>{day}{monthOffset === 0 && day === today.getDate() ? ' · วันนี้' : ''}</strong>
-            {postsByDay[day]?.map((post) => (
-              <div className="mx-calendar-item" key={post.id}><strong>{titleWithNo(post)}</strong><span>{channelLabel(post.channel)} · {post.status === 'posted' ? statusLabels.posted : post.facebookPostId ? queueStateLabels.platformScheduled : queueStateLabels.upcoming}</span></div>
-            ))}
-          </div>
-        ))}
-      </div>
-    </section>
-  )
-}
-
 function MetricsView({ metrics: allMetrics, form, onFormChange, onAdd, onDelete, performance = null }) {
   // ช่วงเวลา: null = ทั้งหมด · ตัวเลข = วันย้อนหลัง (กรองจาก createdAt ของแต่ละรายการ)
   const [rangeDays, setRangeDays] = useState(null)
@@ -4702,6 +4674,7 @@ const styles = `
     --mx-cyan: #0891b2; --mx-sky: #0e7490; --mx-blue: #1d4ed8; --mx-violet: #6d28d9; --mx-coral: #e8603c;
     --mx-accent-ink: #0b5e73; --mx-tint: rgba(8,145,178,.08); --mx-tint-2: rgba(8,145,178,.14);
     --mx-ok: #16a34a; --mx-ok-ink: #166534; --mx-warn: #d97706; --mx-warn-ink: #92400e; --mx-err: #e11d48; --mx-err-soft: #be123c;
+    --mx-ok-tint: rgba(22,163,74,.10); --mx-warn-tint: rgba(217,119,6,.12); --mx-violet-tint: rgba(109,40,217,.09); --mx-violet-ink: #5b21b6;
     --mx-glow: 0 0 0 1px rgba(14,116,144,.28), 0 4px 14px rgba(14,116,144,.10);
     --mx-shadow: 0 1px 2px rgba(15,31,58,.05), 0 4px 14px rgba(15,31,58,.06);
     --mx-radius: 16px;
@@ -4719,6 +4692,7 @@ const styles = `
     --mx-cyan: #42c7d8; --mx-sky: #7fe1f0; --mx-blue: #2f9fe6; --mx-violet: #7c5cff; --mx-coral: #ff8e73;
     --mx-accent-ink: #bfeef5; --mx-tint: rgba(66,199,216,.08); --mx-tint-2: rgba(66,199,216,.16);
     --mx-ok: #4ade80; --mx-ok-ink: #bbf7d0; --mx-warn: #fbbf24; --mx-warn-ink: #fde68a; --mx-err: #fb7185; --mx-err-soft: #ffd1d6;
+    --mx-ok-tint: rgba(74,222,128,.14); --mx-warn-tint: rgba(251,191,36,.14); --mx-violet-tint: rgba(124,92,255,.20); --mx-violet-ink: #d4c8ff;
     --mx-glow: 0 0 0 1px rgba(66,199,216,.35), 0 0 24px rgba(66,199,216,.22);
     --mx-shadow: 0 18px 44px rgba(2, 8, 24, .45);
     --mx-ch-offer: #5EEAD4; --mx-ch-facebook: #4C8DFF; --mx-ch-meta_ads: #4C8DFF; --mx-ch-youtube: #FF3B30; --mx-ch-tiktok: #F2F5F8; --mx-ch-instagram: #FF4F8B; --mx-ch-x: #F2F5F8;
@@ -5148,18 +5122,75 @@ const styles = `
   .mx-page summary::-webkit-details-marker { display: none; }
   .mx-empty { padding: 26px; color: var(--mx-ink-2); line-height: 1.7; }
 
-  /* ── ปฏิทิน ── */
-  .mx-calendar { display: grid; grid-template-columns: repeat(7, minmax(90px, 1fr)); gap: 8px; }
+  /* ── ปฏิทินแผนโพสต์ (src/components/ContentCalendar.jsx · 1 ธ.ค. 2569) ── */
+  .mx-calendar { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 8px; }
   .mx-calendar-unscheduled { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 16px; color: var(--mx-ink-2); font-size: 15px; }
   .mx-weekday { text-align: center; color: var(--mx-muted); font-size: 13px; font-weight: 600; }
-  .mx-day { min-height: 96px; border: 1px solid var(--mx-line); background: var(--mx-soft); border-radius: 12px; padding: 10px; display: grid; align-content: start; gap: 8px; }
+  .mx-day { min-height: 104px; min-width: 0; border: 1px solid var(--mx-line); background: var(--mx-soft); border-radius: 12px; padding: 8px; display: grid; align-content: start; gap: 6px; }
   .mx-day.has { border-color: var(--mx-line-2); background: var(--mx-tint); }
   .mx-day.today { outline: 2px solid var(--mx-cyan); outline-offset: -2px; }
   .mx-day > strong { color: var(--mx-sky); font-size: 13px; font-weight: 700; }
   .mx-day.today > strong { color: var(--mx-ink); }
-  .mx-calendar-item { border: 1px solid var(--mx-line); background: var(--mx-inset); color: var(--mx-ink-2); border-radius: 8px; padding: 6px 8px; font-size: 13px; line-height: 1.4; }
-  .mx-calendar-item strong { display: block; overflow-wrap: anywhere; color: var(--mx-ink); }
-  .mx-calendar-item span { color: var(--mx-muted); font-size: 13px; }
+  .cal-wd { display: none; }
+  .cal-summary { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
+  .cal-state-chip { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--mx-line); border-radius: 999px; padding: 3px 12px; font-size: 13px; font-weight: 500; line-height: 1.6; color: var(--mx-ink-2); background: var(--mx-soft); white-space: nowrap; }
+  .cal-state-chip strong { font-size: 15px; font-weight: 700; color: var(--mx-ink); }
+  .cal-state-chip.st-planned { border-style: dashed; border-color: var(--mx-muted); }
+  .cal-state-chip.st-draft { background: var(--mx-warn-tint); border-color: var(--mx-warn); color: var(--mx-warn-ink); }
+  .cal-state-chip.st-approved, .cal-state-chip.st-scheduled { background: var(--mx-tint-2); border-color: var(--mx-line-2); color: var(--mx-accent-ink); }
+  .cal-state-chip.st-posted { background: var(--mx-ok-tint); border-color: var(--mx-ok); color: var(--mx-ok-ink); }
+  .cal-state-chip.st-draft strong, .cal-state-chip.st-approved strong, .cal-state-chip.st-scheduled strong, .cal-state-chip.st-posted strong { color: inherit; }
+  .cal-item-wrap { display: grid; gap: 6px; min-width: 0; }
+  .mx-page .cal-item { display: grid; gap: 3px; width: 100%; min-width: 0; text-align: left; border: 1px solid var(--mx-line); border-left: 4px solid var(--mx-line-2); background: var(--mx-panel-solid); color: var(--mx-ink-2); border-radius: 8px; padding: 6px 8px; font: inherit; font-size: 13px; line-height: 1.45; cursor: pointer; }
+  .cal-item > strong { color: var(--mx-ink); font-weight: 600; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+  .mx-page .cal-item:hover, .mx-page .cal-item.open { border-color: var(--mx-cyan); box-shadow: var(--mx-glow); }
+  .mx-page .cal-item.st-planned { border-style: dashed; border-left-style: solid; border-left-color: var(--mx-muted); background: transparent; }
+  .mx-page .cal-item.st-draft { border-left-color: var(--mx-warn); }
+  .mx-page .cal-item.st-approved, .mx-page .cal-item.st-scheduled { border-left-color: var(--mx-cyan); }
+  .mx-page .cal-item.st-posted { border-left-color: var(--mx-ok); }
+  .cal-item-top { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; }
+  .cal-kind { display: inline-block; border-radius: 6px; padding: 0 6px; font-size: 13px; font-weight: 600; line-height: 1.6; background: var(--mx-tint-2); color: var(--mx-accent-ink); white-space: nowrap; }
+  .cal-kind.k-video { background: var(--mx-violet-tint); color: var(--mx-violet-ink); }
+  .cal-kind.k-offer { background: var(--mx-ok-tint); color: var(--mx-ok-ink); }
+  .cal-no { font-weight: 700; color: var(--mx-ink); }
+  .cal-time, .cal-status { color: var(--mx-muted); }
+  .cal-item.warn .cal-status { color: var(--mx-warn-ink); }
+  .cal-moved { color: var(--mx-muted); font-size: 13px; border: 1px dashed var(--mx-line); border-radius: 8px; padding: 4px 8px; }
+  .cal-detail { border: 1px solid var(--mx-line-2); background: var(--mx-panel); border-radius: var(--mx-radius); box-shadow: var(--mx-shadow); padding: 16px 18px; }
+  .cal-week-detail { grid-column: 1 / -1; }
+  .cal-inline { display: none; }
+  .cal-detail-body { display: grid; gap: 18px; align-items: start; }
+  .cal-detail-body.has-thumb { grid-template-columns: minmax(0, 240px) minmax(0, 1fr); }
+  .cal-detail-body.has-thumb.zoomed { grid-template-columns: minmax(0, 480px) minmax(0, 1fr); }
+  .cal-detail-text { display: grid; gap: 10px; justify-items: start; min-width: 0; }
+  .mx-page .cal-thumb { display: grid; gap: 4px; width: 100%; padding: 0; border: 0; background: transparent; color: var(--mx-muted); font-size: 13px; font-weight: 600; text-align: left; cursor: zoom-in; }
+  .mx-page .cal-thumb.zoomed { cursor: zoom-out; }
+  .cal-thumb img { display: block; width: 100%; height: auto; border: 1px solid var(--mx-line); border-radius: 10px; background: var(--mx-soft); }
+  .cal-caption-block { display: grid; gap: 6px; justify-items: start; min-width: 0; max-width: 760px; }
+  .cal-caption-block > span { color: var(--mx-muted); font-size: 13px; font-weight: 600; }
+  .cal-caption { margin: 0; color: var(--mx-ink-2); font-size: 15px; line-height: 1.7; white-space: pre-wrap; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 6; -webkit-box-orient: vertical; overflow: hidden; }
+  .cal-caption.full { display: block; overflow: visible; }
+  .cal-detail-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; color: var(--mx-muted); font-size: 13px; font-weight: 600; }
+  .cal-detail-body h2 { margin: 0; font-size: 18px; line-height: 1.4; color: var(--mx-ink); }
+  .cal-hook, .cal-line { margin: 0; color: var(--mx-ink-2); font-size: 15px; line-height: 1.6; }
+  .cal-hook > span, .cal-line > span { display: block; color: var(--mx-muted); font-size: 13px; font-weight: 600; }
+  .cal-line { display: grid; grid-template-columns: 76px minmax(0, 1fr); gap: 8px; align-items: baseline; }
+  .cal-hook { max-width: 760px; }
+  .cal-notes { margin: 0; padding-left: 18px; color: var(--mx-warn-ink); font-size: 14px; line-height: 1.6; }
+  .cal-plan-only, .cal-empty { margin: 0; color: var(--mx-muted); font-size: 14px; }
+  /* จอแคบ: เรียงเป็นรายการวันละแถว รายละเอียดกางใต้รายการที่กด */
+  @media (max-width: 980px) {
+    .mx-calendar.cal-grid { grid-template-columns: minmax(0, 1fr); gap: 6px; }
+    .cal-grid .mx-weekday, .cal-grid .mx-day-empty, .cal-grid .cal-week-detail { display: none; }
+    .cal-grid .cal-wd { display: inline; }
+    .cal-grid .mx-day { min-height: 0; padding: 10px 12px; }
+    .cal-grid .mx-day:not(.has) { padding: 6px 12px; background: transparent; }
+    .cal-grid .cal-item > strong { display: block; font-size: 15px; }
+    .cal-grid .cal-inline { display: block; border: 1px solid var(--mx-line-2); background: var(--mx-panel); border-radius: 12px; padding: 12px 14px; }
+    .cal-grid .cal-detail-body.has-thumb, .cal-grid .cal-detail-body.has-thumb.zoomed { grid-template-columns: minmax(0, 1fr); }
+    .cal-grid .cal-thumb { max-width: 240px; }
+    .cal-grid .cal-thumb.zoomed { max-width: none; }
+  }
 
   /* ── ตัวเลข ── */
   .mx-range { display: flex; gap: 6px; flex-wrap: wrap; }
