@@ -8,7 +8,7 @@
 // เลือกโทนสว่าง/เข้ม · มีคนหรือไม่ (advisor — มีคน = รูปเจ้าของเสมอ แต่ไม่ต้องทุกโพสต์) · ภาพโฉนดจากแบบเอกสารจริง (deed) · กล่องเน้น (callout)
 import { lenderViewHit, readerRuleLines } from './research/audience.js'
 import { scrubPostText } from './research/pii.js'
-import { premiumCopyStrings, PREMIUM_HIGHLIGHT_COLORS } from '../src/lib/posterPremium.js'
+import { lockedHeadlineLines, premiumCopyStrings, PREMIUM_HIGHLIGHT_COLORS } from '../src/lib/posterPremium.js'
 
 export const PREMIUM_LIMITS = {
   keyMessage: 64, eyebrow: 32, headlineSmall: 30, headlineLine: 24, subheading: 46,
@@ -48,8 +48,10 @@ const ADVISOR_RE = /\badvisor\b/i
 const clean = (value) => String(value ?? '').replace(/[\r\n\t]+/g, ' ').replace(/\s{2,}/g, ' ').trim().replace(/^["“”'‘’]+|["“”'‘’]+$/g, '').trim()
 const len = (s) => String(s || '').length
 
-export function buildPremiumPlanPrompt({ title = '', caption = '', feedback = [], recent = [] } = {}) {
+// headline = พาดหัวที่ล็อกไว้ (1–2 บรรทัด · เจ้าของ 1 ธ.ค. 2569: hook ที่ตรวจแล้วต้องอยู่บนภาพคำต่อคำ) — AI วางส่วนอื่นให้รับช่วงต่อ ไม่ตั้งพาดหัวใหม่
+export function buildPremiumPlanPrompt({ title = '', caption = '', feedback = [], recent = [], headline = [] } = {}) {
   const L = PREMIUM_LIMITS
+  const locked = lockedHeadlineLines(headline)
   const system = 'คุณคือนักออกแบบภาพและครีเอทีฟคอนเทนต์ของ AssetX Estate (ที่ปรึกษาอสังหาริมทรัพย์ไทย บริการขายฝากและจำนอง) งานนี้คือวางแผนโปสเตอร์อินโฟกราฟิกภาพจริงแนวพรีเมียมหนึ่งแผ่นจากโพสต์ Facebook ที่ให้ ยังไม่ต้องสร้างภาพ ตอบเป็น JSON อย่างเดียว ห้ามมีข้อความอื่น'
   const prompt = [
     'คนอ่านของเพจ (กลุ่มเดียว):',
@@ -83,7 +85,9 @@ export function buildPremiumPlanPrompt({ title = '', caption = '', feedback = []
     'โครงข้อความ (ความยาวนับเป็นตัวอักษร):',
     `- eyebrow: บรรทัดเล็กบอกบริบท ≤ ${L.eyebrow} ตัว (เช่น "ก่อนขายฝากหรือจำนอง") ถ้าโพสต์เป็นเคสสมมุติให้บอกว่าเคสสมมุติ`,
     `- headline_small: บรรทัดนำเล็กเหนือหัวเรื่อง ≤ ${L.headlineSmall} ตัว หรือ "" ถ้าไม่ต้องใช้`,
-    `- headline: หัวเรื่องใหญ่ 1–2 บรรทัด (อาร์เรย์) บรรทัดละ ≤ ${L.headlineLine} ตัว ต้องสื่อสารหลัก`,
+    locked.length
+      ? `- headline: กำหนดไว้แล้ว ใช้คำต่อคำตามนี้ ห้ามแก้ ห้ามเติม ห้ามสลับบรรทัด: ${JSON.stringify(locked)} · eyebrow และ subheading ต้องรับช่วงต่อจากหัวเรื่องนี้โดยไม่ทวนซ้ำ ถ้าหัวเรื่องเป็นคำถาม subheading ต้องตอบคำถามนั้นตรง ๆ ตามโพสต์ · key_message และข้อหลักต้องสนับสนุนหัวเรื่องนี้`
+      : `- headline: หัวเรื่องใหญ่ 1–2 บรรทัด (อาร์เรย์) บรรทัดละ ≤ ${L.headlineLine} ตัว ต้องสื่อสารหลัก`,
     '- headline_accent: คำหรือวลีสั้นที่อยู่ในหัวเรื่องคำต่อคำ จะลงสีฟ้าเข้ม (คำที่สำคัญที่สุด)',
     `- subheading: ประโยครองใต้หัวเรื่อง ≤ ${L.subheading} ตัว`,
     `- middle: แถบกลาง 3 กล่องเชื่อมกัน — type "flow" (ขั้นตอนตามลำดับ) หรือ "equation" (เมื่อเนื้อหาเป็นการหักลบ: กล่อง1 − กล่อง2 = กล่อง3) หรือ "none" (ไม่มีแถบกลาง ข้อหลักได้ที่มากขึ้น) · title ≤ ${L.middleTitle} ตัว · items 3 กล่อง กล่องละ ≤ ${L.middleItem} ตัว · note บรรทัดเล็กใต้แถบ ≤ ${L.middleNote} ตัว หรือ ""`,
@@ -126,13 +130,15 @@ function cutAtSentence(text, max) {
   return (space > 0 ? head.slice(0, space) : head.slice(0, max)).replace(/[,;:]$/, '').trim()
 }
 
-export function validatePremiumPlan(raw, { title = '', caption = '' } = {}) {
+export function validatePremiumPlan(raw, { title = '', caption = '', headline: lockedHeadline = [] } = {}) {
   const hard = []
   const soft = []
   const data = raw && typeof raw === 'object' ? raw : {}
   const L = PREMIUM_LIMITS
+  // พาดหัวที่ล็อกไว้ชนะคำตอบของ AI เสมอ (ยังผ่านด่านความถูกต้องด้านล่างเหมือนข้อความอื่น — ล็อกไม่ใช่ทางข้ามด่าน)
+  const locked = lockedHeadlineLines(lockedHeadline)
   const headlineRaw = Array.isArray(data.headline) ? data.headline : String(data.headline || '').split(/\n|\s\/\s/)
-  const headline = headlineRaw.map(clean).filter(Boolean).slice(0, 2)
+  const headline = locked.length ? locked : headlineRaw.map(clean).filter(Boolean).slice(0, 2)
   const middleRaw = data.middle && typeof data.middle === 'object' ? data.middle : {}
   let middleType = ['flow', 'equation', 'none'].includes(middleRaw.type) ? middleRaw.type : 'none'
   const middleItems = Array.isArray(middleRaw.items) ? middleRaw.items.map(clean).filter(Boolean).slice(0, 4) : []
@@ -181,7 +187,8 @@ export function validatePremiumPlan(raw, { title = '', caption = '' } = {}) {
   const over = (label, value, max) => { if (len(value) > max) soft.push(`${label} ยาว ${len(value)} ตัว เกิน ${max}: "${value}"`) }
   over('eyebrow', plan.eyebrow, L.eyebrow)
   over('headline_small', plan.headlineSmall, L.headlineSmall)
-  plan.headline.forEach((line, i) => over(`headline บรรทัด ${i + 1}`, line, L.headlineLine))
+  // พาดหัวที่ล็อกไว้ AI แก้ไม่ได้ จึงไม่ส่งความยาวกลับไปให้แก้ (คนที่ล็อกเป็นคนดูแลความยาวเอง)
+  if (!locked.length) plan.headline.forEach((line, i) => over(`headline บรรทัด ${i + 1}`, line, L.headlineLine))
   over('subheading', plan.subheading, L.subheading)
   over('middle.title', plan.middle.title, L.middleTitle)
   plan.middle.items.forEach((item, i) => over(`middle กล่อง ${i + 1}`, item, L.middleItem))
@@ -195,7 +202,7 @@ export function validatePremiumPlan(raw, { title = '', caption = '' } = {}) {
   if (total > L.total) soft.push(`ข้อความบนภาพรวม ${total} ตัว เกิน ${L.total} — ย่อให้สั้นลง`)
 
   // ความถูกต้อง (ปัญหาหนัก — ห้ามใช้จนกว่าจะแก้)
-  const source = `${title}\n${caption}`
+  const source = `${title}\n${caption}\n${locked.join('\n')}`
   const sourceNumbers = new Set(source.match(NUMBER_RE) || [])
   for (const s of strings) {
     const invented = (s.match(NUMBER_RE) || []).filter((n) => !sourceNumbers.has(n))
@@ -240,13 +247,13 @@ export function validatePremiumPlan(raw, { title = '', caption = '' } = {}) {
 }
 
 // ถาม AI สูงสุด attempts รอบ ส่งปัญหากลับไปให้แก้ · ไม่มีปัญหาหนักแต่ยังมีปัญหาเบา → ใช้ชุดที่ดีที่สุด (ยาวเกินนิดหน่อยยังอ่านได้)
-export async function planPremiumPoster({ title = '', caption = '', recent = [], ask, log = () => {}, attempts = 3 } = {}) {
+export async function planPremiumPoster({ title = '', caption = '', recent = [], ask, log = () => {}, attempts = 3, headline = [] } = {}) {
   if (typeof ask !== 'function') return { ok: false, error: 'ไม่มีผู้ให้บริการ AI' }
   let feedback = []
   let best = null
   let lastError = ''
   for (let attempt = 1; attempt <= attempts; attempt += 1) {
-    const { system, prompt } = buildPremiumPlanPrompt({ title, caption, feedback, recent })
+    const { system, prompt } = buildPremiumPlanPrompt({ title, caption, feedback, recent, headline })
     const res = await ask({ system, prompt })
     if (!res?.ok) {
       lastError = res?.error || 'AI ไม่ตอบ'
@@ -254,7 +261,7 @@ export async function planPremiumPoster({ title = '', caption = '', recent = [],
       if (Array.isArray(ask.providers) && ask.providers.every((p) => ask.unreachable?.has?.(p))) break
       continue
     }
-    const checked = validatePremiumPlan(res.data, { title, caption })
+    const checked = validatePremiumPlan(res.data, { title, caption, headline })
     log(`วางแผนข้อความรอบ ${attempt} (${res.provider}): ปัญหาหนัก ${checked.hard.length} · ปัญหาเบา ${checked.soft.length}`)
     if (!checked.hard.length && !checked.soft.length) return { ok: true, plan: checked.plan, provider: res.provider, attempts: attempt, warnings: [] }
     if (!checked.hard.length && (!best || checked.soft.length < best.soft.length)) best = { ...checked, provider: res.provider, attempts: attempt }

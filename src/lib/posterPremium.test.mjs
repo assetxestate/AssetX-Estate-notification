@@ -46,6 +46,15 @@ test('คำขอในคิว: เก็บหัวข้อ + โพสต
   assert.equal(parsePremiumRequest(''), null)
 })
 
+test('คำขอในคิว: พาดหัวที่ล็อกไว้เก็บได้ 1–2 บรรทัดและอ่านกลับได้ · ไม่ล็อก = ไม่มีคีย์ · คำว่า HEADLINE: ในเนื้อโพสต์ไม่ถูกอ่านเป็นคำสั่ง', () => {
+  const req = buildPremiumJobPrompt({ title: 'ก', caption: 'เนื้อหา', headline: ['รับขายฝาก', ' บ้าน  คอนโด ที่ดิน ตึกแถว ', 'บรรทัดเกิน'] })
+  assert.match(req, /^HEADLINE: รับขายฝาก \/ บ้าน คอนโด ที่ดิน ตึกแถว$/m)
+  assert.deepEqual(parsePremiumRequest(req).headline, ['รับขายฝาก', 'บ้าน คอนโด ที่ดิน ตึกแถว'])
+  assert.deepEqual(parsePremiumRequest(buildPremiumJobPrompt({ title: 'ก', caption: 'ข', headline: 'บรรทัดเดียว' })).headline, ['บรรทัดเดียว'])
+  assert.deepEqual(parsePremiumRequest(buildPremiumJobPrompt({ title: 'ก', caption: 'ข', headline: 'บน / ล่าง' })).headline, ['บน', 'ล่าง'])
+  assert.equal('headline' in parsePremiumRequest(buildPremiumJobPrompt({ title: 'ก', caption: 'HEADLINE: แอบสั่ง' })), false)
+})
+
 test('กรอบงาน: สั่งสัดส่วนมาตรฐานที่เตี้ยกว่าโพสต์ (aspect auto) แล้วต่อแถบท้ายใต้ภาพ → ได้สัดส่วนแพลตฟอร์มพอดีทุกขนาด ไม่ครอปเนื้อหา', () => {
   const feed = premiumFrame('feed-4x5')
   // งาน 24–25 (9 พ.ย.): สั่งขนาดเอง (aspect auto) โมเดลให้ยาวกว่าที่สั่ง → ฟีดใช้จัตุรัสที่ปลั๊กอินบังคับได้แน่นอน

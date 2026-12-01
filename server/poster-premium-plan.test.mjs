@@ -249,3 +249,38 @@ test('API: mode=premium เก็บคำขอ (ผ่านตัวลบข
   assert.doesNotMatch(req.caption, /081-234-5678/)
   assert.match(req.caption, /มีรายการหักอะไรบ้าง/)
 })
+
+test('พาดหัวล็อก: คำสั่งบอก AI ให้ใช้คำต่อคำ · ผลลัพธ์ใช้พาดหัวที่ล็อกเสมอ · ความยาวไม่ถูกส่งกลับไปให้ AI แก้ · ยังผ่านด่านคำเหมือนข้อความอื่น', async () => {
+  const locked = ['ยังผ่อนธนาคารอยู่', 'ทำไมยังขายฝากได้']
+  const { prompt } = buildPremiumPlanPrompt({ ...POST, headline: locked })
+  assert.match(prompt, /headline: กำหนดไว้แล้ว ใช้คำต่อคำตามนี้[^\n]*\["ยังผ่อนธนาคารอยู่","ทำไมยังขายฝากได้"\]/)
+  assert.doesNotMatch(prompt, /headline: หัวเรื่องใหญ่ 1–2 บรรทัด/)
+  assert.match(buildPremiumPlanPrompt({ ...POST }).prompt, /headline: หัวเรื่องใหญ่ 1–2 บรรทัด/, 'ไม่ล็อก = คำสั่งเดิม')
+
+  const checked = validatePremiumPlan(clone(RAW), { ...POST, headline: locked })
+  assert.deepEqual(checked.plan.headline, locked, 'AI ตอบพาดหัวอื่นมาก็ใช้ของที่ล็อก')
+  assert.equal(checked.plan.headlineAccent, '', 'คำเน้นที่ไม่อยู่ในพาดหัวที่ล็อกถูกทิ้ง')
+  assert.deepEqual(checked.hard, [])
+
+  const long = validatePremiumPlan(clone(RAW), { ...POST, headline: ['พาดหัวที่ล็อกไว้ยาวกว่ายี่สิบสี่ตัวอักษรแน่นอน'] })
+  assert.ok(!long.soft.some((s) => /headline บรรทัด/.test(s)), 'AI แก้พาดหัวที่ล็อกไม่ได้ จึงไม่ส่งความยาวกลับไป')
+
+  const bad = validatePremiumPlan(clone(RAW), { ...POST, headline: ['อนุมัติไว ได้เงินทันที'] })
+  assert.ok(bad.hard.some((h) => /คำโฆษณาเกินจริง/.test(h)), 'ล็อกไม่ใช่ทางข้ามด่านคำ')
+
+  const num = validatePremiumPlan(clone(RAW), { ...POST, headline: ['อายัด 30 วัน', 'ครบแล้วขายฝากได้ไหม'] })
+  assert.ok(!num.hard.some((h) => /ตัวเลข 30/.test(h)), 'ตัวเลขในพาดหัวที่ล็อกไม่ถูกนับว่าแต่งขึ้น')
+
+  const seen = []
+  const result = await planPremiumPoster({ ...POST, headline: locked, ask: async ({ prompt: p }) => { seen.push(p); return { ok: true, provider: 'codex', data: clone(RAW) } } })
+  assert.equal(result.ok, true)
+  assert.deepEqual(result.plan.headline, locked)
+  assert.match(seen[0], /กำหนดไว้แล้ว ใช้คำต่อคำ/)
+})
+
+test('API: mode=premium + lockedHeadline → บรรทัด HEADLINE ในคำขอ · ไม่ล็อกไม่มีบรรทัดนี้ · โหมดอื่นไม่ใช้', () => {
+  const prompt = buildPosterJobPrompt({ title: POST.title, caption: POST.caption, mode: 'premium', lockedHeadline: ['รับขายฝาก', 'บ้าน คอนโด ที่ดิน ตึกแถว'] })
+  assert.deepEqual(parsePremiumRequest(prompt).headline, ['รับขายฝาก', 'บ้าน คอนโด ที่ดิน ตึกแถว'])
+  assert.equal('headline' in parsePremiumRequest(buildPosterJobPrompt({ title: POST.title, caption: POST.caption, mode: 'premium' })), false)
+  assert.doesNotMatch(buildPosterJobPrompt({ title: POST.title, caption: POST.caption, mode: 'free', lockedHeadline: ['ก'] }), /^HEADLINE:/m)
+})

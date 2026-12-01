@@ -388,7 +388,9 @@ async function processJob(db, plugin, job) {
       if (!ask.providers.length) throw new Error(NO_PROVIDER_MESSAGE)
       const t0 = Date.now()
       const recent = recentPremiumWork(3)
-      const planned = await planPremiumPoster({ title: premium.title, caption: premium.caption, recent: recent.map(premiumRecentNote), ask, log: say })
+      // premium.headline = พาดหัวที่ล็อกไว้ในคำขอ (บรรทัด HEADLINE · 1 ธ.ค. 2569) — ไม่มี = AI ตั้งพาดหัวเองแบบเดิม
+      if (premium.headline?.length) say(`พาดหัวล็อก: ${premium.headline.join(' / ')}`)
+      const planned = await planPremiumPoster({ title: premium.title, caption: premium.caption, recent: recent.map(premiumRecentNote), ask, log: say, headline: premium.headline || [] })
       if (!planned.ok) throw new Error(`AI วางข้อความโปสเตอร์ไม่สำเร็จ — ${planned.error}`)
       const plan = planned.plan
       // สกิล 11 พ.ย. 2569: AI เลือกโครงจากเนื้อหา (composition) → โครง 'content' · แผนไม่มี composition (เช่น AI สำรอง) → โครงหมุนเวียน 5 แบบ เลี่ยง 2 งานล่าสุด

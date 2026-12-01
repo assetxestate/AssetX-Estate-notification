@@ -32,12 +32,20 @@ const q = (s) => `“${String(s || '').trim()}”`
 
 // ---------------------------------------------------------------- คำขอที่หน้าเว็บส่งเข้าคิว (เก็บในคอลัมน์ prompt ของงาน)
 
-export function buildPremiumJobPrompt({ title = '', caption = '', size = DEFAULT_POSTER_SIZE, seed = null } = {}) {
+// พาดหัวที่ล็อกไว้ (เจ้าของ 1 ธ.ค. 2569: hook ต้องอยู่บนภาพตามที่ตรวจแล้ว ไม่ใช่ให้ AI ตั้งใหม่ทุกครั้ง) — 1–2 บรรทัด คั่นด้วย " / " หรือส่งเป็นอาร์เรย์
+export function lockedHeadlineLines(headline) {
+  const lines = Array.isArray(headline) ? headline : String(headline || '').split(/\s\/\s/)
+  return lines.map((line) => String(line || '').replace(/[\r\n\t]+/g, ' ').replace(/\s+/g, ' ').trim()).filter(Boolean).slice(0, 2)
+}
+
+export function buildPremiumJobPrompt({ title = '', caption = '', size = DEFAULT_POSTER_SIZE, seed = null, headline = [] } = {}) {
   const key = POSTER_SIZES[size] ? size : DEFAULT_POSTER_SIZE
+  const locked = lockedHeadlineLines(headline)
   return [
     `${PREMIUM_REQUEST_HEADER}: the office image worker plans the poster copy with AI first, then renders it (src/lib/posterPremium.js). This is not an image prompt.`,
     `MODE: premium seed=${seed === null || seed === undefined ? 'none' : seed} size=${key}`,
     `TITLE: ${String(title || '').replace(/\s+/g, ' ').trim()}`,
+    ...(locked.length ? [`HEADLINE: ${locked.join(' / ')}`] : []),
     'POST:',
     String(caption || '').trim(),
   ].join('\n')
@@ -53,7 +61,10 @@ export function parsePremiumRequest(prompt = '') {
   const title = (text.match(/^TITLE:[ \t]*(.*)$/m) || [])[1] || ''
   const at = text.search(/^POST:\s*$/m)
   const caption = at >= 0 ? text.slice(at).replace(/^POST:\s*\n?/, '').trim() : ''
-  return { seed: seed ? Number(seed) : null, size: POSTER_SIZES[size] ? size : DEFAULT_POSTER_SIZE, title: title.trim(), caption }
+  // บรรทัด HEADLINE อยู่ก่อน POST เท่านั้น (ข้อความโพสต์ที่มีคำว่า HEADLINE: ต้องไม่ถูกอ่านเป็นคำสั่ง)
+  const head = at >= 0 ? text.slice(0, at) : text
+  const headline = lockedHeadlineLines((head.match(/^HEADLINE:[ \t]*(.*)$/m) || [])[1] || '')
+  return { seed: seed ? Number(seed) : null, size: POSTER_SIZES[size] ? size : DEFAULT_POSTER_SIZE, title: title.trim(), caption, ...(headline.length ? { headline } : {}) }
 }
 
 // ---------------------------------------------------------------- แผนโปสเตอร์ (ตรวจแล้วจาก server/poster-premium-plan.js)
