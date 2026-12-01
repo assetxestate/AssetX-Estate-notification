@@ -69,8 +69,12 @@ export function offerIdeaRow(topic, brand = {}, { now = new Date(), score = 4.5 
 // รอบรีเสิร์ช: เติมหัวข้อเมื่อคิวมีไอเดียบริการที่ยังไม่ได้ใช้น้อยกว่า min_in_queue และหัวข้อล่าสุดเก่ากว่า cadence_days
 // หมุนหัวข้อ: หยิบหัวข้อที่สร้างล่าสุดนานที่สุด (ไม่เคยสร้าง = ก่อน) · existing = แถว offer ทุกสถานะ {external_key, status, created_at}
 export function planOfferIdeas(config = {}, existing = [], { now = new Date(), force = false, keys = [] } = {}) {
-  const topics = offerTopics(config)
-  if (keys.length) return topics.filter((t) => keys.includes(t.key))
+  const enabled = offerTopics(config)
+  if (keys.length) return enabled.filter((t) => keys.includes(t.key))
+  // auto_keys = หัวข้อที่หมุนเอง (เจ้าของ 1 ธ.ค. 2569: ป้ายรับขายฝากรวมทรัพย์หลายประเภทในโพสต์เดียว) · ว่างหรือไม่ตรงหัวข้อที่เปิดอยู่ = หมุนทุกหัวข้อ
+  const auto = Array.isArray(config.auto_keys) ? config.auto_keys : []
+  const pool = enabled.filter((t) => auto.includes(t.key))
+  const topics = pool.length ? pool : enabled
   const rows = existing.filter((r) => String(r.external_key || '').startsWith('offer:'))
   const pending = rows.filter((r) => r.status === 'new').length
   const latest = rows.reduce((max, r) => Math.max(max, new Date(r.created_at).getTime() || 0), 0)

@@ -6,6 +6,7 @@ import { buildDraftPrompt, hasResearchFacts, splitFactsNotes, draftFormatFor } f
 import { channelOfIdea } from '../../src/lib/ideaChannels.js'
 
 const config = JSON.parse(fs.readFileSync(new URL('../../research/offer_topics.json', import.meta.url), 'utf8'))
+const liveConfig = config
 const brand = JSON.parse(fs.readFileSync(new URL('../../research/brand_facts.json', import.meta.url), 'utf8'))
 const now = new Date('2026-11-13T09:00:00Z')
 
@@ -54,7 +55,15 @@ test('ร่างโพสต์: มุมประกาศบริการ
 })
 
 test('planOfferIdeas: เติมเมื่อคิวว่างและถึงรอบ · หมุนหัวข้อที่เก่าที่สุด · --add เลือกเอง', () => {
+  let config = liveConfig
   const day = (d) => new Date(now.getTime() - d * 86400000).toISOString()
+  // ไฟล์จริงหมุนเฉพาะหัวข้อรวมทุกประเภททรัพย์ (auto_keys · เจ้าของ 1 ธ.ค. 2569) และหัวข้อเดิมกลับมาได้เมื่อถึงรอบ
+  const live = liveConfig
+  assert.equal(planOfferIdeas(live, [], { now })[0].key, 'khaifak-all')
+  assert.equal(planOfferIdeas(live, [{ external_key: 'offer:khaifak-all:2026-W44', status: 'picked', created_at: day(20) }], { now })[0].key, 'khaifak-all')
+  assert.deepEqual(planOfferIdeas(live, [], { now, keys: ['khaifak-house'] }).map((t) => t.key), ['khaifak-house'], 'หัวข้อแยกประเภทยังใส่เองได้')
+  // การหมุนหลายหัวข้อ (ไม่มี auto_keys)
+  config = { ...live, auto_keys: [] }
   assert.equal(planOfferIdeas(config, [], { now }).length, 1, 'ยังไม่เคยมี = เติม 1 หัวข้อ')
   assert.equal(planOfferIdeas(config, [], { now })[0].key, 'khaifak-condo')
   const pending = [{ external_key: 'offer:khaifak-condo:2026-W45', status: 'new', created_at: day(10) }]
