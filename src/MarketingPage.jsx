@@ -34,6 +34,7 @@ import { assignSeries, findSeries, repeatedEpisode, seriesEpisodes, seriesList }
 import { brandList, brandProfile, brandWarnings, cleanBrandId, effectiveBrand, saveBrandSettings } from './lib/marketingBrands.js'
 import { approveContent, attachBrief, checkGate, gatePayload, getProofFlags, storeReviewer, storedReviewer } from './lib/marketingProofApi.js'
 import ContentCalendar from './components/ContentCalendar.jsx'
+import { approvalSchedule, planSlotMap, slotUsable } from './lib/contentCalendar.js'
 import contentPlan from '../research/content_plan.json'
 
 const STORAGE_KEY = 'assetx_marketing_workspace_v5'
@@ -1190,6 +1191,9 @@ export default function MarketingPage({ onBack }) {
       }
     }), [allDrafts])
   const approvedDrafts = allDrafts.filter((post) => post.status === 'approved' || post.status === 'scheduled' || post.status === 'posted')
+  // วันและเวลาตามแผนของแต่ละโพสต์ (research/content_plan.json) — ใช้ตอนอนุมัติ คำใบ้บนการ์ดร่าง และปุ่ม "ใช้วันตามแผน" ในแท็บ โพสต์
+  const planSlots = useMemo(() => planSlotMap(contentPlan, workspace.posts), [workspace.posts])
+  const planSlotOf = (post) => planSlots.get(post?.id) || null
   const queueGroups = organizeMarketingQueue(approvedDrafts)
   const selectedDraft = allDrafts.find((post) => post.id === selectedId) || allDrafts[0]
   const dashboardCounts = {
@@ -1587,6 +1591,23 @@ export default function MarketingPage({ onBack }) {
     }
   }
 
+  // ผลของการอนุมัติต่อวันโพสต์ (เจ้าของ 1 ธ.ค. 2569: อนุมัติแล้วโพสต์ต้องเข้าปฏิทินเป็นชิ้นที่พร้อมโพสต์ ไม่ต้องใส่วันซ้ำ)
+  // มีวันที่คนเลือกไว้ = ใช้วันนั้น · ไม่มีวันแต่อยู่ในแผน = ใช้วันและเวลาตามแผน (เฉพาะช่องที่ยังไม่ผ่าน) · นอกแผน = ไปตั้งเวลาเอง
+  // วันในเว็บยังไม่ใช่การตั้งเวลาบน Facebook — การส่งขึ้นเพจยังเป็นปุ่มของคนในแท็บ โพสต์ เหมือนเดิม
+  const approvalOutcome = (post) => {
+    if (post.scheduledAt) return { status: 'scheduled', patch: {}, message: 'อนุมัติแล้ว · ตั้งเวลาตามวันที่กำหนด' }
+    const slot = approvalSchedule(post, contentPlan, workspaceRef.current.posts)
+    if (slot?.usable) return { status: 'scheduled', patch: { scheduledAt: slot.scheduledAt }, message: `อนุมัติแล้ว · ลงปฏิทิน ${slot.label} ตามแผน · ยังต้องกด ตั้งเวลา Facebook ในแท็บ โพสต์` }
+    if (slot) return { status: 'approved', patch: {}, message: `อนุมัติแล้ว · วันในแผน (${slot.label}) ผ่านไปแล้ว ไปเลือกวันใหม่ในแท็บ โพสต์` }
+    return { status: 'approved', patch: {}, message: 'อนุมัติแล้ว · ไปตั้งเวลาในแท็บ โพสต์' }
+  }
+
+  // อนุมัติแบบเดิม (ธงตรวจหลักฐานปิด)
+  const approveDraft = (post, media) => {
+    const outcome = approvalOutcome(post)
+    updatePost(post.id, { status: outcome.status, ...outcome.patch, reviewStatus: 'passed', mediaAssetId: media?.id || post.mediaAssetId || null }, outcome.message)
+  }
+
   // อนุมัติผ่านเซิร์ฟเวอร์ (ธงเปิด): เซิร์ฟเวอร์ตรวจด่านเองและเก็บบันทึก ผู้ตรวจ · เวลา · แฮชของเนื้อหา
   // ติดตัวบล็อก = ไม่อนุมัติ และแสดงว่าติดข้อไหน · ด่านส่งออก Facebook ตรวจบันทึกนี้ซ้ำ
   const approveWithProof = async (post, media) => {
@@ -1612,12 +1633,15 @@ export default function MarketingPage({ onBack }) {
         return
       }
       setProofGates((all) => ({ ...all, [post.id]: { gate: data.gate, proof: all[post.id]?.proof || null, assessment: all[post.id]?.assessment || null, review: data.review } }))
+      // ใช้ฉบับล่าสุด: วันโพสต์อาจถูกใส่ระหว่างรอเซิร์ฟเวอร์ (วันไม่อยู่ในแฮชของการอนุมัติ)
+      const outcome = approvalOutcome(latest)
       updatePost(post.id, {
-        status: post.scheduledAt ? 'scheduled' : 'approved',
+        status: outcome.status,
+        ...outcome.patch,
         reviewStatus: 'passed',
         mediaAssetId: mediaAssetId || null,
         approval: { reviewId: data.review.id, reviewer: data.review.reviewer, at: data.review.created_at },
-      }, post.scheduledAt ? 'อนุมัติแล้ว · ตั้งเวลาตามวันที่กำหนด' : 'อนุมัติแล้ว · ไปตั้งเวลาในแท็บ โพสต์')
+      }, outcome.message)
     } catch (error) {
       const message = errorMessage(error, 'อนุมัติไม่สำเร็จ ลองใหม่อีกครั้ง')
       setProofGates((all) => ({ ...all, [post.id]: error.gate ? { gate: error.gate, proof: error.proof || null, assessment: assessDraft(post, error.gate, error.proof) } : { error: message } }))
@@ -1724,6 +1748,19 @@ export default function MarketingPage({ onBack }) {
         return
       }
       target = publishNowPost(post)
+    } else {
+      // เวลาที่จะส่งไม่ตรงกับแผนคอนเทนต์ → ให้คนยืนยันก่อนส่งขึ้นเพจ
+      // (1 ธ.ค. 2569 #56: ช่องเวลาเป็น 10:59 แทน 19:00 ของแผน แล้วถูกส่งขึ้น Facebook โดยไม่มีใครทัก)
+      const slot = planSlotOf(post)
+      const chosen = String(post.scheduledAt || '').slice(0, 16)
+      const question = !slot ? ''
+        : chosen && chosen !== slot.scheduledAt ? `เวลาที่ตั้งไว้คือ ${thaiDateTime(post.scheduledAt)} ไม่ตรงกับแผน (${slot.label})\n\nกด "ตกลง" = ส่งตามเวลาที่ตั้งไว้\nกด "ยกเลิก" = ยังไม่ส่ง แล้วแก้เวลาในช่องวันเวลาของแถวนี้`
+          : !chosen && slotUsable(slot) ? `ชิ้นนี้อยู่ในแผนของ ${slot.label} แต่ยังไม่ได้ใส่วัน\n\nกด "ตกลง" = โพสต์ขึ้นหน้าเพจทันทีตอนนี้\nกด "ยกเลิก" = ยังไม่ส่ง แล้วกด ใช้วันตามแผน ก่อน`
+            : ''
+      if (question && !window.confirm(withContentNo(post.contentNo, question))) {
+        notify(withContentNo(post.contentNo, 'ยังไม่ได้ส่งขึ้น Facebook · ตรวจวันและเวลาของแถวนี้ก่อน'), 'warn')
+        return
+      }
     }
     const media = findMediaForPost(workspaceRef.current.mediaAssets || [], post)
     // รูปของโพสต์ยังโหลดจากที่เก็บไม่เสร็จ → ยังไม่ส่ง (ไม่งั้นโพสต์จะขึ้นแบบไม่มีรูป)
@@ -1794,7 +1831,7 @@ export default function MarketingPage({ onBack }) {
       const response = await fetch(`/api/marketing-facebook?check=${encodeURIComponent(post.facebookPostId)}`)
       const data = await response.json().catch(() => ({}))
       if (!response.ok || !data.success) throw new Error(friendlyApiError(response.status, data, 'ตรวจสถานะบน Facebook ไม่สำเร็จ ลองใหม่อีกครั้ง'))
-      const summary = facebookCheckSummary(data)
+      const summary = facebookCheckSummary(data, { post })
       updatePost(post.id, summary.patch, '')
       notify(withContentNo(post.contentNo, summary.message), summary.tone)
     } catch (error) {
@@ -2774,6 +2811,8 @@ export default function MarketingPage({ onBack }) {
             mediaLoading={mediaLoading}
             onSelect={setSelectedId}
             onUpdate={updatePost}
+            onApprove={approveDraft}
+            planSlotOf={planSlotOf}
             onCopy={copyText}
             onGenerateImage={(post) => { if (!blockedWhileLoading()) setArtworkBrief(post) }}
             onUploadArtwork={uploadArtwork}
@@ -2820,6 +2859,7 @@ export default function MarketingPage({ onBack }) {
             checkingId={facebookCheckingId}
             onCreate={() => goTo('ideas')}
             onUpdate={updatePost}
+            planSlotOf={planSlotOf}
             onPublishFacebook={publishToFacebook}
             onCheckFacebook={checkFacebookPost}
             onResendFacebook={resendFacebookPost}
@@ -3478,6 +3518,8 @@ function ApprovalsView({
   mediaLoading,
   onSelect,
   onUpdate,
+  onApprove,
+  planSlotOf = () => null,
   onCopy,
   onGenerateImage,
   onUploadArtwork,
@@ -3501,7 +3543,7 @@ function ApprovalsView({
         <div>
           <div className="mx-kicker">ร่าง</div>
           <h1>ตรวจร่างก่อนโพสต์</h1>
-          <p>ผ่านเกณฑ์ {drafts.filter((post) => post.reviewStatus === 'passed').length} · ติดเกณฑ์ {drafts.filter((post) => post.reviewStatus !== 'passed').length} · ทุกร่างต้องกดอนุมัติก่อนไปตั้งเวลา · กดเลข # บนการ์ดเพื่อคัดลอกไปวางในแชตตอนสั่งแก้</p>
+          <p>ผ่านเกณฑ์ {drafts.filter((post) => post.reviewStatus === 'passed').length} · ติดเกณฑ์ {drafts.filter((post) => post.reviewStatus !== 'passed').length} · ทุกร่างต้องกดอนุมัติก่อนไปตั้งเวลา · ร่างที่อยู่ในแผนจะได้วันและเวลาตามแผนเองเมื่ออนุมัติ · กดเลข # บนการ์ดเพื่อคัดลอกไปวางในแชตตอนสั่งแก้</p>
         </div>
         <div className="mx-page-actions"><button className="mx-secondary" type="button" onClick={onNewDraft}>เขียนโพสต์ใหม่</button></div>
       </div>
@@ -3518,6 +3560,7 @@ function ApprovalsView({
         <div className="mx-approval-feed">
           {drafts.map((post) => {
             const postMedia = findMediaForPost(mediaAssets, post)
+            const planSlot = planSlotOf(post)
             const postPosterPrompt = buildSocialPosterPrompt({
               title: post.title,
               imagePrompt: post.imagePrompt,
@@ -3671,6 +3714,9 @@ function ApprovalsView({
                       />
                     </label>
                     {post.scheduledAt && <span>จะโพสต์ {thaiDateTime(post.scheduledAt)}</span>}
+                    {!post.scheduledAt && planSlot && (
+                      <span>{slotUsable(planSlot) ? `ไม่ใส่ = ใช้วันตามแผน ${planSlot.label} เมื่ออนุมัติ` : `วันในแผน (${planSlot.label}) ผ่านไปแล้ว ใส่วันใหม่`}</span>
+                    )}
                     {postMedia && <span>{postMedia.width} × {postMedia.height} px</span>}
                   </div>
                   <div className="mx-card-actions">
@@ -3679,8 +3725,9 @@ function ApprovalsView({
                     <button className="mx-primary" disabled={Boolean(proof?.gates[post.id]?.loading)} onClick={(event) => {
                       event.stopPropagation()
                       // ธงตรวจหลักฐานเปิด: อนุมัติผ่านเซิร์ฟเวอร์ (เก็บผู้ตรวจ เวลา และแฮชของเนื้อหา) · ธงปิด: ทางเดิม
+                      // วันโพสต์: มีวันที่ใส่ไว้ = ใช้วันนั้น · ไม่ใส่และอยู่ในแผน = ใช้วันตามแผน (approvalOutcome ของหน้าแม่)
                       if (proof) proof.onApprove(post, postMedia)
-                      else onUpdate(post.id, { status: post.scheduledAt ? 'scheduled' : 'approved', reviewStatus: 'passed', mediaAssetId: postMedia?.id || post.mediaAssetId || null }, post.scheduledAt ? 'อนุมัติแล้ว · ตั้งเวลาตามวันที่กำหนด' : 'อนุมัติแล้ว · ไปตั้งเวลาในแท็บ โพสต์')
+                      else onApprove(post, postMedia)
                     }}>อนุมัติ</button>
                     <button className="mx-ghost" onClick={(event) => { event.stopPropagation(); onArchive(post.id) }}>พักไว้</button>
                     {post.ideaId && onFreshContent && !post.facebookPostId && !isSamplePost(post) && (
@@ -3756,7 +3803,7 @@ function ChannelsView({ posts, facebookConnection, onCreate, onQueue }) {
   )
 }
 
-function QueueView({ posts, mediaAssets = [], facebookConnection, publishingId, checkingId = null, onCreate, onUpdate, onPublishFacebook, onCheckFacebook, onResendFacebook, onReturnToEdit, onRecordManual, onCopy, focusNo, loading = false }) {
+function QueueView({ posts, mediaAssets = [], facebookConnection, publishingId, checkingId = null, onCreate, onUpdate, planSlotOf = () => null, onPublishFacebook, onCheckFacebook, onResendFacebook, onReturnToEdit, onRecordManual, onCopy, focusNo, loading = false }) {
   const [queueFilter, setQueueFilter] = useState('action')
   const [now, setNow] = useState(() => new Date())
   useEffect(() => {
@@ -3820,6 +3867,9 @@ function QueueView({ posts, mediaAssets = [], facebookConnection, publishingId, 
           const isDelivered = isPosted || isScheduledOnFacebook
           const scheduleTooSoon = isFacebook && facebookScheduleTooSoon(post, now)
           const postMedia = findMediaForPost(mediaAssets, post)
+          // อนุมัติไว้โดยยังไม่มีวัน แต่อยู่ในแผน → ปุ่มเดียวใส่วันและเวลาตามแผน (ช่องที่ผ่านไปแล้วไม่เสนอ)
+          const planSlot = !post.scheduledAt && !isDelivered ? planSlotOf(post) : null
+          const planSlotOpen = slotUsable(planSlot, now.getTime())
           return (
             <article className={`mx-row-card mx-publish-row ${isFocused(post, focusNo) ? 'mx-focus' : ''}`} data-content-no={post.contentNo || undefined} key={post.id}>
               {postMedia && <ArtworkPreview className="mx-row-thumb" src={postMedia.dataUrl} alt={post.title} />}
@@ -3837,6 +3887,14 @@ function QueueView({ posts, mediaAssets = [], facebookConnection, publishingId, 
                   aria-label={`วันและเวลาโพสต์ ${titleWithNo(post)}`}
                   onChange={(event) => onUpdate(post.id, { scheduledAt: event.target.value, status: event.target.value ? 'scheduled' : 'approved', publishError: '' }, event.target.value ? 'ตั้งวันโพสต์แล้ว' : 'ล้างวันโพสต์แล้ว')}
                 />
+                {planSlotOpen && (
+                  <button
+                    className="mx-secondary"
+                    disabled={isPublishing || loading}
+                    title="ใส่วันและเวลาตามแผนคอนเทนต์ให้โพสต์นี้ (ยังไม่ส่งขึ้น Facebook)"
+                    onClick={() => onUpdate(post.id, { scheduledAt: planSlot.scheduledAt, status: 'scheduled', publishError: '' }, `ตั้งวันโพสต์ตามแผนแล้ว · ${planSlot.label}`)}
+                  >ใช้วันตามแผน · {planSlot.label}</button>
+                )}
                 {isFacebook && (
                   <button
                     className="mx-primary"
@@ -5137,16 +5195,16 @@ const styles = `
   .cal-state-chip strong { font-size: 15px; font-weight: 700; color: var(--mx-ink); }
   .cal-state-chip.st-planned { border-style: dashed; border-color: var(--mx-muted); }
   .cal-state-chip.st-draft { background: var(--mx-warn-tint); border-color: var(--mx-warn); color: var(--mx-warn-ink); }
-  .cal-state-chip.st-approved, .cal-state-chip.st-scheduled { background: var(--mx-tint-2); border-color: var(--mx-line-2); color: var(--mx-accent-ink); }
+  .cal-state-chip.st-approved, .cal-state-chip.st-ready, .cal-state-chip.st-scheduled { background: var(--mx-tint-2); border-color: var(--mx-line-2); color: var(--mx-accent-ink); }
   .cal-state-chip.st-posted { background: var(--mx-ok-tint); border-color: var(--mx-ok); color: var(--mx-ok-ink); }
-  .cal-state-chip.st-draft strong, .cal-state-chip.st-approved strong, .cal-state-chip.st-scheduled strong, .cal-state-chip.st-posted strong { color: inherit; }
+  .cal-state-chip.st-draft strong, .cal-state-chip.st-approved strong, .cal-state-chip.st-ready strong, .cal-state-chip.st-scheduled strong, .cal-state-chip.st-posted strong { color: inherit; }
   .cal-item-wrap { display: grid; gap: 6px; min-width: 0; }
   .mx-page .cal-item { display: grid; gap: 3px; width: 100%; min-width: 0; text-align: left; border: 1px solid var(--mx-line); border-left: 4px solid var(--mx-line-2); background: var(--mx-panel-solid); color: var(--mx-ink-2); border-radius: 8px; padding: 6px 8px; font: inherit; font-size: 13px; line-height: 1.45; cursor: pointer; }
   .cal-item > strong { color: var(--mx-ink); font-weight: 600; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
   .mx-page .cal-item:hover, .mx-page .cal-item.open { border-color: var(--mx-cyan); box-shadow: var(--mx-glow); }
   .mx-page .cal-item.st-planned { border-style: dashed; border-left-style: solid; border-left-color: var(--mx-muted); background: transparent; }
   .mx-page .cal-item.st-draft { border-left-color: var(--mx-warn); }
-  .mx-page .cal-item.st-approved, .mx-page .cal-item.st-scheduled { border-left-color: var(--mx-cyan); }
+  .mx-page .cal-item.st-approved, .mx-page .cal-item.st-ready, .mx-page .cal-item.st-scheduled { border-left-color: var(--mx-cyan); }
   .mx-page .cal-item.st-posted { border-left-color: var(--mx-ok); }
   .cal-item-top { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; }
   .cal-kind { display: inline-block; border-radius: 6px; padding: 0 6px; font-size: 13px; font-weight: 600; line-height: 1.6; background: var(--mx-tint-2); color: var(--mx-accent-ink); white-space: nowrap; }

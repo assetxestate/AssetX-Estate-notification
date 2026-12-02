@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
-import { buildCalendar, dateKey, itemState, matchPlan, mediaIdFor, planEntries, postMoment, thaiDayLabel, KIND_LABELS } from './contentCalendar.js'
+import { approvalSchedule, buildCalendar, dateKey, itemState, matchPlan, mediaIdFor, planEntries, planSlotMap, postMoment, slotUsable, thaiDayLabel, KIND_LABELS, STATE_LABELS, STATE_ORDER } from './contentCalendar.js'
 
 const PLAN = {
   time: '19:00',
@@ -41,8 +41,13 @@ test('itemState / postMoment: สถานะจากโพสต์ · เว�
   assert.equal(itemState({ status: 'archived' }), 'planned')
   assert.equal(itemState({ status: 'needs_edit' }), 'draft')
   assert.equal(itemState({ status: 'approved' }), 'approved')
-  assert.equal(itemState({ status: 'approved', scheduledAt: '2026-12-05T19:00' }), 'scheduled')
+  assert.equal(itemState({ status: 'approved', scheduledAt: '2026-12-05T19:00' }), 'ready', 'มีวันแล้วแต่ยังไม่ได้ส่งขึ้น Facebook = พร้อมโพสต์')
+  assert.equal(itemState({ status: 'scheduled', scheduledAt: '2026-12-05T19:00' }), 'ready')
+  assert.equal(itemState({ status: 'scheduled', scheduledAt: '2026-12-05T19:00', facebookPostId: 'fb1' }), 'scheduled', 'มีรหัสโพสต์ของ Facebook = ตั้งเวลาบน Facebook แล้ว')
+  assert.equal(itemState({ status: 'scheduled', scheduledAt: 'ไม่ใช่เวลา', facebookPostId: 'fb1' }), 'approved', 'เวลาอ่านไม่ได้ = ยังไม่มีวัน')
   assert.equal(itemState({ status: 'posted' }), 'posted')
+  assert.deepEqual(STATE_ORDER, ['planned', 'draft', 'approved', 'ready', 'scheduled', 'posted'])
+  for (const state of STATE_ORDER) assert.ok(STATE_LABELS[state], `ทุกสถานะมีชื่อ (${state})`)
   assert.deepEqual(postMoment({ status: 'approved', scheduledAt: '2026-12-05T19:00' }).key, '2026-12-05')
   assert.equal(postMoment({ status: 'approved', scheduledAt: '2026-12-05T19:00' }).time, '19:00')
   assert.equal(postMoment({ status: 'posted', postedAt: '2026-12-05T17:30:00Z', scheduledAt: '2026-12-05T19:00' }).key, '2026-12-06', 'โพสต์แล้วใช้เวลาที่โพสต์จริง')
@@ -114,8 +119,10 @@ test('buildCalendar: วางแผนลงวัน · สถานะ · ค
   assert.equal(d10.planned, false)
   assert.equal(d10.contentNo, 70)
   assert.equal(d10.time, '08:30')
+  assert.equal(d10.state, 'ready', 'มีวันแต่ยังไม่ได้ส่งขึ้น Facebook')
+  assert.equal(d10.platformScheduled, false)
 
-  assert.deepEqual(cal.summary, { total: 6, unplanned: 1, needs: 1, planned: 3, draft: 1, approved: 0, scheduled: 1, posted: 1 })
+  assert.deepEqual(cal.summary, { total: 6, unplanned: 1, needs: 1, planned: 3, draft: 1, approved: 0, ready: 0, scheduled: 1, posted: 1 })
   assert.equal(cal.offPlanDrafts, 1)
   assert.equal(cal.next.contentNo, 58, 'ชิ้นถัดไปที่ยังไม่ได้โพสต์นับจากวันนี้')
   assert.equal(cal.hasPlan, true)
@@ -195,6 +202,55 @@ test('ภาพและแคปชั่นของรายการ: รห
   const loose = buildCalendar({ plan: PLAN, posts, year: 2026, month: 11, today: TODAY })
   assert.equal(loose.days[2].items[0].hasImage, true)
   assert.equal(loose.days[4].items[0].hasImage, false)
+})
+
+test('ช่องเวลาตามแผน: โพสต์ที่อยู่ในแผนได้วันและเวลาของแผน · นอกแผน พักไว้ หรือแผนไม่มีเวลา = ไม่มีช่อง', () => {
+  const posts = [post({ contentNo: 57, ideaId: 111 }), post({ contentNo: 58, ideaId: 113 }), post({ contentNo: 71 }), post({ contentNo: 59, ideaId: 73, status: 'archived' })]
+  const slots = planSlotMap(PLAN, posts)
+  assert.deepEqual([...slots.keys()], [57, 58])
+  assert.equal(slots.get(57).scheduledAt, '2026-12-03T19:00')
+  assert.equal(slots.get(57).label, 'พฤ. 3 ธ.ค. 19:00 น.')
+  assert.equal(slots.get(57).ms, new Date('2026-12-03T12:00:00Z').getTime(), 'เวลาของแผนเป็นเวลาไทย')
+  assert.equal(slots.get(58).date, '2026-12-04')
+  assert.equal(planSlotMap({ entries: PLAN.entries }, posts).size, 0, 'แผนไม่มีเวลาโพสต์')
+  assert.equal(planSlotMap(null, posts).size, 0)
+  assert.equal(planSlotMap(PLAN, null).size, 0)
+})
+
+test('อนุมัติแล้วเข้าปฏิทินตามแผน: ใส่วันให้เฉพาะโพสต์ในแผนที่ยังไม่มีวัน · ช่องที่ผ่านไปแล้วหรือเหลือไม่ถึง 10 นาทีไม่ใส่ให้', () => {
+  const posts = [post({ contentNo: 57, ideaId: 111 }), post({ contentNo: 71 })]
+  const before = new Date('2026-12-02T03:00:00Z').getTime()
+  const pick = approvalSchedule(posts[0], PLAN, posts, before)
+  assert.equal(pick.usable, true)
+  assert.equal(pick.scheduledAt, '2026-12-03T19:00')
+  assert.equal(pick.label, 'พฤ. 3 ธ.ค. 19:00 น.')
+  // 18:49 น. ยังตั้งเวลาได้ · 18:55 น. ใกล้เกินไป · หลังเวลาโพสต์ = ผ่านไปแล้ว
+  assert.equal(approvalSchedule(posts[0], PLAN, posts, new Date('2026-12-03T11:49:00Z').getTime()).usable, true)
+  assert.equal(approvalSchedule(posts[0], PLAN, posts, new Date('2026-12-03T11:55:00Z').getTime()).usable, false)
+  assert.equal(approvalSchedule(posts[0], PLAN, posts, new Date('2026-12-04T03:00:00Z').getTime()).usable, false)
+  assert.equal(approvalSchedule({ ...posts[0], scheduledAt: '2026-12-09T10:00' }, PLAN, posts, before), null, 'คนเลือกวันเองแล้ว ระบบไม่ทับ')
+  assert.equal(approvalSchedule(posts[1], PLAN, posts, before), null, 'โพสต์นอกแผนไม่มีวันให้ใส่')
+  assert.equal(approvalSchedule(null, PLAN, posts, before), null)
+  assert.equal(slotUsable(null), false)
+  assert.equal(slotUsable({ ms: NaN }), false)
+
+  // หลังอนุมัติและได้วันตามแผน: อยู่ในปฏิทินวันนั้นเป็นชิ้นที่พร้อมโพสต์ (ยังไม่นับว่าตั้งเวลาบน Facebook)
+  const approved = [{ ...posts[0], status: 'scheduled', scheduledAt: pick.scheduledAt, mediaAssetId: 'a1' }, posts[1]]
+  const cal = buildCalendar({ plan: PLAN, posts: approved, year: 2026, month: 11, today: new Date(before) })
+  const item = cal.days[2].items[0]
+  assert.equal(item.contentNo, 57)
+  assert.equal(item.state, 'ready')
+  assert.equal(item.stateLabel, 'พร้อมโพสต์ ยังไม่ได้ส่ง')
+  assert.equal(item.time, '19:00')
+  assert.equal(item.platformScheduled, false)
+  assert.deepEqual(item.notes, [])
+  assert.equal(cal.summary.ready, 1)
+  assert.equal(cal.summary.scheduled, 0)
+  // ส่งขึ้น Facebook แล้ว = ตั้งเวลาบน Facebook
+  const sent = buildCalendar({ plan: PLAN, posts: [{ ...approved[0], facebookPostId: 'fb9' }], year: 2026, month: 11, today: new Date(before) })
+  assert.equal(sent.days[2].items[0].state, 'scheduled')
+  assert.equal(sent.days[2].items[0].platformScheduled, true)
+  assert.equal(sent.summary.ready, 0)
 })
 
 test('research/content_plan.json: ครบทุกวันของเดือนที่วางแผน · วันไม่ซ้ำ · ชนิดถูก · ไม่มีอัตรา เงิน เบอร์ หรือคำเร่ง', () => {

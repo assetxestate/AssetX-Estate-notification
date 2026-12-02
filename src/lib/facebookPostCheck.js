@@ -10,7 +10,17 @@ const thaiTime = (iso) => {
   return Number.isNaN(t.getTime()) ? '' : t.toLocaleString('th-TH', { timeZone: 'Asia/Bangkok', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
 }
 
-export function facebookCheckSummary(check = {}, { now = new Date() } = {}) {
+// เวลาแบบที่หน้าเว็บเก็บในโพสต์ (YYYY-MM-DDTHH:mm ตามเวลาไทย ไม่มีเขตเวลา) จากเวลา ISO ที่ Facebook ตอบมา
+const bangkokLocal = (iso) => {
+  const t = new Date(iso || '')
+  if (Number.isNaN(t.getTime())) return ''
+  const parts = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Bangkok', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(t)
+  const get = (type) => parts.find((p) => p.type === type)?.value || ''
+  return `${get('year')}-${get('month')}-${get('day')}T${get('hour')}:${get('minute')}`
+}
+
+// post = โพสต์ที่กำลังตรวจ (ไม่ส่งก็ได้) ใช้บอกว่าเวลาบน Facebook ต่างจากที่หน้าเว็บจำไว้หรือไม่
+export function facebookCheckSummary(check = {}, { now = new Date(), post = null } = {}) {
   const state = String(check.state || 'exists')
   const record = { state, checkedAt: now.toISOString(), ...(check.permalink ? { permalink: check.permalink } : {}) }
   const base = { facebookCheck: record, ...(check.permalink ? { facebookPermalink: check.permalink } : {}) }
@@ -22,8 +32,17 @@ export function facebookCheckSummary(check = {}, { now = new Date() } = {}) {
         message: `Facebook เผยแพร่แล้ว${thaiTime(check.createdTime) ? ` (${thaiTime(check.createdTime)})` : ''} · ลองเปิดในหน้าต่างไม่ระบุตัวตนเพื่อดูว่าคนอื่นเห็น`,
         patch: { ...base, status: 'posted', postedAt: check.createdTime || now.toISOString(), publishError: '' },
       }
-    case 'scheduled':
-      return { tone: 'success', message: `Facebook ตั้งเวลาไว้แล้ว ยังไม่ถึงเวลาเผยแพร่${when ? ` (${when})` : ''}`, patch: base }
+    case 'scheduled': {
+      // เวลาบน Facebook คือเวลาที่จะโพสต์จริง: ถ้าคนไปแก้เวลาใน Meta Business Suite ให้รายการและปฏิทินของหน้าเว็บตามเวลานั้น
+      // (เจ้าของ 1 ธ.ค. 2569: ตั้งเวลา #56 ผิดชั่วโมง แล้วแก้ที่ Facebook โดยตรง หน้าเว็บยังค้างเวลาเดิม)
+      const local = bangkokLocal(check.scheduledAt)
+      const moved = Boolean(local && post?.scheduledAt && local !== String(post.scheduledAt).slice(0, 16))
+      return {
+        tone: 'success',
+        message: `Facebook ตั้งเวลาไว้แล้ว ยังไม่ถึงเวลาเผยแพร่${when ? ` (${when})` : ''}${moved ? ' · เวลาในเว็บถูกปรับให้ตรงกับ Facebook แล้ว' : ''}`,
+        patch: local ? { ...base, scheduledAt: local, facebookScheduledAt: check.scheduledAt } : base,
+      }
+    }
     case 'stuck':
       return {
         tone: 'warn',

@@ -28,6 +28,24 @@ test('ค้างเลยเวลา / ไม่พบ / มีแต่ร�
   assert.equal(canResendFacebookPost({ channel: 'facebook', facebookPostId: '1' }), false)
 })
 
+test('ยังรอเวลา: เวลาบน Facebook เป็นตัวจริง — แก้เวลาใน Meta Business Suite แล้วหน้าเว็บตามเวลานั้น (เก็บเป็นเวลาไทยแบบที่ช่องวันใช้)', () => {
+  const post = { channel: 'facebook', facebookPostId: '1', status: 'scheduled', scheduledAt: '2026-12-02T10:59', facebookScheduledAt: '2026-12-02T03:59:00.000Z' }
+  const moved = facebookCheckSummary({ state: 'scheduled', scheduledAt: '2026-12-02T12:00:00.000Z' }, { now, post })
+  assert.equal(moved.tone, 'success')
+  assert.equal(moved.patch.scheduledAt, '2026-12-02T19:00', '12:00 UTC = 19:00 น. เวลาไทย')
+  assert.equal(moved.patch.facebookScheduledAt, '2026-12-02T12:00:00.000Z')
+  assert.equal(moved.patch.status, undefined, 'ไม่แตะสถานะและการอนุมัติ')
+  assert.match(moved.message, /ปรับให้ตรงกับ Facebook/)
+  // เวลาเดิมตรงกันอยู่แล้ว = ไม่บอกว่าปรับ
+  const same = facebookCheckSummary({ state: 'scheduled', scheduledAt: '2026-12-02T03:59:00.000Z' }, { now, post })
+  assert.equal(same.patch.scheduledAt, '2026-12-02T10:59')
+  assert.doesNotMatch(same.message, /ปรับให้ตรง/)
+  // ข้ามวันตามเวลาไทย · Facebook ไม่บอกเวลา = ไม่แตะเวลาที่จำไว้
+  assert.equal(facebookCheckSummary({ state: 'scheduled', scheduledAt: '2026-12-02T18:30:00.000Z' }, { now }).patch.scheduledAt, '2026-12-03T01:30')
+  assert.equal(Object.hasOwn(facebookCheckSummary({ state: 'scheduled' }, { now, post }).patch, 'scheduledAt'), false)
+  assert.equal(Object.hasOwn(facebookCheckSummary({ state: 'scheduled', scheduledAt: 'ไม่ใช่เวลา' }, { now, post }).patch, 'scheduledAt'), false)
+})
+
 test('ส่งใหม่: คืนการ์ดไปแท็บร่างให้แก้และตรวจใหม่ ล้างรหัสและเวลา เก็บรหัสเดิมเป็นประวัติ', () => {
   const post = { channel: 'facebook', facebookPostId: '122208271406901474', status: 'scheduled', scheduledAt: '2026-11-10T11:30', facebookCheck: { state: 'stuck', checkedAt: now.toISOString() } }
   const patch = resendFacebookPatch(post)

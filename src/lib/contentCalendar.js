@@ -3,19 +3,22 @@
 // แหล่งข้อมูลสองทาง: (1) แผนรายวัน research/content_plan.json (2) โพสต์ในเวิร์กสเปซ (สถานะ ภาพ คลิป เวลาที่ตั้งจริง)
 // จับคู่แผนกับโพสต์ด้วยเลขคอนเทนต์ก่อน แล้วจึงใช้เลขไอเดียต้นเรื่อง · โพสต์ที่ตั้งเวลา/โพสต์แล้วแสดงตามวันจริง (ต่างจากแผน = บอกทั้งสองวัน)
 // วันที่คิดตามเวลาไทยเสมอ (เวลาที่เก็บเป็น UTC หรือแบบไม่มีเขตเวลาถูกแปลงด้วย scheduledAtMs)
-import { scheduledAtMs } from './marketingQueue.js'
+import { scheduledAtMs, FACEBOOK_MIN_SCHEDULE_MS } from './marketingQueue.js'
 import { stripEmoji } from './captionEmoji.js'
 
 export const KIND_LABELS = { poster: 'โปสเตอร์', video: 'วิดีโอ', offer: 'บริการ' }
+// ready กับ scheduled แยกกันเพราะเป็นคนละเรื่อง: มีวันในเว็บแล้วแต่ยังไม่ได้ส่งขึ้นเพจ Facebook จะยังไม่โพสต์ให้
+// (เจ้าของ 1 ธ.ค. 2569: อนุมัติแล้วโพสต์ต้องเข้าปฏิทินเป็นชิ้นที่พร้อมโพสต์)
 export const STATE_LABELS = {
   planned: 'ยังไม่ได้ทำ',
   draft: 'ร่าง รอตรวจ',
   approved: 'อนุมัติแล้ว ยังไม่ตั้งเวลา',
-  scheduled: 'ตั้งเวลาแล้ว',
+  ready: 'พร้อมโพสต์ ยังไม่ได้ส่ง',
+  scheduled: 'ตั้งเวลาบน Facebook แล้ว',
   posted: 'โพสต์แล้ว',
 }
 // ลำดับความคืบหน้า (ใช้เรียงและสรุป)
-export const STATE_ORDER = ['planned', 'draft', 'approved', 'scheduled', 'posted']
+export const STATE_ORDER = ['planned', 'draft', 'approved', 'ready', 'scheduled', 'posted']
 const TIME_ZONE = 'Asia/Bangkok'
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/
 const pad = (n) => String(n).padStart(2, '0')
@@ -58,17 +61,21 @@ export function planEntries(plan) {
 }
 
 // สถานะของแถว: ไม่มีโพสต์ (หรือโพสต์ถูกพักไว้) = ยังไม่ได้ทำ
+// อนุมัติแล้วและมีวัน: ส่งขึ้น Facebook แล้ว (มีรหัสโพสต์) = ตั้งเวลาบน Facebook · ยังไม่ส่ง = พร้อมโพสต์
 export function itemState(post) {
   if (!post || post.status === 'archived') return 'planned'
   if (post.status === 'posted') return 'posted'
-  if (['approved', 'scheduled'].includes(post.status)) return Number.isFinite(scheduledAtMs(post.scheduledAt)) ? 'scheduled' : 'approved'
+  if (['approved', 'scheduled'].includes(post.status)) {
+    if (!Number.isFinite(scheduledAtMs(post.scheduledAt))) return 'approved'
+    return post.facebookPostId ? 'scheduled' : 'ready'
+  }
   return 'draft'
 }
 
-// วันและเวลาจริงของโพสต์: โพสต์แล้ว = เวลาที่โพสต์ (ไม่มีก็ใช้เวลาที่ตั้งไว้) · ตั้งเวลาแล้ว = เวลาที่ตั้ง · อย่างอื่นไม่มีวันจริง
+// วันและเวลาจริงของโพสต์: โพสต์แล้ว = เวลาที่โพสต์ (ไม่มีก็ใช้เวลาที่ตั้งไว้) · พร้อมโพสต์หรือตั้งเวลาแล้ว = เวลาที่ตั้ง · อย่างอื่นไม่มีวันจริง
 export function postMoment(post) {
   const state = itemState(post)
-  if (state !== 'posted' && state !== 'scheduled') return null
+  if (!['posted', 'scheduled', 'ready'].includes(state)) return null
   const posted = state === 'posted' ? scheduledAtMs(post.postedAt) : NaN
   const ms = Number.isFinite(posted) ? posted : scheduledAtMs(post.scheduledAt)
   if (!Number.isFinite(ms)) return null
@@ -97,6 +104,36 @@ export function matchPlan(entries, posts) {
     if (post) { matched.set(entry.index, post); used.add(post.id) }
   }
   return { matched, used, live }
+}
+
+// ช่องเวลาตามแผนของโพสต์แต่ละชิ้น: รหัสโพสต์ → วันในแผน + เวลาโพสต์ของแผน (แผนไม่มีเวลา หรือโพสต์ไม่อยู่ในแผน = ไม่มีช่อง)
+// เจ้าของ 1 ธ.ค. 2569: กดอนุมัติแล้วโพสต์ต้องเข้าปฏิทินเป็นชิ้นที่พร้อมโพสต์ ไม่ต้องใส่วันซ้ำ เพราะแผนบอกวันไว้แล้ว
+export function planSlotMap(plan, posts) {
+  const slots = new Map()
+  const time = /^\d{2}:\d{2}$/.test(String(plan?.time || '')) ? plan.time : ''
+  if (!time) return slots
+  const entries = planEntries(plan)
+  const { matched } = matchPlan(entries, posts)
+  for (const entry of entries) {
+    const post = matched.get(entry.index)
+    if (!post || post.status === 'archived') continue
+    const scheduledAt = `${entry.date}T${time}`
+    slots.set(post.id, { date: entry.date, time, scheduledAt, ms: scheduledAtMs(scheduledAt), label: `${thaiDayLabel(entry.date)} ${time} น.` })
+  }
+  return slots
+}
+
+// ช่องตามแผนยังใช้ตั้งเวลาได้ไหม: ต้องอยู่ข้างหน้าอย่างน้อยเท่าที่ Facebook รับตั้งเวลา (10 นาที)
+export const slotUsable = (slot, now = Date.now()) => Boolean(slot) && Number.isFinite(slot.ms) && slot.ms >= Number(now) + FACEBOOK_MIN_SCHEDULE_MS
+
+// วันที่ใส่ให้ตอนอนุมัติ: โพสต์ที่อยู่ในแผนและยังไม่มีวัน ได้วันและเวลาตามแผน
+// usable = false เมื่อช่องนั้นผ่านไปแล้วหรือใกล้เกินไป → ไม่ใส่ให้ ให้คนเลือกวันใหม่เอง
+// คืน null เมื่อโพสต์มีวันอยู่แล้ว (คนเลือกเอง ระบบไม่ทับ) หรือโพสต์ไม่อยู่ในแผน
+export function approvalSchedule(post, plan, posts, now = Date.now()) {
+  if (!post || cleanText(post.scheduledAt)) return null
+  const slot = planSlotMap(plan, posts).get(post.id)
+  if (!slot) return null
+  return { ...slot, usable: slotUsable(slot, now) }
 }
 
 // ภาพของโพสต์: ผูกด้วย mediaAssetId ก่อน ไม่มีจึงดูภาพที่อ้างถึงโพสต์นี้ — กติกาเดียวกับ findMediaForPost ของหน้า /marketing
@@ -149,7 +186,7 @@ function buildItem({ entry = null, post = null, todayKey, planTime, mediaAssets 
     contentNo: usePost && Number.isInteger(post.contentNo) ? post.contentNo : null,
     ideaId: entry?.ideaId || (usePost ? post.ideaId || null : null),
     postId: usePost ? post.id : null,
-    platformScheduled: Boolean(usePost && state === 'scheduled' && post.facebookPostId),
+    platformScheduled: Boolean(usePost && state === 'scheduled'),
     mediaId,
     hasImage: Boolean(mediaId),
     hasClip: usePost ? hasClip(post) : false,

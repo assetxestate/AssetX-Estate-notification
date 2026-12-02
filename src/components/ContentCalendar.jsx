@@ -2,6 +2,7 @@
 // แสดงสามอย่างในตารางเดียว: หัวข้อในแผนที่ยังไม่ได้ทำ · ร่างที่รอตรวจ · โพสต์ที่ตั้งเวลาหรือโพสต์แล้ว (ตามวันจริง)
 // กดรายการ = ดูภาพ (กดที่ภาพเพื่อขยาย) และแคปชั่นของชิ้นนั้นในปฏิทินเลย เพื่อไล่ตรวจทั้งเดือนได้โดยไม่ต้องสลับแท็บ
 // อ่านอย่างเดียว: หน้านี้ไม่แก้เวิร์กสเปซและไม่ตั้งเวลาให้ — การอนุมัติและตั้งเวลายังทำที่แท็บ ร่าง และ โพสต์ → รายการ
+// ร่างที่อยู่ในแผน เมื่ออนุมัติจะได้วันและเวลาตามแผนเอง (หน้าแม่) แล้วขึ้นที่นี่เป็น "พร้อมโพสต์" จนกว่าจะส่งขึ้น Facebook
 // แผนรายวันมาจาก research/content_plan.json · ตรรกะล้วนอยู่ใน src/lib/contentCalendar.js
 import React, { useMemo, useState } from 'react'
 import { buildCalendar, thaiDayLabel, STATE_LABELS, STATE_ORDER, WEEKDAY_LABELS } from '../lib/contentCalendar.js'
@@ -54,6 +55,7 @@ function ItemDetail({ item, media = null, onOpenPost }) {
             : (item.hasImage ? (image ? 'มีแล้ว' : 'มีแล้ว กำลังโหลดภาพ') : 'ยังไม่มี')}</p>
         )}
         {item.platformScheduled && <p className="cal-line"><span>การส่ง</span>ตั้งเวลาบน Facebook แล้ว ระบบของ Facebook จะโพสต์เอง</p>}
+        {item.state === 'ready' && <p className="cal-line"><span>การส่ง</span>ยังไม่ได้ส่งขึ้นเพจ ไปที่แท็บ โพสต์ แล้วกด ตั้งเวลา Facebook ของชิ้นนี้</p>}
         {item.ideaId && <p className="cal-line"><span>ต้นเรื่อง</span>ไอเดีย {item.ideaId}</p>}
         {item.notes.length > 0 && <ul className="cal-notes">{item.notes.map((note) => <li key={note}>{note}</li>)}</ul>}
         {item.postId !== null && item.contentNo
@@ -112,6 +114,9 @@ export default function ContentCalendar({ posts = [], plan = null, mediaAssets =
       )}
       {s.approved > 0 && (
         <div className="mx-calendar-unscheduled">อนุมัติแล้วแต่ยังไม่ตั้งเวลา {s.approved} ชิ้น <button type="button" className="mx-secondary" onClick={onQueue}>ไปตั้งเวลาในรายการ</button></div>
+      )}
+      {s.ready > 0 && (
+        <div className="mx-calendar-unscheduled">พร้อมโพสต์ {s.ready} ชิ้น แต่ยังไม่ได้ส่งขึ้นเพจ · Facebook จะโพสต์ให้เมื่อกด ตั้งเวลา Facebook ของชิ้นนั้นแล้วเท่านั้น <button type="button" className="mx-secondary" onClick={onQueue}>ไปที่รายการโพสต์</button></div>
       )}
       {cal.offPlanDrafts > 0 && <div className="mx-calendar-unscheduled">มีร่างรอตรวจที่ไม่อยู่ในแผน {cal.offPlanDrafts} ชิ้น (ไม่มีวัน จึงไม่ขึ้นในปฏิทิน)</div>}
       {!cal.hasPlan && allItems.length === 0 && <div className="mx-calendar-unscheduled">ไม่มีโพสต์ที่ตั้งเวลาหรือโพสต์แล้วในเดือนนี้</div>}
