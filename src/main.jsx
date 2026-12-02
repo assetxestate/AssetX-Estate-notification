@@ -68,7 +68,9 @@ function Root() {
     ? 'marketing'
     : window.location.pathname === '/cases'
       ? 'cases'
-      : 'main'
+      : window.location.pathname === '/land-docs'
+        ? 'landdocs'
+        : 'main'
 
   return <App initialView={initialView} onLogout={handleLogout} />
 }

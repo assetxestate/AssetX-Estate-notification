@@ -77,6 +77,7 @@ const InvestorPage = lazyPage(() => import("./InvestorPage.jsx"));
 const DashboardPage = lazyPage(() => import("./DashboardPage.jsx"));
 const MarketingPage = lazyPage(() => import("./MarketingPage.jsx"));
 const CaseWorkflowPage = lazyPage(() => import("./CaseWorkflowPage.jsx"));
+const LandDocsPage = lazyPage(() => import("./LandDocsPage.jsx"));
 const TaxPage = lazyPage(() => import("./TaxPage.jsx"));
 const LegalPage = lazyPage(() => import("./LegalPage.jsx"));
 const ReservationPage = lazyPage(() => import("./ReservationPage.jsx"));
@@ -147,7 +148,7 @@ export default function App({ initialView = "main", onLogout }) {
   );
   const openView = (view) => {
     setCurrentView(view);
-    const nextPath = view === "marketing" ? "/marketing" : view === "cases" ? "/cases" : "/";
+    const nextPath = view === "marketing" ? "/marketing" : view === "cases" ? "/cases" : view === "landdocs" ? "/land-docs" : "/";
     if (window.location.pathname !== nextPath) window.history.pushState({}, "", nextPath);
   };
 
@@ -895,6 +896,22 @@ export default function App({ initialView = "main", onLogout }) {
                 เคสงาน
               </button>
               <button
+                onClick={() => openView(currentView === "landdocs" ? "main" : "landdocs")}
+                title="เตรียมสัญญาขายฝาก ท.ด.21 ใบสรุปยอด และรายการเอกสารก่อนไปสำนักงานที่ดิน"
+                style={{
+                  background: currentView === "landdocs" ? withAlpha(BRAND.teal, "26") : withAlpha(BRAND.orange, "1F"),
+                  border: `1px solid ${currentView === "landdocs" ? BRAND.teal : BRAND.orange}`,
+                  padding: "6px 14px",
+                  borderRadius: 8,
+                  color: currentView === "landdocs" ? BRAND.teal : "var(--ax-c-fdba74)",
+                  fontSize: 12,
+                  fontWeight: 700,
+                  cursor: "pointer",
+                }}
+              >
+                เอกสารที่ดิน
+              </button>
+              <button
                 onClick={() => openView(currentView === "marketing" ? "main" : "marketing")}
                 style={{
                   background: currentView === "marketing" ? "rgba(45,212,191,0.15)" : "rgba(124,58,237,0.12)",
@@ -943,6 +960,10 @@ export default function App({ initialView = "main", onLogout }) {
 
         {currentView === "cases" && (
           <CaseWorkflowPage onBack={() => openView("main")} />
+        )}
+
+        {currentView === "landdocs" && (
+          <LandDocsPage onBack={() => openView("main")} />
         )}
 
         {currentView === "marketing" && (

@@ -16,6 +16,7 @@ import brokersHandler from '../server/brokers.js'
 import proofHandler from '../server/marketing-proof.js'
 import mediaHandler from '../server/marketing-media.js'
 import clipHandler from '../server/marketing-clip.js'
+import landDocsHandler from '../server/land-docs.js'
 
 const handlers = {
   notices: noticesHandler,
@@ -47,6 +48,8 @@ const handlers = {
   media: mediaHandler,
   // คลิปวิดีโอของคอนเทนต์: ที่เก็บไฟล์ (bucket ปิด marketing-clips) + ส่งขึ้นเพจเป็น Reel (24 พ.ย. 2569)
   clip: clipHandler,
+  // แฟ้มเอกสารนิติกรรมที่ดิน + ทะเบียนบุคคลที่ใช้ซ้ำ (ตารางจาก supabase_land_docs.sql · 2 ธ.ค. 2569) — ข้อมูลส่วนบุคคล ดูได้เฉพาะผู้ล็อกอิน
+  'land-docs': landDocsHandler,
 }
 
 function inferFeature(req) {
@@ -73,6 +76,7 @@ function inferFeature(req) {
   if (path.endsWith('/marketing-proof')) return 'proof'
   if (path.endsWith('/marketing-media')) return 'media'
   if (path.endsWith('/marketing-clip')) return 'clip'
+  if (path.endsWith('/land-docs')) return 'land-docs'
   return ''
 }
 

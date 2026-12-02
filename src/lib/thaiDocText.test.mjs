@@ -1,0 +1,135 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {
+  addMonths,
+  addressText,
+  ageOn,
+  areaSqw,
+  areaText,
+  bahtText,
+  cleanPlace,
+  formatThaiId,
+  isValidThaiId,
+  localityText,
+  moneyText,
+  numberText,
+  parseNumber,
+  personName,
+  termText,
+  thaiDateCompact,
+  thaiDateLong,
+  thaiDateParts,
+  thaiDateShort,
+  thaiDateSlash,
+  toSatang,
+} from './thaiDocText.js'
+import { numberToThaiText } from './notice.js'
+
+// เลขบัตรสมมติที่หลักตรวจสอบถูก (สร้างจาก 12 หลักแรก)
+function makeId(first12) {
+  let sum = 0
+  for (let i = 0; i < 12; i += 1) sum += Number(first12[i]) * (13 - i)
+  return `${first12}${(11 - (sum % 11)) % 10}`
+}
+
+test('จำนวนเงินเป็นตัวหนังสือ: เอ็ด ล้าน สตางค์ และค่าที่พิมพ์มาเป็นข้อความ', () => {
+  const cases = [
+    [0, 'ศูนย์บาทถ้วน'],
+    [1, 'หนึ่งบาทถ้วน'],
+    [11, 'สิบเอ็ดบาทถ้วน'],
+    [21, 'ยี่สิบเอ็ดบาทถ้วน'],
+    [101, 'หนึ่งร้อยเอ็ดบาทถ้วน'],
+    [1_000_001, 'หนึ่งล้านเอ็ดบาทถ้วน'],
+    [2_250_000, 'สองล้านสองแสนห้าหมื่นบาทถ้วน'],
+    [10_500_000, 'สิบล้านห้าแสนบาทถ้วน'],
+    [12_075_000, 'สิบสองล้านเจ็ดหมื่นห้าพันบาทถ้วน'],
+    [21_000_000, 'ยี่สิบเอ็ดล้านบาทถ้วน'],
+    [21_000_021, 'ยี่สิบเอ็ดล้านยี่สิบเอ็ดบาทถ้วน'],
+    [0.5, 'ห้าสิบสตางค์'],
+    [1.25, 'หนึ่งบาทยี่สิบห้าสตางค์'],
+    [100.01, 'หนึ่งร้อยบาทหนึ่งสตางค์'],
+    [0.285, 'ยี่สิบเก้าสตางค์'],
+    ['2,000,000', 'สองล้านบาทถ้วน'],
+    ['๒๐๐', 'สองร้อยบาทถ้วน'],
+  ]
+  for (const [input, expected] of cases) assert.equal(bahtText(input), expected, String(input))
+  assert.equal(bahtText(''), '')
+  assert.equal(bahtText(-5), '')
+  assert.equal(bahtText('abc'), '')
+})
+
+test('ตัวหนังสือจำนวนเต็มตรงกับตัวเดิมในหนังสือแจ้งเตือน (notice.js)', () => {
+  const samples = [1, 2, 10, 11, 12, 20, 21, 99, 100, 101, 111, 1000, 1001, 10001, 100001, 999999, 1_000_000, 1_000_001, 1_000_010, 1_100_000, 10_000_000, 10_000_001, 21_000_021, 123_456_789, 1_000_000_000]
+  for (const n of samples) assert.equal(bahtText(n), numberToThaiText(n), String(n))
+})
+
+test('รูปแบบเงิน ตัวเลข และสตางค์', () => {
+  assert.equal(moneyText(2_000_000), '2,000,000')
+  assert.equal(moneyText(2_000_000.5), '2,000,000.50')
+  assert.equal(moneyText(25_000, { decimals: 2 }), '25,000.00')
+  assert.equal(moneyText(''), '')
+  assert.equal(parseNumber('2,000,000'), 2_000_000)
+  assert.equal(parseNumber(' 1 500 000 '), 1_500_000)
+  assert.equal(parseNumber('๒๐๐'), 200)
+  assert.equal(parseNumber('abc'), null)
+  assert.equal(parseNumber(''), null)
+  assert.equal(toSatang(0.285), 29)
+  assert.equal(numberText('1.50'), '1.5')
+  assert.equal(numberText(1.25), '1.25')
+})
+
+test('วันที่ พ.ศ. ทุกแบบที่ใช้ในเอกสาร', () => {
+  assert.equal(thaiDateLong('2026-03-06'), '6 มีนาคม พ.ศ. 2569')
+  assert.equal(thaiDateLong('2026-03-06', { era: false }), '6 มีนาคม 2569')
+  assert.equal(thaiDateShort('2026-06-06'), '6 มิ.ย. 2569')
+  assert.equal(thaiDateSlash('2026-03-06'), '06 / 03 / 2569')
+  assert.equal(thaiDateCompact('2026-03-06'), '06032569')
+  assert.deepEqual(thaiDateParts('2026-07-20'), { day: '20', month: 'กรกฎาคม', year: '2569' })
+  assert.equal(thaiDateLong('2026-02-30'), '')
+  assert.equal(thaiDateShort('06/03/2026'), '')
+})
+
+test('เลื่อนเดือนชนวันสิ้นเดือน และไม่ไหลสะสม', () => {
+  assert.equal(addMonths('2026-01-31', 1), '2026-02-28')
+  assert.equal(addMonths('2026-01-31', 2), '2026-03-31')
+  assert.equal(addMonths('2028-01-31', 1), '2028-02-29')
+  assert.equal(addMonths('2026-12-15', 1), '2027-01-15')
+  assert.equal(addMonths('2026-12-15', -1), '2026-11-15')
+  assert.equal(addMonths('2026-03-06', 12), '2027-03-06')
+  assert.equal(addMonths('bad', 1), '')
+})
+
+test('อายุเต็มปี ณ วันทำสัญญา', () => {
+  assert.equal(ageOn('1980-03-07', '2026-03-06'), 45)
+  assert.equal(ageOn('1980-03-07', '2026-03-07'), 46)
+  assert.equal(ageOn('', '2026-03-07'), null)
+})
+
+test('เลขบัตรประชาชน: หลักตรวจสอบและรูปแบบ', () => {
+  const id = makeId('123456789012')
+  assert.equal(id, '1234567890121')
+  assert.equal(isValidThaiId(id), true)
+  assert.equal(isValidThaiId('1-2345-67890-12-1'), true)
+  assert.equal(isValidThaiId('1234567890122'), false)
+  assert.equal(isValidThaiId('123456789012'), false)
+  assert.equal(formatThaiId('1234567890121'), '1-2345-67890-12-1')
+  assert.equal(formatThaiId('1 2345 67890 12 1'), '1-2345-67890-12-1')
+})
+
+test('ระยะเวลา เนื้อที่ ที่อยู่ และชื่อ', () => {
+  assert.equal(termText(12), '1 ปี')
+  assert.equal(termText('18'), '1 ปี 6 เดือน')
+  assert.equal(termText(6), '6 เดือน')
+  assert.equal(termText(24), '2 ปี')
+  assert.equal(termText(0), '')
+  assert.equal(areaText({ rai: '2', ngan: '1', wa: '40.90' }), '2 ไร่ 1 งาน 40.9 ตารางวา')
+  assert.equal(areaText({ rai: '', ngan: '1', wa: '75.4' }), '0 ไร่ 1 งาน 75.4 ตารางวา')
+  assert.equal(areaSqw({ rai: '1', ngan: '2', wa: '30.5' }), 630.5)
+  assert.equal(cleanPlace('ต.บางเลน'), 'บางเลน')
+  assert.equal(localityText({ tambon: 'ต.ตัวอย่าง', amphoe: 'อ.เมืองตัวอย่าง', province: 'จ.นนทบุรี' }), 'ตำบลตัวอย่าง อำเภอเมืองตัวอย่าง จังหวัดนนทบุรี')
+  assert.equal(
+    addressText({ houseNo: '99/1', moo: '3', soi: 'ตัวอย่าง 20', road: 'ถ.ทดสอบ', tambon: 'แขวงตัวอย่าง', amphoe: 'เขตทดสอบ', province: 'กรุงเทพฯ', postcode: '10140' }),
+    '99/1 หมู่ที่ 3 ซอยตัวอย่าง 20 ถ.ทดสอบ แขวงตัวอย่าง เขตทดสอบ กรุงเทพมหานคร 10140',
+  )
+  assert.equal(personName({ prefix: 'นาย', firstName: 'ทดสอบ', lastName: 'ระบบ' }), 'นายทดสอบ ระบบ')
+})
