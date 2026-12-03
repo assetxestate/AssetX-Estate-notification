@@ -88,7 +88,13 @@
       "id": "land-docs-push",
       "owner": "decide",
       "text": "ส่งหน้าเอกสารที่ดินขึ้นเว็บจริงตอนนี้เลยหรือไม่",
-      "done": false,
+      "done": true,
+      "done_at": "2026-12-03T08:18:38.931Z",
+      "choice": "a",
+      "choice_at": "2026-12-03T08:14:53.481Z",
+      "choice_note": null,
+      "acted": true,
+      "acted_at": "2026-12-03T08:15:56.000Z",
       "options": [
         {
           "id": "a",
