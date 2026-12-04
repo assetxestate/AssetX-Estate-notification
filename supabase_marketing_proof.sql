@@ -127,6 +127,11 @@ GRANT SELECT, INSERT, DELETE ON public.marketing_claim_sources TO service_role; 
 GRANT SELECT, INSERT ON public.marketing_content_reviews TO service_role;         -- บันทึกการอนุมัติ: เพิ่มอย่างเดียว
 GRANT USAGE, SELECT ON SEQUENCE public.marketing_content_briefs_id_seq, public.marketing_evidence_sources_id_seq,
   public.marketing_proof_claims_id_seq, public.marketing_content_reviews_id_seq TO service_role;
+-- ถอนสิทธิ์ส่วนเกิน (ดูหัวไฟล์): Supabase ให้สิทธิ์ทุกอย่างแก่ service_role กับตารางใหม่มาเอง การ GRANT เฉพาะบางสิทธิ์จึงไม่พอ
+-- (ตรวจจริง 4 ธ.ค. 2569: ก่อนมีบรรทัดเหล่านี้ ลบได้ทุกตาราง และแก้บันทึกการอนุมัติได้)
+REVOKE DELETE, TRUNCATE ON public.marketing_content_briefs, public.marketing_evidence_sources, public.marketing_proof_claims FROM service_role;
+REVOKE TRUNCATE ON public.marketing_claim_sources FROM service_role;                    -- ตารางเชื่อม: ถอดลิงก์ทีละแถวได้ ล้างทั้งตารางไม่ได้
+REVOKE UPDATE, DELETE, TRUNCATE ON public.marketing_content_reviews FROM service_role;  -- บันทึกการอนุมัติ: เพิ่มอย่างเดียว ไม่แก้ ไม่ลบ
 
 NOTIFY pgrst, 'reload schema';
 

@@ -1,0 +1,56 @@
+-- ============================================================
+-- AssetX — ถอนสิทธิ์ลบของ service_role จากตารางที่ไฟล์ตั้งต้นสัญญาว่า "ไม่มี DELETE" (4 ธ.ค. 2569)
+--
+-- ทำไม: Supabase ให้สิทธิ์ทุกอย่าง (รวม DELETE · TRUNCATE) แก่ service_role กับตารางใหม่มาเองตั้งแต่สร้าง
+--   ไฟล์ตั้งต้นเดิมแค่ "ไม่ GRANT DELETE" จึงไม่ได้ล็อกจริง
+--   ตรวจ 4 ธ.ค. 2569 ด้วยตัวกรองที่ตรงแถวไม่ได้ (ไม่มีแถวถูกลบ): คีย์ service role ลบได้ครบ 16 ตาราง
+--   และแก้บันทึกการอนุมัติ (marketing_content_reviews) ได้ · คีย์เบราว์เซอร์ถูกปฏิเสธถูกต้องอยู่แล้ว
+-- หลังรัน: คีย์ service role (บน Vercel และใน .env.local) ลบแถวจากตารางเหล่านี้ไม่ได้ (ข้อผิดพลาด 42501)
+--   โค้ดของระบบไม่ได้ลบจากตารางเหล่านี้ (ตรวจแล้ว) ยกเว้นตารางเชื่อม marketing_claim_sources ซึ่งยังถอดลิงก์ทีละแถวได้
+--   ถ้าวันหนึ่งต้องลบจริง ทำได้จาก Supabase Dashboard (Table Editor / SQL Editor ใช้สิทธิ์เจ้าของฐานข้อมูล ไม่ใช่ service role)
+-- รันครั้งเดียวใน Supabase Dashboard → SQL Editor (รันซ้ำได้ ไม่แตะข้อมูล) · บรรทัดสุดท้ายแสดงผลตรวจ ควรขึ้น "ล็อกครบ 17 ตาราง"
+-- ไฟล์ตั้งต้นของแต่ละตารางมีบรรทัดเดียวกันแล้ว (ใช้ตอนสร้างฐานข้อมูลใหม่)
+-- ไม่รวม: payment_additions (ถอนไว้แล้ว) · land_doc_cases / land_doc_people (อยู่ใน supabase_land_docs.sql)
+-- ============================================================
+
+-- supabase_brokers.sql
+REVOKE DELETE, TRUNCATE ON public.brokers FROM service_role;
+-- supabase_diary.sql
+REVOKE DELETE, TRUNCATE ON public.diary_days FROM service_role;
+REVOKE DELETE, TRUNCATE ON public.diary_commands FROM service_role;
+-- supabase_market_survey_jobs.sql
+REVOKE DELETE, TRUNCATE ON public.market_survey_jobs FROM service_role;
+-- supabase_marketing_content_jobs.sql
+REVOKE DELETE, TRUNCATE ON public.marketing_content_jobs FROM service_role;
+-- supabase_marketing_image_jobs.sql
+REVOKE DELETE, TRUNCATE ON public.marketing_image_jobs, public.marketing_image_worker FROM service_role;
+-- supabase_marketing_ideas.sql
+REVOKE DELETE, TRUNCATE ON public.marketing_ideas, public.marketing_content, public.leads FROM service_role;
+-- supabase_marketing_brief_jobs.sql
+REVOKE DELETE, TRUNCATE ON public.marketing_brief_jobs FROM service_role;
+-- supabase_poster_refs.sql
+REVOKE DELETE, TRUNCATE ON public.poster_refs FROM service_role;
+-- supabase_marketing_proof.sql
+REVOKE DELETE, TRUNCATE ON public.marketing_content_briefs, public.marketing_evidence_sources, public.marketing_proof_claims FROM service_role;
+REVOKE TRUNCATE ON public.marketing_claim_sources FROM service_role;                    -- ตารางเชื่อม: ถอดลิงก์ทีละแถวได้ ล้างทั้งตารางไม่ได้
+REVOKE UPDATE, DELETE, TRUNCATE ON public.marketing_content_reviews FROM service_role;  -- บันทึกการอนุมัติ: เพิ่มอย่างเดียว ไม่แก้ ไม่ลบ
+
+NOTIFY pgrst, 'reload schema';
+
+-- ตรวจผลทันที (อ่านอย่างเดียว): ควรได้แถวเดียว "ล็อกครบ 17 ตาราง"
+WITH chk AS (
+  SELECT t, (
+      has_table_privilege('service_role', 'public.' || t, 'TRUNCATE')
+      OR (has_table_privilege('service_role', 'public.' || t, 'DELETE') <> (t = 'marketing_claim_sources'))
+      OR (t = 'marketing_content_reviews' AND has_table_privilege('service_role', 'public.' || t, 'UPDATE'))
+    ) AS still_open
+  FROM unnest(ARRAY[
+    'brokers', 'diary_days', 'diary_commands', 'market_survey_jobs', 'marketing_content_jobs',
+    'marketing_image_jobs', 'marketing_image_worker', 'marketing_ideas', 'marketing_content', 'leads',
+    'marketing_brief_jobs', 'poster_refs', 'marketing_content_briefs', 'marketing_evidence_sources',
+    'marketing_proof_claims', 'marketing_claim_sources', 'marketing_content_reviews'
+  ]) AS t
+)
+SELECT CASE WHEN bool_or(still_open) THEN 'ยังไม่ล็อก: ' || string_agg(t, ', ') FILTER (WHERE still_open)
+            ELSE 'ล็อกครบ ' || count(*) || ' ตาราง' END AS "ผลตรวจ"
+FROM chk;

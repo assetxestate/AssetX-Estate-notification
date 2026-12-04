@@ -33,4 +33,7 @@ REVOKE ALL ON public.diary_days FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON public.diary_commands FROM PUBLIC, anon, authenticated;
 GRANT SELECT, INSERT, UPDATE ON public.diary_days TO service_role;
 GRANT SELECT, INSERT, UPDATE ON public.diary_commands TO service_role;
--- ไม่ GRANT DELETE โดยตั้งใจ: ประวัติคำสั่งและบันทึกรายวันไม่ลบ (เปลี่ยนสถานะเป็น dropped แทน)
+-- ไม่ให้ลบแม้แต่ service role: ประวัติคำสั่งและบันทึกรายวันไม่ลบ (เปลี่ยนสถานะเป็น dropped แทน)
+-- Supabase ให้สิทธิ์ลบแก่ service_role กับตารางใหม่มาเอง การไม่ GRANT DELETE จึงไม่พอ (ตรวจจริง 4 ธ.ค. 2569)
+REVOKE DELETE, TRUNCATE ON public.diary_days FROM service_role;
+REVOKE DELETE, TRUNCATE ON public.diary_commands FROM service_role;

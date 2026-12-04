@@ -86,4 +86,5 @@ ALTER TABLE public.leads             ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON public.marketing_ideas, public.marketing_content, public.leads FROM PUBLIC, anon, authenticated;
 GRANT SELECT, INSERT, UPDATE ON public.marketing_ideas, public.marketing_content, public.leads TO service_role;
 GRANT USAGE, SELECT ON SEQUENCE public.marketing_ideas_id_seq, public.marketing_content_id_seq, public.leads_id_seq TO service_role;
--- ไม่ GRANT DELETE โดยตั้งใจ (ดูหัวไฟล์)
+-- ไม่ให้ลบแม้แต่ service role (ดูหัวไฟล์): Supabase ให้สิทธิ์ลบแก่ service_role กับตารางใหม่มาเอง การไม่ GRANT DELETE จึงไม่พอ (ตรวจจริง 4 ธ.ค. 2569)
+REVOKE DELETE, TRUNCATE ON public.marketing_ideas, public.marketing_content, public.leads FROM service_role;

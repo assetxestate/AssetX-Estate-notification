@@ -46,4 +46,5 @@ ALTER TABLE public.poster_refs ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON public.poster_refs FROM PUBLIC, anon, authenticated;
 GRANT SELECT, INSERT, UPDATE ON public.poster_refs TO service_role;
 GRANT USAGE, SELECT ON SEQUENCE public.poster_refs_id_seq TO service_role;
--- ไม่ GRANT DELETE โดยตั้งใจ
+-- ไม่ให้ลบแม้แต่ service role (ดูหัวไฟล์): Supabase ให้สิทธิ์ลบแก่ service_role กับตารางใหม่มาเอง การไม่ GRANT DELETE จึงไม่พอ (ตรวจจริง 4 ธ.ค. 2569)
+REVOKE DELETE, TRUNCATE ON public.poster_refs FROM service_role;

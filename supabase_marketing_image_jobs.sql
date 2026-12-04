@@ -53,7 +53,8 @@ ALTER TABLE public.marketing_image_worker ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON public.marketing_image_jobs, public.marketing_image_worker FROM PUBLIC, anon, authenticated;
 GRANT SELECT, INSERT, UPDATE ON public.marketing_image_jobs, public.marketing_image_worker TO service_role;
 GRANT USAGE, SELECT ON SEQUENCE public.marketing_image_jobs_id_seq TO service_role;
--- ไม่ GRANT DELETE โดยตั้งใจ (ดูหัวไฟล์)
+-- ไม่ให้ลบแม้แต่ service role (ดูหัวไฟล์): Supabase ให้สิทธิ์ลบแก่ service_role กับตารางใหม่มาเอง การไม่ GRANT DELETE จึงไม่พอ (ตรวจจริง 4 ธ.ค. 2569)
+REVOKE DELETE, TRUNCATE ON public.marketing_image_jobs, public.marketing_image_worker FROM service_role;
 
 -- bucket เก็บภาพที่เจนเสร็จ: ไม่สาธารณะ (service role อ่าน/เขียนได้โดยไม่ต้องมี policy)
 INSERT INTO storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
