@@ -185,6 +185,44 @@ export function thaiDateParts(iso) {
   return { day: String(p.d), month: THAI_MONTHS[p.m - 1], year: String(p.y + 543) }
 }
 
+// ---------- ช่องกรอกวันที่แบบ พ.ศ. ----------
+// เอกสารราชการใช้ปี พ.ศ. (เจ้าของขอ 4 ธ.ค. 2569) ช่องวันที่ของหน้า /land-docs จึงให้พิมพ์ "วว/ดด/ปปปป" เป็นปี พ.ศ.
+// แต่ในแฟ้มยังเก็บเป็น ISO ค.ศ. เหมือนเดิม ตัวพิมพ์เอกสาร ด่านตรวจ และฐานข้อมูลจึงไม่ต้องเปลี่ยน
+
+export const BE_OFFSET = 543
+
+// อ่านข้อความในช่อง: ตัวคั่น / - . หรือเว้นวรรค · วันและเดือนหลักเดียวได้ · ตัวเลขติดกัน 8 หลัก "23092566" ได้ · เลขไทยได้
+// ปีต้องครบ 4 หลัก: ไม่เดาปี 2 หลัก (66 เป็นได้ทั้ง 2466 และ 2566) และไม่แปลงปี ค.ศ. ให้เอง แต่บอกให้แก้แทน
+// state: empty · ok (มี iso) · format (ยังพิมพ์ไม่ครบหรือไม่ใช่รูปแบบนี้) · ce-year (ปีอยู่ในช่วง ค.ศ.) · no-date (ไม่มีวันนี้ในปฏิทิน)
+export function parseBeDateInput(text) {
+  const raw = toArabicDigits(text).trim()
+  if (!raw) return { state: 'empty', iso: '' }
+  let parts = raw.split(/[/.\s-]+/)
+  if (parts.length === 1 && /^\d{8}$/.test(raw)) parts = [raw.slice(0, 2), raw.slice(2, 4), raw.slice(4)]
+  const shapeOk = parts.length === 3 && parts.every((part) => /^\d+$/.test(part))
+    && parts[0].length <= 2 && parts[1].length <= 2 && parts[2].length === 4
+  if (!shapeOk) return { state: 'format', iso: '' }
+  const [d, m, year] = parts.map(Number)
+  if (year >= 1900 && year <= 2200) return { state: 'ce-year', iso: '', year }
+  const y = year - BE_OFFSET
+  if (y < 1900 || y > 2200 || m < 1 || m > 12 || d < 1 || d > daysInMonth(y, m)) return { state: 'no-date', iso: '' }
+  return { state: 'ok', iso: isoDate(y, m, d) }
+}
+
+// ISO ค.ศ. → ข้อความในช่อง "23/09/2566" (ค่าที่อ่านไม่ได้ = '')
+export function beDateInput(iso) {
+  const p = parseIsoDate(iso)
+  if (!p) return ''
+  return `${pad2(p.d)}/${pad2(p.m)}/${p.y + BE_OFFSET}`
+}
+
+// แสดงใต้ช่องวันที่ไว้เทียบกับเอกสารที่ใช้ ค.ศ.: "23 ก.ย. ค.ศ. 2023"
+export function ceDateShort(iso) {
+  const p = parseIsoDate(iso)
+  if (!p) return ''
+  return `${p.d} ${THAI_MONTHS_SHORT[p.m - 1]} ค.ศ. ${p.y}`
+}
+
 // ---------- เลขประจำตัวประชาชน ----------
 
 export function idDigits(value) {

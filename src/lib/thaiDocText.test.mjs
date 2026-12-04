@@ -7,12 +7,15 @@ import {
   areaSqw,
   areaText,
   bahtText,
+  beDateInput,
+  ceDateShort,
   cleanPlace,
   formatThaiId,
   isValidThaiId,
   localityText,
   moneyText,
   numberText,
+  parseBeDateInput,
   parseNumber,
   personName,
   termText,
@@ -87,6 +90,44 @@ test('วันที่ พ.ศ. ทุกแบบที่ใช้ในเ�
   assert.deepEqual(thaiDateParts('2026-07-20'), { day: '20', month: 'กรกฎาคม', year: '2569' })
   assert.equal(thaiDateLong('2026-02-30'), '')
   assert.equal(thaiDateShort('06/03/2026'), '')
+})
+
+test('ช่องกรอกวันที่ พ.ศ.: อ่านข้อความเป็น ISO ค.ศ. และแสดงกลับ', () => {
+  const ok = (text, iso) => assert.deepEqual(parseBeDateInput(text), { state: 'ok', iso }, text)
+  ok('23/09/2566', '2023-09-23')
+  ok('23-09-2566', '2023-09-23')
+  ok('23.09.2566', '2023-09-23')
+  ok(' 23 / 9 / 2566 ', '2023-09-23')
+  ok('1/1/2570', '2027-01-01')
+  ok('23092566', '2023-09-23')
+  ok('๒๓/๐๙/๒๕๖๖', '2023-09-23')
+  ok('29/02/2567', '2024-02-29') // ค.ศ. 2024 เป็นปีอธิกสุรทิน
+  ok('31/12/2743', '2200-12-31')
+  ok('01/01/2443', '1900-01-01')
+
+  assert.deepEqual(parseBeDateInput(''), { state: 'empty', iso: '' })
+  assert.deepEqual(parseBeDateInput('   '), { state: 'empty', iso: '' })
+  for (const text of ['23/09', '23/09/25', '23/09/256', '2566-09-23', '23/09/2566/', '23/09/25666', '230925', 'ก/ข/ค', '123/09/2566']) {
+    assert.deepEqual(parseBeDateInput(text), { state: 'format', iso: '' }, text)
+  }
+  // ปี ค.ศ. ไม่ถูกแปลงให้เอง
+  assert.deepEqual(parseBeDateInput('23/09/2023'), { state: 'ce-year', iso: '', year: 2023 })
+  assert.deepEqual(parseBeDateInput('05/05/1980'), { state: 'ce-year', iso: '', year: 1980 })
+  for (const text of ['29/02/2566', '31/04/2566', '00/01/2566', '01/13/2566', '01/00/2566', '01/01/2300', '01/01/2744']) {
+    assert.deepEqual(parseBeDateInput(text), { state: 'no-date', iso: '' }, text)
+  }
+
+  assert.equal(beDateInput('2023-09-23'), '23/09/2566')
+  assert.equal(beDateInput('2027-01-01'), '01/01/2570')
+  assert.equal(beDateInput('2566-09-23'), '')
+  assert.equal(beDateInput(''), '')
+  assert.equal(ceDateShort('2023-09-23'), '23 ก.ย. ค.ศ. 2023')
+  assert.equal(ceDateShort('2026-12-20'), '20 ธ.ค. ค.ศ. 2026')
+  assert.equal(ceDateShort('bad'), '')
+  // ไป-กลับครบรอบ: ข้อความที่ระบบแสดงอ่านกลับได้ค่าเดิม
+  for (const iso of ['1950-06-15', '2024-02-29', '2026-12-31', '2099-01-01']) {
+    assert.equal(parseBeDateInput(beDateInput(iso)).iso, iso, iso)
+  }
 })
 
 test('เลื่อนเดือนชนวันสิ้นเดือน และไม่ไหลสะสม', () => {

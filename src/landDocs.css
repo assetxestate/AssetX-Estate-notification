@@ -94,6 +94,16 @@ button.ld-count { cursor: pointer; }
 .ld-field small { font-weight: 400; font-size: 12px; color: var(--ax-c-94a3b8); line-height: 1.45; }
 .ld-field small.bad { color: var(--ax-c-fca5a5); }
 .ld-field small.good { color: var(--ax-c-6ee7b7); }
+/* ช่องวันที่ พ.ศ.: ช่องพิมพ์ + ป้าย พ.ศ. ท้ายช่อง + ปุ่มปฏิทิน (ตัวเลือกวันที่ของเบราว์เซอร์ซ่อนอยู่ใต้ปุ่ม ไว้เปิดด้วย showPicker) */
+.ld-date { position: relative; display: flex; gap: 6px; align-items: stretch; min-width: 0; }
+.ld-date-box { position: relative; flex: 1; min-width: 0; }
+.ld-field .ld-date-box input { padding-right: 38px; }
+.ld-date-era { position: absolute; right: 9px; top: 50%; transform: translateY(-50%); font-size: 12px; font-weight: 400; color: var(--ax-c-94a3b8); pointer-events: none; }
+.ld-date-pick { flex: none; width: 34px; display: grid; place-items: center; padding: 0; background: var(--ax-c-07101f); border: 1px solid var(--ax-c-334155); border-radius: 6px; color: var(--ax-text-pri); cursor: pointer; }
+.ld-date-pick:hover { border-color: var(--ax-teal); }
+.ld-date-pick:focus-visible { outline: 2px solid var(--ax-teal); outline-offset: 1px; }
+.ld-date-pick:disabled { cursor: default; opacity: .6; }
+.ld-field .ld-date-native { position: absolute; right: 0; bottom: 0; width: 1px; height: 1px; padding: 0; border: 0; opacity: 0; pointer-events: none; }
 .ld-check { display: flex; align-items: flex-start; gap: 8px; font-size: 13px; color: var(--ax-text-pri); cursor: pointer; line-height: 1.5; }
 .ld-check input { width: 16px; height: 16px; margin-top: 2px; accent-color: var(--ax-teal); flex: none; }
 .ld-checks { display: grid; gap: 8px; margin-top: 12px; }
@@ -136,4 +146,6 @@ button.ld-count { cursor: pointer; }
   .ld-section { padding: 12px 10px 14px; }
   .ld-field.wide { grid-column: auto; }
   .ld-grid { grid-template-columns: 1fr 1fr; }
+  /* ช่องแคบ: เก็บป้าย พ.ศ. ไว้ (เจ้าของต้องเห็นว่าช่องนี้ใช้ปี พ.ศ.) แล้วซ่อนปุ่มปฏิทินแทน พิมพ์ตัวเลข 8 หลักได้ */
+  .ld-date-pick { display: none; }
 }

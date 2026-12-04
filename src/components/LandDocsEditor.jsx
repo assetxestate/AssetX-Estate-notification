@@ -1,13 +1,13 @@
 // ฟอร์มแฟ้มขายฝากของหน้า /land-docs — แสดงและแก้ข้อมูลก้อนเดียวตามรูปแบบ src/lib/landDocs.js
 // หน้าแม่ (src/LandDocsPage.jsx) ถือ state การบันทึก ทะเบียนบุคคล และการพิมพ์ · ไฟล์นี้ไม่เรียก API เอง
 // ข้อความด่านตรวจมาจาก validateKhaifak (ตรรกะเดียวกับตัวพิมพ์) แสดงในหมวดของมัน และรวมไว้ในกล่อง "ตรวจและพิมพ์"
-import React, { useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import {
   MARITAL_STATUS, MAX_DEEDS, MAX_EXTRA_CLAUSES, PAYMENT_METHODS, PERSON_ROLES, POA_SPLIT, PROPERTY_KINDS, PROPERTY_USES,
   TENANT_NOTE_TEMPLATE, contractNumber, emptyDeed, normalizePerson, personAge, poaGroupAmounts,
 } from '../lib/landDocs.js'
 import { printableDocs } from '../lib/landDocsPrint.js'
-import { areaSqw, areaText, formatThaiId, idDigits, isValidThaiId, moneyText, numberText, parseIsoDate, personName, termText, thaiDateShort, toSatang } from '../lib/thaiDocText.js'
+import { areaSqw, areaText, beDateInput, ceDateShort, formatThaiId, idDigits, isValidThaiId, moneyText, numberText, parseBeDateInput, parseIsoDate, personName, termText, thaiDateShort, toSatang } from '../lib/thaiDocText.js'
 import { maskId, messagesBySection, peopleOfRole, setIn } from '../lib/landDocsDraft.js'
 
 export const SECTION_LABEL = {
@@ -41,15 +41,102 @@ function TextInput({ value, onChange, ...rest }) {
   return <input type="text" autoComplete="off" value={value ?? ''} onChange={(event) => onChange(event.target.value)} {...rest} />
 }
 
-// ช่องวันที่ใช้ปี ค.ศ. ตามเบราว์เซอร์ — แสดงวันที่แบบไทยใต้ช่องให้ตรวจ และเตือนเมื่อดูเหมือนพิมพ์ปี พ.ศ.
+// ช่องวันที่: พิมพ์ "วว/ดด/ปปปป" เป็นปี พ.ศ. แบบเอกสารราชการ (เจ้าของขอ 4 ธ.ค. 2569) · ในแฟ้มเก็บ ISO ค.ศ. เหมือนเดิม
+// ใต้ช่องแสดงวันที่ ค.ศ. ไว้เทียบ · ปุ่มปฏิทินเปิดตัวเลือกวันที่ของเบราว์เซอร์ (ปฏิทินนั้นแสดงปี ค.ศ.) แล้วเขียนกลับเป็น พ.ศ.
+// ข้อความที่กำลังพิมพ์อยู่ในช่องเอง และทุกครั้งที่พิมพ์ ค่าในแฟ้มเปลี่ยนตาม: ยังอ่านเป็นวันที่ไม่ได้ = ว่าง
+//   ด่านตรวจจึงไม่ใช้วันที่เก่าที่ค้างอยู่ · ค่าที่เปลี่ยนจากที่อื่น (เลือกคนจากทะเบียน เปิดแฟ้ม) แทนข้อความในช่อง
+// ค่าเก่าในแฟ้มที่อ่านไม่ได้ (เช่น ปี พ.ศ. ที่เคยพิมพ์ลงช่องแบบ ค.ศ.) แสดงตามที่เก็บพร้อมคำเตือน ไม่ถูกซ่อนเป็นช่องว่าง
+const CAN_PICK_DATE = typeof HTMLInputElement !== 'undefined' && typeof HTMLInputElement.prototype.showPicker === 'function'
+const dateDraft = (iso) => (parseIsoDate(iso) ? beDateInput(iso) : String(iso || ''))
+const CALENDAR_ICON = (
+  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <rect x="3" y="5" width="18" height="16" rx="2" />
+    <path d="M16 3v4M8 3v4M3 10h18" />
+  </svg>
+)
+
 function DateField({ label, value, onChange, hint = '', wide = false }) {
-  const year = Number(/^(\d{4})-\d{2}-\d{2}$/.exec(String(value || ''))?.[1] || 0)
-  const looksBuddhist = year > 2200
-  const thai = parseIsoDate(value) ? `= ${thaiDateShort(value)}` : ''
-  const text = looksBuddhist ? `ปี ${year} เป็นปี พ.ศ.? ช่องนี้ใช้ปี ค.ศ. (ลบ 543)` : [thai, hint].filter(Boolean).join(' · ')
+  const current = value || ''
+  const [draft, setDraft] = useState(() => dateDraft(current))
+  const [editing, setEditing] = useState(false)
+  const emitted = useRef(current)
+  const native = useRef(null)
+
+  useEffect(() => {
+    if (current === emitted.current) return
+    emitted.current = current
+    setDraft(dateDraft(current))
+  }, [current])
+
+  const emit = (iso) => {
+    emitted.current = iso
+    if (iso !== current) onChange(iso)
+  }
+  const typed = (text) => {
+    setDraft(text)
+    emit(parseBeDateInput(text).iso)
+  }
+  const left = () => {
+    setEditing(false)
+    const parsed = parseBeDateInput(draft)
+    if (parsed.state === 'ok') setDraft(beDateInput(parsed.iso))
+  }
+  const picked = (iso) => {
+    const next = parseIsoDate(iso) ? iso : ''
+    setDraft(beDateInput(next))
+    emit(next)
+  }
+  const openPicker = () => {
+    try { native.current?.showPicker() } catch { /* เปิดปฏิทินไม่ได้: ยังพิมพ์เองได้ */ }
+  }
+
+  const parsed = parseBeDateInput(draft)
+  let text = hint
+  let kind = ''
+  if (parsed.state === 'ok') {
+    text = [`= ${ceDateShort(parsed.iso)}`, hint].filter(Boolean).join(' · ')
+  } else if (parsed.state === 'ce-year') {
+    text = `ปี ${parsed.year} เป็นปี ค.ศ. ช่องนี้ใช้ปี พ.ศ. (${parsed.year} + 543 = ${parsed.year + 543})`
+    kind = 'bad'
+  } else if (parsed.state === 'no-date') {
+    text = 'ไม่มีวันที่นี้ในปฏิทิน ตรวจวัน เดือน และปีอีกครั้ง'
+    kind = 'bad'
+  } else if (parsed.state === 'format') {
+    text = 'พิมพ์แบบ วว/ดด/ปปปป เป็นปี พ.ศ. เช่น 23/09/2566'
+    kind = editing ? '' : 'bad'
+  }
+
   return (
-    <Field label={label} hint={text} hintKind={looksBuddhist ? 'bad' : ''} wide={wide}>
-      <input type="date" value={value || ''} onChange={(event) => onChange(event.target.value)} />
+    <Field label={label} hint={text} hintKind={kind} wide={wide}>
+      <span className="ld-date">
+        <span className="ld-date-box">
+          <input
+            type="text"
+            inputMode="numeric"
+            autoComplete="off"
+            placeholder="วว/ดด/ปปปป"
+            value={draft}
+            onChange={(event) => typed(event.target.value)}
+            onFocus={() => setEditing(true)}
+            onBlur={left}
+          />
+          <span className="ld-date-era" aria-hidden="true">พ.ศ.</span>
+        </span>
+        {CAN_PICK_DATE ? (
+          <>
+            <button type="button" className="ld-date-pick" onClick={openPicker} title="เลือกจากปฏิทิน" aria-label={`ปฏิทิน: ${label}`}>{CALENDAR_ICON}</button>
+            <input
+              ref={native}
+              type="date"
+              className="ld-date-native"
+              tabIndex={-1}
+              aria-hidden="true"
+              value={parseIsoDate(current) ? current : ''}
+              onChange={(event) => picked(event.target.value)}
+            />
+          </>
+        ) : null}
+      </span>
     </Field>
   )
 }
