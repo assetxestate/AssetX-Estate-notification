@@ -113,7 +113,8 @@
       "id": "land-docs-run-sql",
       "owner": "you",
       "text": "หลังหน้าเอกสารที่ดินขึ้นเว็บจริง รัน supabase_land_docs.sql ใน Supabase (SQL Editor) หนึ่งครั้ง ก่อนรัน แฟ้มเก็บเป็นร่างในเครื่องนั้นเท่านั้นและทะเบียนบุคคลยังใช้ไม่ได้",
-      "done": false
+      "done": true,
+      "done_at": "2026-12-03T09:04:15.923Z"
     },
     {
       "id": "land-docs-real-deal-try",

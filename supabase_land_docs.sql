@@ -58,6 +58,16 @@ GRANT SELECT, INSERT, UPDATE ON public.land_doc_cases TO service_role;
 GRANT SELECT, INSERT, UPDATE ON public.land_doc_people TO service_role;
 GRANT USAGE, SELECT ON SEQUENCE public.land_doc_cases_id_seq TO service_role;
 GRANT USAGE, SELECT ON SEQUENCE public.land_doc_people_id_seq TO service_role;
--- ไม่ GRANT DELETE โดยตั้งใจ (ดูหัวไฟล์)
+-- ไม่ให้ลบแม้แต่ service role (ดูหัวไฟล์): ตารางใหม่ใน Supabase ให้สิทธิ์ลบแก่ service_role มาเองตั้งแต่สร้าง
+-- การไม่ GRANT DELETE จึงไม่พอ ต้องถอนออก (ตรวจจริง 3 ธ.ค. 2569: ก่อนมีสองบรรทัดนี้ คำสั่งลบผ่าน service role ไม่ถูกปฏิเสธ)
+REVOKE DELETE, TRUNCATE ON public.land_doc_cases FROM service_role;
+REVOKE DELETE, TRUNCATE ON public.land_doc_people FROM service_role;
 
 NOTIFY pgrst, 'reload schema';
+
+-- ตรวจผลในช่องผลลัพธ์ของ SQL Editor ทันที (ต้องเป็นคำสั่งสุดท้ายของไฟล์ เพราะ SQL Editor แสดงผลของคำสั่งสุดท้าย):
+--   run_as ต้องเป็น postgres · cases_can_delete และ people_can_delete ต้องเป็น false
+--   (4 ธ.ค. 2569 หลังเจ้าของรันสองบรรทัด REVOKE ครั้งแรก ตรวจจากภายนอกแล้วสิทธิ์ลบยังอยู่ — บรรทัดนี้ให้เห็นผลทันทีโดยไม่ต้องรอตรวจ)
+SELECT current_user AS run_as,
+       has_table_privilege('service_role', 'public.land_doc_cases', 'DELETE') AS cases_can_delete,
+       has_table_privilege('service_role', 'public.land_doc_people', 'DELETE') AS people_can_delete;
