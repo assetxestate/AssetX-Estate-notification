@@ -94,6 +94,9 @@ button.ld-count { cursor: pointer; }
 .ld-field small { font-weight: 400; font-size: 12px; color: var(--ax-c-94a3b8); line-height: 1.45; }
 .ld-field small.bad { color: var(--ax-c-fca5a5); }
 .ld-field small.good { color: var(--ax-c-6ee7b7); }
+.ld-field select:disabled { opacity: 0.65; cursor: not-allowed; }
+/* ช่องเลือกจังหวัด → อำเภอ → ตำบล ในโหมดพิมพ์เอง (PlacePicker ใน LandDocsEditor.jsx) */
+.ld-place-note { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; font-size: 12px; line-height: 1.45; color: var(--ax-c-94a3b8); }
 /* ช่องวันที่ พ.ศ.: ช่องพิมพ์ + ป้าย พ.ศ. ท้ายช่อง + ปุ่มเปิดปฏิทินภาษาไทย (ThaiDatePicker) */
 .ld-date { position: relative; display: flex; gap: 6px; align-items: stretch; min-width: 0; }
 .ld-date-box { position: relative; flex: 1; min-width: 0; }

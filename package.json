@@ -27,7 +27,7 @@
     "test:payments": "node --test src/lib/installmentBalance.test.mjs src/lib/paymentReminderPlan.test.mjs src/lib/partialPaymentMessages.test.mjs src/lib/refinancePartialPayments.test.mjs src/lib/combinedPayment.test.mjs src/lib/advanceDeduction.test.mjs server/paymentAdditions.test.mjs",
     "test:deed-assessment": "node --test src/lib/deedAssessment.test.mjs",
     "test:deed-types": "node --test src/lib/deedTypes.test.mjs",
-    "test:land-docs": "node --test src/lib/thaiDocText.test.mjs src/lib/landDocs.test.mjs src/lib/landDocsPrint.test.mjs src/lib/landDocsDraft.test.mjs server/land-docs.test.mjs",
+    "test:land-docs": "node --test src/lib/thaiDocText.test.mjs src/lib/landDocs.test.mjs src/lib/landDocsPrint.test.mjs src/lib/landDocsDraft.test.mjs src/lib/placePicker.test.mjs server/land-docs.test.mjs",
     "test:lead-source": "node --test src/lib/leadSource.test.mjs api/_assess-knowledge.test.mjs server/leadFiles.test.mjs src/lib/valuationWorkflow.test.mjs src/lib/landsmapsPaste.test.mjs src/lib/marketSurvey.test.mjs server/market-survey.test.mjs src/lib/brokers.test.mjs server/brokers.test.mjs src/lib/assessFormInputs.test.mjs server/photoReview.test.mjs src/lib/buildingCost.test.mjs",
     "test:diary": "node --test server/diary.test.mjs tests/telegram-diary.test.mjs",
     "test:accounting": "node --test server/accounting-inbox.test.mjs server/accounting-reminders.test.mjs",

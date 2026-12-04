@@ -9,6 +9,7 @@ import {
 import { printableDocs } from '../lib/landDocsPrint.js'
 import { areaSqw, areaText, beDateInput, ceDateShort, formatThaiId, idDigits, isValidThaiId, moneyText, numberText, parseBeDateInput, parseIsoDate, personName, termText, thaiDateShort, toSatang } from '../lib/thaiDocText.js'
 import { maskId, messagesBySection, peopleOfRole, setIn } from '../lib/landDocsDraft.js'
+import { BANGKOK_NAME, amphoeOptions, placeChange, postcodeFor, postcodeStatus, provinceOptions, resolvePlace, tambonOptions } from '../lib/placePicker.js'
 import ThaiDatePicker from './ThaiDatePicker.jsx'
 
 export const SECTION_LABEL = {
@@ -240,6 +241,154 @@ function RegistryBar({ role, people, personId, person, busy, onPick, onSave }) {
   )
 }
 
+// ---------- ที่ตั้ง: จังหวัด → อำเภอ/เขต → ตำบล/แขวง (+ รหัสไปรษณีย์) ----------
+// เจ้าของขอ 4 ธ.ค. 2569: เลือกจากรายการตามลำดับ และให้ระบบเติมรหัสไปรษณีย์ เพื่อกันพิมพ์ผิด (ตรรกะล้วนใน src/lib/placePicker.js)
+// รายชื่อ (thaiGeo.json + thaiPostcodes.json) โหลดเมื่อเปิดฟอร์ม ไม่อยู่ในก้อนหลัก · โหลดไม่ได้ = ช่องพิมพ์เองแบบเดิม ฟอร์มไม่ค้าง
+// ค่าที่เก็บไว้แต่ไม่อยู่ในรายการ (แฟ้มเก่าที่พิมพ์เอง) แสดงเป็นตัวเลือกแรกพร้อมคำเตือน ไม่ถูกลบหรือแก้เงียบ ๆ
+// ชื่อที่ไม่มีในรายการ (เช่น ชื่อเก่าตามโฉนด) เลือก "พิมพ์เอง…" ท้ายรายการ — โหมดนี้จำเฉพาะตอนเปิดหน้าอยู่
+// รหัสไปรษณีย์แก้เองได้ (บางที่อยู่ใช้รหัสต่างจากรหัสของตำบล) แต่หน้าจอเทียบกับรหัสของตำบลที่เลือกให้เห็นเสมอ
+const SUB_LABEL = 'ตำบล / แขวง'
+const DISTRICT_LABEL = 'อำเภอ / เขต'
+const PICK_MANUAL = '__manual__'
+const PICK_STORED = '__stored__'
+let placeData = null
+let placeDataReady = null
+
+async function fetchPlaceData() {
+  const [geo, zips] = await Promise.all([import('../lib/thaiGeo.json'), import('../lib/thaiPostcodes.json')])
+  placeDataReady = { geo: geo.default, zips: zips.default, provinces: provinceOptions(geo.default) }
+  return placeDataReady
+}
+
+function usePlaceData() {
+  const [state, setState] = useState(() => (placeDataReady ? { status: 'ready', ...placeDataReady } : { status: 'loading' }))
+  useEffect(() => {
+    let alive = true
+    const load = async () => {
+      try {
+        if (!placeData) placeData = fetchPlaceData()
+        const data = await placeData
+        if (alive) setState((now) => (now.status === 'ready' ? now : { status: 'ready', ...data }))
+      } catch {
+        placeData = null // เปิดฟอร์มครั้งหน้าลองโหลดใหม่
+        if (alive) setState({ status: 'failed' })
+      }
+    }
+    load()
+    return () => { alive = false }
+  }, [])
+  return state
+}
+
+function PlaceSelect({ label, selected, stored, options, disabled, placeholder, hint, hintKind, onPick }) {
+  return (
+    <Field label={label} hint={hint} hintKind={hintKind}>
+      <select value={selected || (stored ? PICK_STORED : '')} disabled={disabled} onChange={(event) => onPick(event.target.value)}>
+        {stored ? <option value={PICK_STORED}>{stored} (ไม่อยู่ในรายการ)</option> : null}
+        <option value="">{placeholder}</option>
+        {options.map((name) => <option key={name} value={name}>{name}</option>)}
+        {disabled ? null : <option value={PICK_MANUAL}>พิมพ์เอง (ชื่อไม่มีในรายการ)…</option>}
+      </select>
+    </Field>
+  )
+}
+
+// value = ก้อนที่มี province / amphoe / tambon (+ postcode) · onChange(ค่าที่เปลี่ยน) — ผู้เรียกรวมเข้าก้อนเอง
+// source = เอกสารที่ใช้ตรวจชื่อเมื่อพิมพ์เอง (ทะเบียนบ้าน / โฉนด)
+function PlacePicker({ value, onChange, withPostcode = false, source }) {
+  const place = value || {}
+  const data = usePlaceData()
+  const [manual, setManual] = useState(false)
+  const raw = (key) => String(place[key] ?? '').trim()
+
+  // subject = ชั้นที่รหัสมาจาก ("ตำบลที่เลือก" หรือ "อำเภอที่เลือก" เมื่อทั้งอำเภอใช้รหัสเดียวและยังไม่ได้เลือกตำบล)
+  const postcodeField = (expected, listMode, subject = 'ตำบลที่เลือก') => {
+    if (!withPostcode) return null
+    const [hint, kind] = {
+      match: [`ตรงกับรหัสของ${subject}`, 'good'],
+      missing: [`รหัสของ${subject}คือ ${expected}`, ''],
+      differs: [`ไม่ตรงกับรหัสของ${subject} (${expected}) — ตรวจกับที่อยู่จริงอีกครั้ง`, 'bad'],
+      format: ['รหัสไปรษณีย์เป็นตัวเลข 5 หลัก', 'bad'],
+      empty: [listMode ? 'ระบบเติมให้เมื่อเลือกตำบล' : '', ''],
+      unknown: ['', ''],
+    }[postcodeStatus(expected, place.postcode)]
+    return (
+      <Field label="รหัสไปรษณีย์" hint={hint} hintKind={kind}>
+        <TextInput value={place.postcode} onChange={(next) => onChange({ postcode: next })} inputMode="numeric" maxLength={5} />
+      </Field>
+    )
+  }
+
+  if (manual || data.status === 'failed') {
+    const resolved = data.status === 'ready' ? resolvePlace(data.geo, place) : null
+    const expected = resolved ? postcodeFor(data.zips, resolved.province, resolved.amphoe, resolved.tambon) : ''
+    const bangkok = resolved?.province === BANGKOK_NAME
+    // ชื่อที่พิมพ์เองตรงกับรายการถึงชั้นไหน รหัสที่เทียบให้ก็มาจากชั้นนั้น (ตำบลที่พิมพ์ไม่อยู่ในรายการ = รหัสของอำเภอ ถ้าทั้งอำเภอใช้รหัสเดียว)
+    const subject = resolved?.tambon ? (bangkok ? 'แขวงนี้' : 'ตำบลนี้') : (bangkok ? 'เขตนี้' : 'อำเภอนี้')
+    return (
+      <>
+        <Field label="จังหวัด"><TextInput value={place.province} onChange={(next) => onChange({ province: next })} /></Field>
+        <Field label={DISTRICT_LABEL}><TextInput value={place.amphoe} onChange={(next) => onChange({ amphoe: next })} /></Field>
+        <Field label={SUB_LABEL}><TextInput value={place.tambon} onChange={(next) => onChange({ tambon: next })} /></Field>
+        {postcodeField(expected, false, subject)}
+        <div className="ld-place-note">
+          <span>{data.status === 'failed' ? 'โหลดรายชื่อจังหวัดไม่ได้ พิมพ์เองไปก่อน' : 'กำลังพิมพ์ชื่อเอง'} — ตรวจกับ{source}ให้ตรงทุกตัวอักษร</span>
+          {data.status === 'ready' ? <button type="button" className="ld-link" onClick={() => setManual(false)}>กลับไปเลือกจากรายการ</button> : null}
+        </div>
+      </>
+    )
+  }
+
+  if (data.status !== 'ready') {
+    const waiting = (label, key) => (
+      <Field label={label}>
+        <select value="" disabled><option value="">{raw(key) || 'กำลังโหลดรายชื่อ…'}</option></select>
+      </Field>
+    )
+    return <>{waiting('จังหวัด', 'province')}{waiting(DISTRICT_LABEL, 'amphoe')}{waiting(SUB_LABEL, 'tambon')}{postcodeField('', true)}</>
+  }
+
+  const resolved = resolvePlace(data.geo, place)
+  const bangkok = resolved.province === BANGKOK_NAME
+  const pick = (level) => (picked) => {
+    if (picked === PICK_MANUAL) { setManual(true); return }
+    if (picked === PICK_STORED) return
+    onChange(placeChange(data.zips, resolved, level, picked, { withPostcode }))
+  }
+  const offHint = (key, parent, waitText) => {
+    if (!resolved.offList[key]) return ['', '']
+    return parent ? [`“${raw(key)}” ไม่อยู่ในรายการของ${parent} — เลือกใหม่จากรายการ`, 'bad'] : [waitText, '']
+  }
+  const [provinceHint, provinceKind] = resolved.offList.province ? [`“${raw('province')}” ไม่อยู่ในรายการ — เลือกจังหวัดจากรายการ`, 'bad'] : ['', '']
+  const [amphoeHint, amphoeKind] = offHint('amphoe', resolved.province, 'เลือกจังหวัดจากรายการก่อน')
+  const [tambonHint, tambonKind] = offHint('tambon', resolved.amphoe, 'เลือกอำเภอ / เขตจากรายการก่อน')
+  return (
+    <>
+      <PlaceSelect
+        label="จังหวัด" selected={resolved.province} stored={resolved.offList.province ? raw('province') : ''}
+        options={data.provinces} placeholder="— เลือกจังหวัด —" hint={provinceHint} hintKind={provinceKind} onPick={pick('province')}
+      />
+      <PlaceSelect
+        label={DISTRICT_LABEL} selected={resolved.amphoe} stored={resolved.offList.amphoe ? raw('amphoe') : ''}
+        options={amphoeOptions(data.geo, resolved.province)} disabled={!resolved.province}
+        placeholder={resolved.province ? (bangkok ? '— เลือกเขต —' : '— เลือกอำเภอ —') : 'เลือกจังหวัดก่อน'}
+        hint={amphoeHint} hintKind={amphoeKind} onPick={pick('amphoe')}
+      />
+      <PlaceSelect
+        label={SUB_LABEL} selected={resolved.tambon} stored={resolved.offList.tambon ? raw('tambon') : ''}
+        options={tambonOptions(data.geo, resolved.province, resolved.amphoe)} disabled={!resolved.amphoe}
+        placeholder={resolved.amphoe ? (bangkok ? '— เลือกแขวง —' : '— เลือกตำบล —') : 'เลือกอำเภอก่อน'}
+        hint={tambonHint} hintKind={tambonKind} onPick={pick('tambon')}
+      />
+      {postcodeField(
+        postcodeFor(data.zips, resolved.province, resolved.amphoe, resolved.tambon),
+        true,
+        resolved.tambon ? (bangkok ? 'แขวงที่เลือก' : 'ตำบลที่เลือก') : (bangkok ? 'เขตที่เลือก' : 'อำเภอที่เลือก'),
+      )}
+    </>
+  )
+}
+
 // ---------- บุคคล ----------
 
 function idHint(value) {
@@ -257,6 +406,7 @@ function PersonFields({ value, onChange, kind, signDate }) {
   const bank = p.bank || {}
   const set = (key) => (next) => onChange({ ...p, [key]: next })
   const setAddress = (key) => (next) => onChange({ ...p, address: { ...address, [key]: next } })
+  const patchAddress = (patch) => onChange({ ...p, address: { ...address, ...patch } })
   const setBank = (key) => (next) => onChange({ ...p, bank: { ...bank, [key]: next } })
   const [hint, hintKind] = idHint(p.idNo)
   const age = personAge(p, signDate)
@@ -302,10 +452,7 @@ function PersonFields({ value, onChange, kind, signDate }) {
         <Field label="หมู่บ้าน / อาคาร"><TextInput value={address.village} onChange={setAddress('village')} /></Field>
         <Field label="ตรอก / ซอย"><TextInput value={address.soi} onChange={setAddress('soi')} /></Field>
         <Field label="ถนน"><TextInput value={address.road} onChange={setAddress('road')} /></Field>
-        <Field label="ตำบล / แขวง"><TextInput value={address.tambon} onChange={setAddress('tambon')} /></Field>
-        <Field label="อำเภอ / เขต"><TextInput value={address.amphoe} onChange={setAddress('amphoe')} /></Field>
-        <Field label="จังหวัด"><TextInput value={address.province} onChange={setAddress('province')} /></Field>
-        <Field label="รหัสไปรษณีย์"><TextInput value={address.postcode} onChange={setAddress('postcode')} inputMode="numeric" maxLength={5} /></Field>
+        <PlacePicker value={address} onChange={patchAddress} withPostcode source="ทะเบียนบ้าน" />
       </div>
       {kind === 'buyer' ? (
         <>
@@ -325,6 +472,7 @@ function PersonFields({ value, onChange, kind, signDate }) {
 
 function DeedList({ deeds, onChange }) {
   const setField = (i, key) => (next) => onChange(deeds.map((deed, j) => (j === i ? { ...deed, [key]: next } : deed)))
+  const patchDeed = (i) => (patch) => onChange(deeds.map((deed, j) => (j === i ? { ...deed, ...patch } : deed)))
   const add = () => {
     const last = deeds[deeds.length - 1] || {}
     onChange([...deeds, { ...emptyDeed(), tambon: last.tambon || '', amphoe: last.amphoe || '', province: last.province || '' }])
@@ -351,9 +499,7 @@ function DeedList({ deeds, onChange }) {
             <Field label="ไร่"><TextInput value={deed.rai} onChange={setField(i, 'rai')} inputMode="decimal" /></Field>
             <Field label="งาน"><TextInput value={deed.ngan} onChange={setField(i, 'ngan')} inputMode="numeric" /></Field>
             <Field label="ตารางวา"><TextInput value={deed.wa} onChange={setField(i, 'wa')} inputMode="decimal" /></Field>
-            <Field label="ตำบล / แขวง"><TextInput value={deed.tambon} onChange={setField(i, 'tambon')} /></Field>
-            <Field label="อำเภอ / เขต"><TextInput value={deed.amphoe} onChange={setField(i, 'amphoe')} /></Field>
-            <Field label="จังหวัด"><TextInput value={deed.province} onChange={setField(i, 'province')} /></Field>
+            <PlacePicker value={deed} onChange={patchDeed(i)} source="โฉนด" />
           </div>
         </div>
       ))}
