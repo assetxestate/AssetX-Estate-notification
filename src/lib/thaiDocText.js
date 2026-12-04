@@ -141,6 +141,15 @@ export function addMonths(iso, months) {
   return isoDate(y, m, Math.min(p.d, daysInMonth(y, m)))
 }
 
+// เลื่อนวัน (ข้ามเดือน/ปีได้) · ผลที่อยู่นอกช่วงที่ parseIsoDate รับ = ''
+export function addDays(iso, days) {
+  const p = parseIsoDate(iso)
+  if (!p || !Number.isInteger(days)) return ''
+  const t = new Date(Date.UTC(p.y, p.m - 1, p.d + days))
+  const next = isoDate(t.getUTCFullYear(), t.getUTCMonth() + 1, t.getUTCDate())
+  return parseIsoDate(next) ? next : ''
+}
+
 // อายุเต็มปี ณ วันที่กำหนด
 export function ageOn(birthIso, onIso) {
   const b = parseIsoDate(birthIso)
@@ -221,6 +230,35 @@ export function ceDateShort(iso) {
   const p = parseIsoDate(iso)
   if (!p) return ''
   return `${p.d} ${THAI_MONTHS_SHORT[p.m - 1]} ค.ศ. ${p.y}`
+}
+
+// ---------- ปฏิทินเลือกวันที่ (ชื่อเดือนภาษาไทย ปี พ.ศ.) ----------
+// ปฏิทินของเบราว์เซอร์แสดงปี ค.ศ. และชื่อเดือนตามภาษาของเครื่อง ปรับไม่ได้ (เจ้าของทักวันที่ 4 ธ.ค. 2569)
+// หน้า /land-docs จึงวาดปฏิทินเอง (src/components/ThaiDatePicker.jsx) จากตารางนี้ · สัปดาห์เริ่มวันอาทิตย์แบบปฏิทินไทยทั่วไป
+
+export const THAI_WEEKDAYS = ['อาทิตย์', 'จันทร์', 'อังคาร', 'พุธ', 'พฤหัสบดี', 'ศุกร์', 'เสาร์']
+export const THAI_WEEKDAYS_SHORT = ['อา', 'จ', 'อ', 'พ', 'พฤ', 'ศ', 'ส']
+
+// 6 สัปดาห์ × 7 วัน = 42 ช่องเสมอ (ปฏิทินสูงเท่าเดิมทุกเดือน) · ช่องของเดือนก่อนและเดือนถัดไปมี inMonth = false
+// ช่องที่อยู่นอกช่วงที่ parseIsoDate รับ (ก่อน ค.ศ. 1900 หรือหลัง 2200) มี iso = ''
+export function calendarCells(year, month) {
+  const lead = new Date(Date.UTC(year, month - 1, 1)).getUTCDay() // 0 = อาทิตย์
+  const cells = []
+  for (let i = 0; i < 42; i += 1) {
+    const t = new Date(Date.UTC(year, month - 1, 1 - lead + i))
+    const y = t.getUTCFullYear()
+    const m = t.getUTCMonth() + 1
+    const d = t.getUTCDate()
+    const iso = isoDate(y, m, d)
+    cells.push({ iso: parseIsoDate(iso) ? iso : '', y, m, d, inMonth: y === year && m === month })
+  }
+  return cells
+}
+
+// วันในสัปดาห์ของวันที่ (0 = อาทิตย์) · อ่านไม่ได้ = -1
+export function weekdayOf(iso) {
+  const p = parseIsoDate(iso)
+  return p ? new Date(Date.UTC(p.y, p.m - 1, p.d)).getUTCDay() : -1
 }
 
 // ---------- เลขประจำตัวประชาชน ----------

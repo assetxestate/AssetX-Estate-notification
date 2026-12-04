@@ -18,6 +18,7 @@
   --ax-border: #e2e8f0;
   --ax-border-lt: #cbd5e1;
   --ax-card-shadow: 0 1px 2px rgba(15,23,42,0.06), 0 6px 16px rgba(15,23,42,0.08);
+  --ax-pop-shadow: 0 2px 6px rgba(15,23,42,0.08), 0 12px 32px rgba(15,23,42,0.18); /* หน้าต่างลอย เช่น ปฏิทินเลือกวันที่ */
   --ax-text-pri: #0f1f3a;
   --ax-text-sec: #526077;
   --ax-text-mut: #5f6c80;
@@ -155,6 +156,7 @@
   --ax-border: #0F2545;
   --ax-border-lt: #162E56;
   --ax-card-shadow: 0 1px 2px rgba(0,0,0,0.5), 0 6px 16px rgba(0,0,0,0.35);
+  --ax-pop-shadow: 0 2px 6px rgba(0,0,0,0.45), 0 12px 32px rgba(0,0,0,0.6);
   --ax-text-pri: #F0F6FF;
   --ax-text-sec: #64748B;
   --ax-text-mut: #334155;

@@ -1,8 +1,12 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
+  THAI_WEEKDAYS,
+  THAI_WEEKDAYS_SHORT,
+  addDays,
   addMonths,
   addressText,
+  calendarCells,
   ageOn,
   areaSqw,
   areaText,
@@ -25,6 +29,7 @@ import {
   thaiDateShort,
   thaiDateSlash,
   toSatang,
+  weekdayOf,
 } from './thaiDocText.js'
 import { numberToThaiText } from './notice.js'
 
@@ -128,6 +133,50 @@ test('ช่องกรอกวันที่ พ.ศ.: อ่านข้อ
   for (const iso of ['1950-06-15', '2024-02-29', '2026-12-31', '2099-01-01']) {
     assert.equal(parseBeDateInput(beDateInput(iso)).iso, iso, iso)
   }
+})
+
+test('ปฏิทินเลือกวันที่: ตาราง 42 ช่องเริ่มวันอาทิตย์ และเลื่อนวัน', () => {
+  assert.equal(THAI_WEEKDAYS_SHORT.length, 7)
+  assert.equal(THAI_WEEKDAYS.length, 7)
+  assert.equal(THAI_WEEKDAYS_SHORT[0], 'อา')
+  assert.equal(THAI_WEEKDAYS[4], 'พฤหัสบดี')
+
+  // ธ.ค. 2569 (ค.ศ. 2026): วันที่ 1 เป็นวันอังคาร จึงมีช่องของ พ.ย. นำหน้าสองช่อง
+  const dec = calendarCells(2026, 12)
+  assert.equal(dec.length, 42)
+  assert.deepEqual(dec[0], { iso: '2026-11-29', y: 2026, m: 11, d: 29, inMonth: false })
+  assert.deepEqual(dec[2], { iso: '2026-12-01', y: 2026, m: 12, d: 1, inMonth: true })
+  assert.equal(dec[32].iso, '2026-12-31')
+  assert.equal(dec[33].inMonth, false)
+  assert.equal(dec[41].iso, '2027-01-09')
+  assert.equal(dec.filter((cell) => cell.inMonth).length, 31)
+
+  // ก.พ. 2569 เริ่มวันอาทิตย์พอดี: ไม่มีช่องนำหน้า
+  const feb = calendarCells(2026, 2)
+  assert.deepEqual(feb[0], { iso: '2026-02-01', y: 2026, m: 2, d: 1, inMonth: true })
+  assert.equal(feb[27].iso, '2026-02-28')
+  assert.equal(feb[28].iso, '2026-03-01')
+  assert.equal(feb[28].inMonth, false)
+
+  // ปีอธิกสุรทิน: ก.พ. 2567 (ค.ศ. 2024) มีวันที่ 29
+  const leap = calendarCells(2024, 2)
+  assert.equal(leap[4].iso, '2024-02-01')
+  assert.equal(leap[32].iso, '2024-02-29')
+  assert.equal(leap[32].inMonth, true)
+
+  // ช่องที่อยู่ก่อน ค.ศ. 1900 ไม่มีวันที่ให้เลือก
+  const first = calendarCells(1900, 1)
+  assert.equal(first[0].iso, '')
+  assert.equal(first.find((cell) => cell.inMonth).iso, '1900-01-01')
+
+  assert.equal(addDays('2026-12-31', 1), '2027-01-01')
+  assert.equal(addDays('2024-03-01', -1), '2024-02-29')
+  assert.equal(addDays('2026-12-20', -7), '2026-12-13')
+  assert.equal(addDays('1900-01-01', -1), '')
+  assert.equal(addDays('bad', 1), '')
+  assert.equal(weekdayOf('2026-12-01'), 2)
+  assert.equal(weekdayOf('2026-02-01'), 0)
+  assert.equal(weekdayOf('bad'), -1)
 })
 
 test('เลื่อนเดือนชนวันสิ้นเดือน และไม่ไหลสะสม', () => {

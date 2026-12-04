@@ -9,6 +9,7 @@ import {
 import { printableDocs } from '../lib/landDocsPrint.js'
 import { areaSqw, areaText, beDateInput, ceDateShort, formatThaiId, idDigits, isValidThaiId, moneyText, numberText, parseBeDateInput, parseIsoDate, personName, termText, thaiDateShort, toSatang } from '../lib/thaiDocText.js'
 import { maskId, messagesBySection, peopleOfRole, setIn } from '../lib/landDocsDraft.js'
+import ThaiDatePicker from './ThaiDatePicker.jsx'
 
 export const SECTION_LABEL = {
   contract: 'สัญญา',
@@ -42,11 +43,11 @@ function TextInput({ value, onChange, ...rest }) {
 }
 
 // ช่องวันที่: พิมพ์ "วว/ดด/ปปปป" เป็นปี พ.ศ. แบบเอกสารราชการ (เจ้าของขอ 4 ธ.ค. 2569) · ในแฟ้มเก็บ ISO ค.ศ. เหมือนเดิม
-// ใต้ช่องแสดงวันที่ ค.ศ. ไว้เทียบ · ปุ่มปฏิทินเปิดตัวเลือกวันที่ของเบราว์เซอร์ (ปฏิทินนั้นแสดงปี ค.ศ.) แล้วเขียนกลับเป็น พ.ศ.
+// ใต้ช่องแสดงวันที่ ค.ศ. ไว้เทียบ · ปุ่มปฏิทินเปิดปฏิทินของเราเอง (ThaiDatePicker: ชื่อเดือนภาษาไทย ปี พ.ศ.)
+//   ห้ามกลับไปใช้ปฏิทินของเบราว์เซอร์ (showPicker) ซึ่งแสดงปี ค.ศ. และชื่อเดือนตามภาษาของเครื่อง (เจ้าของทัก 4 ธ.ค. 2569)
 // ข้อความที่กำลังพิมพ์อยู่ในช่องเอง และทุกครั้งที่พิมพ์ ค่าในแฟ้มเปลี่ยนตาม: ยังอ่านเป็นวันที่ไม่ได้ = ว่าง
 //   ด่านตรวจจึงไม่ใช้วันที่เก่าที่ค้างอยู่ · ค่าที่เปลี่ยนจากที่อื่น (เลือกคนจากทะเบียน เปิดแฟ้ม) แทนข้อความในช่อง
 // ค่าเก่าในแฟ้มที่อ่านไม่ได้ (เช่น ปี พ.ศ. ที่เคยพิมพ์ลงช่องแบบ ค.ศ.) แสดงตามที่เก็บพร้อมคำเตือน ไม่ถูกซ่อนเป็นช่องว่าง
-const CAN_PICK_DATE = typeof HTMLInputElement !== 'undefined' && typeof HTMLInputElement.prototype.showPicker === 'function'
 const dateDraft = (iso) => (parseIsoDate(iso) ? beDateInput(iso) : String(iso || ''))
 const CALENDAR_ICON = (
   <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -59,8 +60,10 @@ function DateField({ label, value, onChange, hint = '', wide = false }) {
   const current = value || ''
   const [draft, setDraft] = useState(() => dateDraft(current))
   const [editing, setEditing] = useState(false)
+  const [picking, setPicking] = useState(false)
   const emitted = useRef(current)
-  const native = useRef(null)
+  const pickButton = useRef(null)
+  const dateRow = useRef(null)
 
   useEffect(() => {
     if (current === emitted.current) return
@@ -81,13 +84,15 @@ function DateField({ label, value, onChange, hint = '', wide = false }) {
     const parsed = parseBeDateInput(draft)
     if (parsed.state === 'ok') setDraft(beDateInput(parsed.iso))
   }
+  const closePicker = (focusButton) => {
+    setPicking(false)
+    if (focusButton) pickButton.current?.focus()
+  }
   const picked = (iso) => {
     const next = parseIsoDate(iso) ? iso : ''
     setDraft(beDateInput(next))
     emit(next)
-  }
-  const openPicker = () => {
-    try { native.current?.showPicker() } catch { /* เปิดปฏิทินไม่ได้: ยังพิมพ์เองได้ */ }
+    closePicker(true)
   }
 
   const parsed = parseBeDateInput(draft)
@@ -108,7 +113,7 @@ function DateField({ label, value, onChange, hint = '', wide = false }) {
 
   return (
     <Field label={label} hint={text} hintKind={kind} wide={wide}>
-      <span className="ld-date">
+      <span className="ld-date" ref={dateRow}>
         <span className="ld-date-box">
           <input
             type="text"
@@ -122,20 +127,19 @@ function DateField({ label, value, onChange, hint = '', wide = false }) {
           />
           <span className="ld-date-era" aria-hidden="true">พ.ศ.</span>
         </span>
-        {CAN_PICK_DATE ? (
-          <>
-            <button type="button" className="ld-date-pick" onClick={openPicker} title="เลือกจากปฏิทิน" aria-label={`ปฏิทิน: ${label}`}>{CALENDAR_ICON}</button>
-            <input
-              ref={native}
-              type="date"
-              className="ld-date-native"
-              tabIndex={-1}
-              aria-hidden="true"
-              value={parseIsoDate(current) ? current : ''}
-              onChange={(event) => picked(event.target.value)}
-            />
-          </>
-        ) : null}
+        <button
+          ref={pickButton}
+          type="button"
+          className="ld-date-pick"
+          onClick={() => setPicking((open) => !open)}
+          title="เลือกจากปฏิทิน"
+          aria-label={`ปฏิทิน: ${label}`}
+          aria-haspopup="dialog"
+          aria-expanded={picking}
+        >
+          {CALENDAR_ICON}
+        </button>
+        {picking ? <ThaiDatePicker value={current} label={label} anchorRef={pickButton} alignRef={dateRow} onPick={picked} onClose={closePicker} /> : null}
       </span>
     </Field>
   )
