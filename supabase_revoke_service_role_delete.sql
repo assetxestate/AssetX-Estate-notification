@@ -8,7 +8,8 @@
 -- หลังรัน: คีย์ service role (บน Vercel และใน .env.local) ลบแถวจากตารางเหล่านี้ไม่ได้ (ข้อผิดพลาด 42501)
 --   โค้ดของระบบไม่ได้ลบจากตารางเหล่านี้ (ตรวจแล้ว) ยกเว้นตารางเชื่อม marketing_claim_sources ซึ่งยังถอดลิงก์ทีละแถวได้
 --   ถ้าวันหนึ่งต้องลบจริง ทำได้จาก Supabase Dashboard (Table Editor / SQL Editor ใช้สิทธิ์เจ้าของฐานข้อมูล ไม่ใช่ service role)
--- รันครั้งเดียวใน Supabase Dashboard → SQL Editor (รันซ้ำได้ ไม่แตะข้อมูล) · บรรทัดสุดท้ายแสดงผลตรวจ ควรขึ้น "ล็อกครบ 17 ตาราง"
+-- รันครั้งเดียวใน Supabase Dashboard → SQL Editor ด้วยบทบาท postgres (รันซ้ำได้ ไม่แตะข้อมูล)
+--   ผลท้ายไฟล์ควรขึ้น "ล็อกครบ 17 ตาราง · รันด้วย postgres"
 -- ไฟล์ตั้งต้นของแต่ละตารางมีบรรทัดเดียวกันแล้ว (ใช้ตอนสร้างฐานข้อมูลใหม่)
 -- ไม่รวม: payment_additions (ถอนไว้แล้ว) · land_doc_cases / land_doc_people (อยู่ใน supabase_land_docs.sql)
 -- ============================================================
@@ -37,20 +38,25 @@ REVOKE UPDATE, DELETE, TRUNCATE ON public.marketing_content_reviews FROM service
 
 NOTIFY pgrst, 'reload schema';
 
--- ตรวจผลทันที (อ่านอย่างเดียว): ควรได้แถวเดียว "ล็อกครบ 17 ตาราง"
+-- ตรวจผลทันที (อ่านอย่างเดียว): ควรได้แถวเดียว "ล็อกครบ 17 ตาราง · รันด้วย postgres"
+-- ถ้าขึ้น "ยังไม่ล็อก": REVOKE ที่รันด้วยบทบาทซึ่งไม่ใช่เจ้าของตารางจะแค่เตือนแล้วไม่ถอนอะไรเลย
+--   ให้ตั้งบทบาท (Role) ของ SQL Editor เป็น postgres แล้วรันทั้งไฟล์ใหม่
 WITH chk AS (
-  SELECT t, (
-      has_table_privilege('service_role', 'public.' || t, 'TRUNCATE')
-      OR (has_table_privilege('service_role', 'public.' || t, 'DELETE') <> (t = 'marketing_claim_sources'))
-      OR (t = 'marketing_content_reviews' AND has_table_privilege('service_role', 'public.' || t, 'UPDATE'))
-    ) AS still_open
+  SELECT t,
+         pg_get_userbyid(c.relowner) AS owner,
+         (has_table_privilege('service_role', c.oid, 'TRUNCATE')
+           OR (has_table_privilege('service_role', c.oid, 'DELETE') <> (t = 'marketing_claim_sources'))
+           OR (t = 'marketing_content_reviews' AND has_table_privilege('service_role', c.oid, 'UPDATE'))) AS still_open
   FROM unnest(ARRAY[
     'brokers', 'diary_days', 'diary_commands', 'market_survey_jobs', 'marketing_content_jobs',
     'marketing_image_jobs', 'marketing_image_worker', 'marketing_ideas', 'marketing_content', 'leads',
     'marketing_brief_jobs', 'poster_refs', 'marketing_content_briefs', 'marketing_evidence_sources',
     'marketing_proof_claims', 'marketing_claim_sources', 'marketing_content_reviews'
   ]) AS t
+  JOIN pg_class c ON c.oid = ('public.' || t)::regclass
 )
-SELECT CASE WHEN bool_or(still_open) THEN 'ยังไม่ล็อก: ' || string_agg(t, ', ') FILTER (WHERE still_open)
-            ELSE 'ล็อกครบ ' || count(*) || ' ตาราง' END AS "ผลตรวจ"
+SELECT CASE WHEN bool_or(still_open)
+            THEN 'ยังไม่ล็อก: ' || string_agg(t || ' (เจ้าของ ' || owner || ')', ', ') FILTER (WHERE still_open)
+            ELSE 'ล็อกครบ ' || count(*) || ' ตาราง' END
+       || ' · รันด้วย ' || current_user AS "ผลตรวจ"
 FROM chk;
