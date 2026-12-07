@@ -17,6 +17,7 @@ import proofHandler from '../server/marketing-proof.js'
 import mediaHandler from '../server/marketing-media.js'
 import clipHandler from '../server/marketing-clip.js'
 import landDocsHandler from '../server/land-docs.js'
+import valuationPolicyHandler from '../server/valuation-policy.js'
 
 const handlers = {
   notices: noticesHandler,
@@ -50,6 +51,8 @@ const handlers = {
   clip: clipHandler,
   // แฟ้มเอกสารนิติกรรมที่ดิน + ทะเบียนบุคคลที่ใช้ซ้ำ (ตารางจาก supabase_land_docs.sql · 2 ธ.ค. 2569) — ข้อมูลส่วนบุคคล ดูได้เฉพาะผู้ล็อกอิน
   'land-docs': landDocsHandler,
+  // ตัวเลขนโยบายของหน้าประเมินแบบมีรุ่น (ตาราง valuation_policy_versions จาก supabase_valuation_policy.sql · 7 ธ.ค. 2569) — เพิ่มอย่างเดียว ดูได้เฉพาะผู้ล็อกอิน
+  'valuation-policy': valuationPolicyHandler,
 }
 
 function inferFeature(req) {
@@ -77,6 +80,7 @@ function inferFeature(req) {
   if (path.endsWith('/marketing-media')) return 'media'
   if (path.endsWith('/marketing-clip')) return 'clip'
   if (path.endsWith('/land-docs')) return 'land-docs'
+  if (path.endsWith('/valuation-policy')) return 'valuation-policy'
   return ''
 }
 

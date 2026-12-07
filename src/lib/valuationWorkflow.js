@@ -3,6 +3,7 @@
 import { leadTicketNo } from './leadSource.js'
 import { drawnBoundarySummary } from './parcelBoundary.js'
 import { computeRecovery, recoveryInputs, marketEvidence } from './collateralSummary.js'
+import { policyRecord, policyVersionLabel } from './valuationPolicy.js'
 
 // ป้ายความเสี่ยงที่ saveValuation เขียนลงคอลัมน์ risks (ข้อความ) — ใช้แปลงกลับเป็นช่องติ๊กเมื่อรายการเก่าไม่มี form_snapshot
 export const RISK_LABELS = {
@@ -22,11 +23,17 @@ const SNAPSHOT_KEYS = [
 ]
 
 // assessed = true เมื่อบันทึกจากฟอร์มประเมินเต็มของทีมงาน · false = ข้อมูลที่ผู้ส่งกรอกเองบนหน้า /assess
-export function formSnapshotOf(form = {}, { assessed = false } = {}) {
+// policy = นโยบายรุ่นที่ใช้คำนวณ (valuationPolicy.js · ชุด 2) → snapshot.policy = { version, source, numbers, at } จดตัวเลขจริงที่ใช้ไว้กับรายการ
+//   รายการเก่าไม่เปลี่ยนเมื่อเจ้าของออกรุ่นใหม่ และสรุปส่งนายทุนใช้สมมติฐานตั้งต้นชุดเดียวกับตอนประเมิน · ไม่ส่ง = ไม่จด (lead จาก /assess)
+export function formSnapshotOf(form = {}, { assessed = false, policy = null, at = '' } = {}) {
   const snapshot = {}
   for (const key of SNAPSHOT_KEYS) if (form[key] !== undefined) snapshot[key] = form[key]
-  return { ...JSON.parse(JSON.stringify(snapshot)), _assessed: !!assessed }
+  const record = policy && typeof policy === 'object' ? { policy: policyRecord(policy, at) } : {}
+  return { ...JSON.parse(JSON.stringify(snapshot)), ...record, _assessed: !!assessed }
 }
+
+// รุ่นนโยบายที่รายการนี้บันทึกไว้ (null = รายการก่อนชุด 2 หรือ lead ที่ยังไม่ประเมินละเอียด)
+export const snapshotPolicyOf = (row = {}) => (row.formSnapshot && typeof row.formSnapshot.policy === 'object' && row.formSnapshot.policy ? row.formSnapshot.policy : null)
 
 // รายการนี้ผ่านการประเมินละเอียดโดยทีมงานแล้วหรือยัง
 export const isAssessed = (row = {}) => row.formSnapshot?._assessed === true
@@ -41,9 +48,10 @@ export function rowToForm(row = {}, initialForm = {}) {
   const base = JSON.parse(JSON.stringify(initialForm))
   const images = Array.isArray(row.propertyImages) ? row.propertyImages : []
   if (row.formSnapshot && typeof row.formSnapshot === 'object') {
-    const { _assessed, ...saved } = JSON.parse(JSON.stringify(row.formSnapshot))
+    // policy = รุ่นนโยบายที่บันทึกไว้ ไม่ใช่ช่องของฟอร์ม: ถอดออกแล้วคืนแยก (หน้าเว็บคำนวณใหม่ด้วยรุ่นปัจจุบัน และบอกว่าครั้งก่อนใช้รุ่นไหน)
+    const { _assessed, policy, ...saved } = JSON.parse(JSON.stringify(row.formSnapshot))
     // snapshot จากหน้า /assess มีเฉพาะช่องที่ผู้ส่งกรอก → ยังต้องให้ทีมงานตรวจช่องที่เหลือ
-    return { form: { ...base, ...saved, propertyImages: images }, rebuilt: _assessed !== true }
+    return { form: { ...base, ...saved, propertyImages: images }, rebuilt: _assessed !== true, policy: policy && typeof policy === 'object' ? policy : null }
   }
   const riskText = text(row['ปัจจัยเสี่ยง'])
   const risks = { ...(base.risks || {}) }
@@ -71,7 +79,7 @@ export function rowToForm(row = {}, initialForm = {}) {
     requestedLoan: num(row['วงเงินที่ลูกค้าขอ']) ? String(num(row['วงเงินที่ลูกค้าขอ'])) : '',
     propertyImages: images,
   }
-  return { form, rebuilt: true }
+  return { form, rebuilt: true, policy: null }
 }
 
 const baht = (n) => (num(n) > 0 ? `${Math.round(num(n)).toLocaleString('th-TH')} บาท` : '')
@@ -181,12 +189,15 @@ export function buildInvestorSummary(row = {}, input = {}) {
   // ที่กรอกในแผงนายทุน ซึ่งฟอร์มประเมินไม่มีช่องนี้ (การ์ดขั้นที่ 4 ใช้ที่ดินอย่างเดียวและบอกไว้) ตัวเลขที่นี่จึงต่ำกว่าการ์ดเมื่อมีสิ่งปลูกสร้าง
   // สมมติฐานค่าใช้จ่ายขายมาจาก form_snapshot.recovery (ค่าที่เจ้าของแก้บนหน้าประเมิน) · ตัวเลขทุกตัวเป็นค่าประมาณและบอกไว้ในข้อความ
   const assessed = isAssessed(row)
-  const recovery = assessed && govTotal > 0 && fsv > 0 ? computeRecovery({ scenarioValue: fsv, govTotal, requestedLoan: amount, inputs: recoveryInputs(snap) }) : null
+  // ค่าตั้งต้นของสมมติฐานมาจากรุ่นนโยบายที่จดไว้ตอนประเมิน (snap.policy) ไม่ใช่รุ่นปัจจุบัน — ข้อความถึงนายทุนต้องตรงกับการ์ดที่เจ้าของเห็นตอนนั้น
+  const recovery = assessed && govTotal > 0 && fsv > 0 ? computeRecovery({ scenarioValue: fsv, govTotal, requestedLoan: amount, inputs: recoveryInputs(snap, snap.policy?.numbers?.recovery) }) : null
   const evidence = assessed && market > 0 ? marketEvidence(snap, {}) : null
   const netText = recovery ? (recovery.netRecovery > 0 ? millions(recovery.netRecovery) : '0 บาท') : ''
+  // รุ่นนโยบายที่จดไว้กับรายการ (ไม่มี = รายการก่อนชุด 2 ไม่พิมพ์อะไร ห้ามเขียนรุ่น 0)
+  const policyNote = snap.policy && typeof snap.policy === 'object' ? ` · ตามตัวเลขนโยบาย${policyVersionLabel(snap.policy)}` : ''
   const recoveryLines = recovery ? [
     `เงินรับคืนสุทธิถ้าต้องขาย ≈ ${netText} (หักค่าโอน ภาษี ค่าขาย${recovery.seniorClaims > 0 ? ' และภาระที่ต้องชำระก่อน' : ''} ≈ ${millions(recovery.totalCosts) || '0 บาท'})`,
-    `${recovery.assumptionLabel} · ค่าประมาณ ไม่รวมภาษีเงินได้ประจำปีของผู้ซื้อฝาก`,
+    `${recovery.assumptionLabel}${policyNote} · ค่าประมาณ ไม่รวมภาษีเงินได้ประจำปีของผู้ซื้อฝาก`,
   ] : []
   const evidenceLine = evidence ? `ที่มาราคาตลาด: ${evidence.label} · ความเชื่อมั่น${evidence.confidence} (${evidence.reason})` : ''
   const recoveryLtvLine = recovery && amount > 0

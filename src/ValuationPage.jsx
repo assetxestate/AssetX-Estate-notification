@@ -9,6 +9,8 @@ import {
   updateValuation as apiUpdateValuation,
   updateValuationStatus as apiUpdateValuationStatus,
   deleteValuation as apiDeleteValuation,
+  restoreValuation as apiRestoreValuation,
+  softDeleteReady,
   getNearbyAreaPricePoints as apiGetNearbyAreaPricePoints,
 } from './lib/api.js'
 import { searchGovPrice, extractPrice, recordLabel } from './lib/treasuryApi.js'
@@ -23,18 +25,26 @@ import {
   ASSESSMENT_TYPES, PROPERTY_TYPES, PROPERTY_SUBTYPES,
   ASSESSMENT_CODE, PROVINCE_CODE, SUBTYPE_CODE, generateAssetCode,
   ROAD_TYPE_OPTIONS, ROAD_WIDTH_OPTIONS, FRONTAGE_OPTIONS, ZONE_OPTIONS, SOIL_OPTIONS,
-  FLOOD_LEVELS, TITLE_TYPES, RISK_FACTORS, BASE_FSV_RATE, RISK_BANDS, COMP_ADJ,
+  FLOOD_LEVELS, TITLE_TYPES, RISK_FACTORS, COMP_ADJ,
   EMPTY_DEED, computeValuation,
 } from './lib/valuationOptions.js'
 import { ADDRESS_PROVINCES, getDistrictsByProvince, getSubdistrictsByDistrict } from './lib/thaiAddress.js'
 import { buildUnderwritingPolicy } from './lib/underwritingPolicy.js'
 import { rowToForm, formSnapshotOf } from './lib/valuationWorkflow.js'
-import { collateralCard, recoveryInputs, recoveryEdited, RECOVERY_FIELDS, RECOVERY_DEFAULTS, STRESS_DISCOUNTS, fsvRateOf, clampFsvRate, localDateIso } from './lib/collateralSummary.js'
+import { collateralCard, recoveryInputs, recoveryEdited, recoveryDefaultsOf, RECOVERY_FIELDS, STRESS_DISCOUNTS, fsvRateOf, historyBaseFsvRate, historyRecalc, localDateIso } from './lib/collateralSummary.js'
+// ชุด 2 (7 ธ.ค. 2569): ตัวเลขนโยบายแบบมีรุ่น (โหลดจากตารางก่อนคำนวณ · จดรุ่นกับรายการที่บันทึก) · ซ่อนรายการแทนลบ · วันที่แสดงเป็น พ.ศ.
+import { CODE_POLICY, POLICY_REASON_TEXT, policyAlert, policySourceText, numbersForRow } from './lib/valuationPolicy.js'
+import { fetchValuationPolicy } from './lib/valuationPolicyApi.js'
+import { isHiddenRow, hiddenCount, visibleRows, hiddenDateIso } from './lib/valuationSoftDelete.js'
+import { thaiDateShort, parseIsoDate } from './lib/thaiDocText.js'
+import ValuationPolicyPanel from './components/ValuationPolicyPanel.jsx'
 import { leadTicketNo } from './lib/leadSource.js'
 import { parseLandsMapsText, landsMapsConflicts, LANDSMAPS_FIELD_LABELS } from './lib/landsmapsPaste.js'
 import { TITLE_ENCUMBRANCES, legacyTitleType, deedTypeKeyFor, deedVerdict, formDeedTypeKeys, strictestDeedType, formEncumbrance, deedTypeOf, deedRiskText } from './lib/deedTypes.js'
 import { DeedTypeSelect, DeedTypeCard, DeedStatusChip, DEED_STATUS_COLOR } from './components/DeedTypeCard.jsx'
 import MarketSurveyPanel from './components/MarketSurveyPanel.jsx'
+// ช่องวันที่ พ.ศ. (พิมพ์ วว/ดด/ปปปป + ปฏิทินภาษาไทย) — ห้ามกลับไปใช้ type="date" ซึ่งแสดงปีตามภาษาของเครื่อง (กติกาเดียวกับหน้า /land-docs)
+import BeDateInput from './components/BeDateInput.jsx'
 import {
   VALUATION_IMAGE_LIMIT,
   deleteValuationPropertyImage,
@@ -42,6 +52,8 @@ import {
 } from './lib/valuationImages.js'
 
 const fmt = (n) => Math.round(n || 0).toLocaleString('th-TH')
+// วันที่สำหรับแสดง/พิมพ์เป็น พ.ศ. (ค่าเก็บเป็น ISO ค.ศ.) · ค่าเก่าที่อ่านไม่ได้แสดงตามที่เก็บ ไม่ซ่อน
+const dateTh = (iso) => (parseIsoDate(iso) ? thaiDateShort(iso) : (iso || '—'))
 const VALUATION_DRAFT_KEY = 'assetx_valuation_draft'
 const PARCEL_BOUNDARY_IMPORT_ENABLED = import.meta.env.VITE_ENABLE_PARCEL_BOUNDARY_IMPORT === 'true'
 
@@ -83,7 +95,7 @@ function loadValuationDraft() {
       form: { ...createInitialForm(), ...(parsed.form || {}) },
       step: Math.min(4, Math.max(1, Number(parsed.step) || 1)),
       // ดราฟต์ของรายการเดิมที่ประเมินค้างไว้: จำเลขรายการด้วย ไม่งั้นรีเฟรชแล้วกดบันทึกจะกลายเป็นรายการใหม่
-      editing: parsed.editing?.id ? { id: parsed.editing.id, label: String(parsed.editing.label || ''), rebuilt: false } : null,
+      editing: parsed.editing?.id ? { id: parsed.editing.id, label: String(parsed.editing.label || ''), rebuilt: false, policy: parsed.editing.policy && typeof parsed.editing.policy === 'object' ? parsed.editing.policy : null } : null,
     }
   } catch {
     return { form: createInitialForm(), step: 1, editing: null }
@@ -227,7 +239,7 @@ function printHistoryRow(row) {
     <div class="header-right">
       <div>📅 <strong>${dateStr}</strong> &nbsp; 🕐 ${timeStr}</div>
       <div>ผู้ประเมิน: <strong>${row['ผู้ประเมิน'] || '—'}</strong></div>
-      <div>วันที่ประเมิน: <strong>${row['วันที่ประเมิน'] || '—'}</strong></div>
+      <div>วันที่ประเมิน: <strong>${dateTh(row['วันที่ประเมิน'])}</strong></div>
     </div>
   </div>
 
@@ -356,8 +368,15 @@ const INVESTOR_STATUS_COLORS = {
   'สร้างสัญญาแล้ว': { bg: 'rgba(99,102,241,0.15)', border: 'rgba(99,102,241,0.4)', text: 'var(--ax-c-a5b4fc)' },
 }
 
-function HistoryView({ appsScriptUrl }) {
+// policy = ตัวเลขนโยบายปัจจุบัน ใช้เฉพาะแถวที่ไม่ได้จดรุ่นไว้ (numbersForRow) · แถวที่จดไว้คิดด้วยรุ่นของตัวเอง
+// policyStatus = สถานะโหลดรุ่นของหน้าแม่: แถวที่ไม่ได้จดรุ่นไว้แก้ตัวเลข/บันทึกได้เมื่อ 'ready' เท่านั้น (ด่านเดียวกับปุ่มบันทึกของฟอร์มหลัก)
+// onHiddenChange(id, hidden) = บอกหน้าแม่เมื่อซ่อน/เรียกคืน (รายการที่กำลังประเมินต่ออยู่ต้องรู้)
+function HistoryView({ appsScriptUrl, policy = CODE_POLICY, policyStatus = 'ready', onHiddenChange }) {
   const [rows, setRows] = useState([])
+  // ชุด 2: ซ่อนแทนลบ — โหลดแถวที่ซ่อนไว้มาด้วยเพื่อนับและเรียกคืน แต่แสดงเฉพาะที่ไม่ซ่อนจนกว่าจะติ๊ก "แสดงรายการที่ซ่อนไว้"
+  const [showHidden, setShowHidden] = useState(false)
+  const [hideNote, setHideNote] = useState('')
+  const [restoringIdx, setRestoringIdx] = useState(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
   const [deletingIdx, setDeletingIdx] = useState(null)
@@ -382,10 +401,47 @@ function HistoryView({ appsScriptUrl }) {
   }
 
   useEffect(() => {
-    apiGetValuations()
+    apiGetValuations({ includeDeleted: true })
       .then(data => { setRows(data); setLoading(false) })
       .catch(() => { setError('ไม่สามารถโหลดข้อมูลได้'); setLoading(false) })
   }, [])
+
+  // กล่องยืนยันซ่อน: ย้ายโฟกัสเข้าช่องเหตุผลตอนเปิด · Esc ปิด · Tab วนในกล่อง · ปิดแล้วคืนโฟกัสให้ปุ่มที่กด (aria-modal ต้องทำจริง ไม่ใช่แค่ประกาศ)
+  const hideDialogRef = useRef(null)
+  useEffect(() => {
+    if (!confirmRow) return undefined
+    const trigger = document.activeElement
+    const dialog = hideDialogRef.current
+    const focusables = () => Array.from(dialog?.querySelectorAll('textarea, button, input') || []).filter(el => !el.disabled)
+    dialog?.querySelector('#hide-valuation-note')?.focus()
+    const onKey = (e) => {
+      if (e.key === 'Escape') { e.preventDefault(); setConfirmRow(null); setHideNote(''); return }
+      if (e.key !== 'Tab') return
+      const items = focusables()
+      if (!items.length) return
+      const first = items[0]
+      const last = items[items.length - 1]
+      if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus() }
+      else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus() }
+      else if (!dialog?.contains(document.activeElement)) { e.preventDefault(); first.focus() }
+    }
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('keydown', onKey)
+      if (trigger && typeof trigger.focus === 'function' && document.contains(trigger)) trigger.focus()
+    }
+  }, [confirmRow])
+
+  // โมดัลแก้เปิดอยู่ระหว่างโหลดรุ่น: พอรู้รุ่นแล้ว อัตราบังคับขายตั้งต้นของแถวที่ไม่ได้จดรุ่นต้องมาจากรุ่นที่โหลดได้ (ช่องคิดใหม่และปุ่มบันทึกถูกกันไว้จนถึงตอนนั้น)
+  const prevPolicyStatusRef = useRef(policyStatus)
+  useEffect(() => {
+    const was = prevPolicyStatusRef.current
+    prevPolicyStatusRef.current = policyStatus
+    if (was === 'ready' || policyStatus !== 'ready' || !editRow) return
+    const rp = numbersForRow(editRow, policy)
+    if (rp.fromRow) return
+    setEditForm(p => ({ ...p, fsvRate: historyBaseFsvRate(editRow, rp.numbers) }))
+  }, [policyStatus, policy, editRow])
 
   const openEdit = (row) => {
     setEditForm({
@@ -405,13 +461,18 @@ function HistoryView({ appsScriptUrl }) {
       deeds: Array.isArray(row.deeds) && row.deeds.length > 0 ? row.deeds : [EMPTY_DEED()],
       // อัตราบังคับขายจริงของรายการ (fsv ÷ ราคาตลาด) — เดิมคิดใหม่ที่ 80% ตายตัว ทั้งที่ฟอร์มใช้ 60–78% ตามประเภทและความเสี่ยง
       // แถวที่เคยพิมพ์ fsv เองอาจเกิน 100% → บีบไว้ในช่วงที่ระบบใช้จริงก่อนคิดต่อ · ไม่มีข้อมูลใช้อัตราตั้งต้นของประเภทย่อย ไม่ใช่ 72% เสมอ
-      fsvRate: clampFsvRate(fsvRateOf(row), BASE_FSV_RATE[row['ประเภทย่อย']] ?? 0.72),
+      // ชุด 2: อัตราตั้งต้นมาจากตัวเลขนโยบาย "ของแถวนี้" (form_snapshot.policy) ไม่ใช่รุ่นปัจจุบัน
+      fsvRate: historyBaseFsvRate(row, numbersForRow(row, policy).numbers),
     })
     setEditRow(row)
   }
 
   const handleUpdate = async () => {
     if (!editRow) return
+    // ชุด 2: แถวที่ไม่ได้จดรุ่นไว้คิดด้วยรุ่นปัจจุบัน → ต้องรู้รุ่นปัจจุบันก่อนบันทึก (ด่านเดียวกับปุ่มบันทึกของฟอร์มหลัก ปุ่มปิดอยู่แล้ว ด่านนี้กันทางลัด)
+    if (!numbersForRow(editRow, policy).fromRow && policyStatus !== 'ready') { showToast('รอโหลดตัวเลขนโยบายให้เสร็จก่อนบันทึก — รายการนี้ไม่ได้จดรุ่นไว้ จึงต้องคิดด้วยรุ่นปัจจุบัน', 'error'); return }
+    // กติกาธุรกิจ: มูลค่าประเมินต้องมีวันที่ประเมินทุกครั้ง (ลบวันที่ทิ้งแล้วบันทึกไม่ได้)
+    if (!parseIsoDate(editForm['วันที่ประเมิน'])) { showToast('วันที่ประเมินยังว่างหรืออ่านไม่ได้ พิมพ์ วว/ดด/ปปปป เป็นปี พ.ศ.', 'error'); return }
     setSaving(true)
     try {
       await apiUpdateValuation(editRow['_rowIndex'], editForm)
@@ -426,53 +487,78 @@ function HistoryView({ appsScriptUrl }) {
     }
   }
 
-  const handleDelete = async (row) => {
+  // ซ่อนรายการ (ชุด 2 แทน "ลบถาวร"): เขียน deleted_at + เหตุผล แถวยังอยู่ สลับดูและเรียกคืนได้ · อัปเดตหน้าจอหลังเซิร์ฟเวอร์ตอบสำเร็จเท่านั้น
+  const handleDelete = async (row, note = '') => {
     const rowIndex = row['_rowIndex']
     if (!rowIndex) { showToast('ไม่พบ index ของรายการ — กรุณา reload แล้วลองใหม่'); return }
-    if (!window.confirm('ยืนยันลบรายการประเมินนี้? การลบไม่สามารถย้อนกลับได้')) return
     setDeletingIdx(rowIndex)
     try {
-      await apiDeleteValuation(rowIndex)
-      setRows(prev => prev.filter(r => r['_rowIndex'] !== rowIndex))
+      // ส่งหมายเหตุเดิมของแถวไปด้วย: ซ่อนซ้ำหลังเรียกคืนต่อท้ายประวัติ ไม่ล้าง · ค่าบนจอใช้ของที่เขียนจริง
+      const result = await apiDeleteValuation(rowIndex, note, row.deletedNote)
+      setRows(prev => prev.map(r => r['_rowIndex'] === rowIndex ? { ...r, deletedAt: result.deletedAt, deletedNote: result.deletedNote } : r))
+      onHiddenChange?.(rowIndex, true)
+      setConfirmRow(null)
+      setHideNote('')
+      showToast('ซ่อนรายการแล้ว — เรียกคืนได้จาก "แสดงรายการที่ซ่อนไว้"', 'success')
     } catch (e) {
-      showToast('เกิดข้อผิดพลาด: ' + e.message)
+      showToast('ซ่อนไม่สำเร็จ: ' + e.message, 'error')
     } finally {
       setDeletingIdx(null)
-      setConfirmRow(null)
+    }
+  }
+  const handleRestore = async (row) => {
+    const rowIndex = row['_rowIndex']
+    setRestoringIdx(rowIndex)
+    try {
+      const result = await apiRestoreValuation(rowIndex, row.deletedNote)
+      setRows(prev => prev.map(r => r['_rowIndex'] === rowIndex ? { ...r, deletedAt: '', deletedNote: result.deletedNote || '' } : r))
+      onHiddenChange?.(rowIndex, false)
+      showToast('เรียกคืนรายการแล้ว', 'success')
+    } catch (e) {
+      showToast('เรียกคืนไม่สำเร็จ: ' + e.message, 'error')
+    } finally {
+      setRestoringIdx(null)
     }
   }
 
   if (loading) return <div style={{ textAlign: 'center', padding: 40, color: BRAND.textSec }}>กำลังโหลด...</div>
   if (error) return <div style={{ textAlign: 'center', padding: 40, color: 'var(--ax-c-fca5a5)' }}>⚠️ {error}</div>
-  if (rows.length === 0) return <div style={{ textAlign: 'center', padding: 40, color: BRAND.textSec }}>ยังไม่มีข้อมูลการประเมิน</div>
+
+  const hidden = hiddenCount(rows)
+  const shown = showHidden ? rows : visibleRows(rows)
+  // softDeleteReady() เป็น false หลังการซ่อนครั้งแรกล้มเพราะยังไม่มีคอลัมน์ (ยังไม่รัน SQL) — หน้าจอบอกตรง ๆ แทนปุ่มที่กดแล้วพัง
+  const softDeleteOk = softDeleteReady()
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-      {/* Confirm Dialog */}
+      {/* ซ่อนรายการ (แทนการลบถาวร · ชุด 2) — ไม่ใช้ window.confirm */}
       {confirmRow && (
-        <div style={{ position: 'fixed', inset: 0, background: 'var(--ax-c-r0-0-0-a600)', zIndex: 9999, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}>
-          <div style={{ background: BRAND.bgCard, border: `1px solid rgba(239,68,68,0.4)`, borderRadius: 16, padding: 24, maxWidth: 360, width: '100%' }}>
-            <div style={{ fontSize: 28, marginBottom: 8, textAlign: 'center' }}>🗑️</div>
-            <div style={{ fontWeight: 700, fontSize: 16, color: BRAND.textPri, marginBottom: 6, textAlign: 'center' }}>ยืนยันการลบ</div>
+        <div ref={hideDialogRef} role="dialog" aria-modal="true" aria-labelledby="hide-valuation-title" style={{ position: 'fixed', inset: 0, background: 'var(--ax-c-r0-0-0-a600)', zIndex: 9999, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}>
+          <div style={{ background: BRAND.bgCard, border: `1px solid ${BRAND.border}`, borderRadius: 16, padding: 24, maxWidth: 400, width: '100%' }}>
+            <div id="hide-valuation-title" style={{ fontWeight: 700, fontSize: 16, color: BRAND.textPri, marginBottom: 6, textAlign: 'center' }}>ซ่อนรายการประเมินนี้?</div>
             <div style={{ fontSize: 13, color: BRAND.textSec, marginBottom: 4, textAlign: 'center' }}>
               {confirmRow['รหัส/ชื่อทรัพย์'] || '—'}
             </div>
-            <div style={{ fontSize: 12, color: BRAND.textMut, marginBottom: 20, textAlign: 'center' }}>
-              รายการนี้จะถูกลบออกจากระบบและ Google Sheet ถาวร
+            <div style={{ fontSize: 12, color: BRAND.textMut, marginBottom: 12, textAlign: 'center', lineHeight: 1.6 }}>
+              รายการจะหายจากหน้าประวัติ หน้านายทุน และตัวเลือกที่อ้างถึง แต่ข้อมูลยังอยู่ในระบบ เรียกคืนได้ทุกเมื่อจาก "แสดงรายการที่ซ่อนไว้" (ระบบไม่ลบข้อมูลลูกค้า)
             </div>
+            <label htmlFor="hide-valuation-note" style={{ display: 'block', fontSize: 11, color: BRAND.textSec, marginBottom: 4 }}>เหตุผลที่ซ่อน (ไม่บังคับ · เช่น บันทึกซ้ำ ลูกค้ายกเลิก)</label>
+            <textarea id="hide-valuation-note" value={hideNote} onChange={e => setHideNote(e.target.value)} rows={2} maxLength={300}
+              style={{ width: '100%', boxSizing: 'border-box', background: 'var(--ax-c-r255-255-255-a60)', border: `1px solid ${BRAND.border}`, borderRadius: 8, color: BRAND.textPri, fontSize: 13, padding: '8px 10px', outline: 'none', resize: 'vertical', fontFamily: 'inherit', marginBottom: 12 }} />
+            {!softDeleteOk && <div style={{ fontSize: 12, color: 'var(--ax-c-fca5a5)', marginBottom: 12, lineHeight: 1.5 }}>ยังซ่อนไม่ได้: ต้องรันไฟล์ supabase_valuation_soft_delete.sql ใน Supabase ครั้งเดียว — รายการยังอยู่ ไม่ได้ลบ</div>}
             <div style={{ display: 'flex', gap: 10 }}>
               <button
-                onClick={() => setConfirmRow(null)}
+                onClick={() => { setConfirmRow(null); setHideNote('') }}
                 style={{ flex: 1, padding: '10px', borderRadius: 10, border: `1px solid ${BRAND.border}`, background: 'transparent', color: BRAND.textSec, fontSize: 13, cursor: 'pointer', fontWeight: 600 }}
               >
                 ยกเลิก
               </button>
               <button
-                onClick={() => handleDelete(confirmRow)}
-                disabled={deletingIdx !== null}
-                style={{ flex: 1, padding: '10px', borderRadius: 10, border: 'none', background: 'var(--ax-c-ef4444)', color: '#fff', fontSize: 13, cursor: 'pointer', fontWeight: 700 }}
+                onClick={() => handleDelete(confirmRow, hideNote)}
+                disabled={deletingIdx !== null || !softDeleteOk}
+                style={{ flex: 1, padding: '10px', borderRadius: 10, border: 'none', background: BRAND.teal, color: 'var(--ax-c-000)', fontSize: 13, cursor: deletingIdx !== null || !softDeleteOk ? 'not-allowed' : 'pointer', fontWeight: 700, opacity: deletingIdx !== null || !softDeleteOk ? 0.6 : 1 }}
               >
-                {deletingIdx !== null ? '⏳ กำลังลบ...' : '🗑️ ลบถาวร'}
+                {deletingIdx !== null ? '⏳ กำลังซ่อน...' : 'ซ่อนรายการ'}
               </button>
             </div>
           </div>
@@ -483,23 +569,21 @@ function HistoryView({ appsScriptUrl }) {
       {editRow && (() => {
         const inp = { width: '100%', background: 'var(--ax-c-r255-255-255-a60)', border: `1px solid ${BRAND.border}`, borderRadius: 8, color: BRAND.textPri, fontSize: 13, padding: '8px 10px', outline: 'none', marginTop: 4 }
         const lbl = { fontSize: 11, color: BRAND.textSec, display: 'block', marginBottom: 2 }
+        // สูตรคิดใหม่ (LTV ถูกเพดานกลุ่มความเสี่ยงตัด · เปลี่ยนคะแนนแล้วอัตราบังคับขายตามกลุ่มใหม่) อยู่ใน historyRecalc (มีเทสต์)
+        // และใช้ตัวเลขนโยบาย "ของแถวนี้" — แก้คะแนนแล้ววงเงินต้องขยับตามคะแนน ไม่ใช่ตามรุ่นที่เปลี่ยนไปหลังบันทึก
+        const rowPolicy = numbersForRow(editRow, policy)
+        // แถวที่ไม่ได้จดรุ่นไว้ + ยังไม่รู้รุ่นปัจจุบัน (กำลังโหลด/โหลดไม่ได้) = ห้ามคิดใหม่และห้ามบันทึก (ด่านเดียวกับฟอร์มหลัก ไม่ผ่อน)
+        const needsPolicy = !rowPolicy.fromRow && policyStatus !== 'ready'
+        const RECALC_KEYS = ['มูลค่าตลาดรวม', 'LTV Rate (%)', 'Property Score']
         const ef = (k, v) => setEditForm(p => {
           const next = { ...p, [k]: v }
-          if (k === 'มูลค่าตลาดรวม' || k === 'LTV Rate (%)' || k === 'Property Score') {
-            const market = parseFloat(next['มูลค่าตลาดรวม']) || 0
-            const ltv = parseFloat(next['LTV Rate (%)']) || 50
-            // LTV ถูกเพดานของกลุ่มความเสี่ยงตัดเหมือนในฟอร์ม (Property Score = 100 − Risk Score) — เดิมหน้านี้ใช้ LTV ที่กรอกตรง ๆ
-            const score = parseFloat(next['Property Score'])
-            const band = Number.isFinite(score) ? (RISK_BANDS.find(b => 100 - score <= b.maxScore) || RISK_BANDS[RISK_BANDS.length - 1]) : null
-            // เปลี่ยนคะแนนแล้วอัตราบังคับขายต้องตามกลุ่มความเสี่ยงใหม่ด้วย (สูตรเดียวกับ computeValuation: อัตราตั้งต้นของประเภทย่อย × fsvAdj) ไม่ใช่อัตราเดิมของแถว
-            if (k === 'Property Score' && band) next.fsvRate = clampFsvRate(Math.round((BASE_FSV_RATE[next['ประเภทย่อย']] ?? 0.72) * band.fsvAdj * 100) / 100)
-            const fsv = Math.round(market * (Number(next.fsvRate) || 0.72))
-            const cappedLtv = band ? Math.min(ltv, band.ltvMax) : ltv
-            next['FSV (80%)'] = fsv
-            next['วงเงินแนะนำ'] = Math.round(fsv * (cappedLtv / 100))
-          }
+          if (RECALC_KEYS.includes(k)) Object.assign(next, historyRecalc(next, k, rowPolicy.numbers))
           return next
         })
+        // วันที่ประเมิน: ว่าง (ลบทิ้ง) · ค่าเก่าที่ไม่ใช่ ISO (เช่นเคยพิมพ์ พ.ศ. ลงช่อง ค.ศ.) · พิมพ์ใหม่แล้วอ่านไม่ได้ (ช่องส่ง '') = ยังบันทึกไม่ได้ — มูลค่าประเมินต้องมีวันที่ประเมินเสมอ
+        const editDateBad = !parseIsoDate(editForm['วันที่ประเมิน'])
+        const saveBlocked = saving || editDateBad || needsPolicy
+        const saveTitle = needsPolicy ? 'รอโหลดตัวเลขนโยบายให้เสร็จก่อนบันทึก' : editDateBad ? 'วันที่ประเมินยังว่างหรืออ่านไม่ได้ พิมพ์ วว/ดด/ปปปป เป็นปี พ.ศ.' : undefined
         return (
           <div style={{ position: 'fixed', inset: 0, background: 'var(--ax-c-r0-0-0-a750)', zIndex: 9999, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16, overflowY: 'auto' }}>
             <div style={{ background: BRAND.bgCard, border: `1px solid ${BRAND.border}`, borderRadius: 16, padding: 24, maxWidth: 580, width: '100%', maxHeight: '90vh', overflowY: 'auto' }}>
@@ -507,24 +591,37 @@ function HistoryView({ appsScriptUrl }) {
                 <div style={{ fontWeight: 800, fontSize: 16, color: BRAND.textPri }}>✏️ แก้ไขรายการประเมิน</div>
                 <button onClick={() => setEditRow(null)} style={{ background: 'none', border: 'none', color: BRAND.textSec, fontSize: 18, cursor: 'pointer' }}>✕</button>
               </div>
+              <div style={{ fontSize: 11, color: BRAND.textSec, marginBottom: 12, lineHeight: 1.5 }}>{rowPolicy.label}</div>
+              {needsPolicy && (
+                <div role="alert" style={{ fontSize: 12, color: 'var(--ax-c-fca5a5)', marginBottom: 12, lineHeight: 1.5 }}>
+                  {policyStatus === 'loading'
+                    ? 'กำลังโหลดตัวเลขนโยบายปัจจุบัน — ช่องที่คิดวงเงินใหม่และปุ่มบันทึกจะเปิดเมื่อโหลดเสร็จ'
+                    : 'โหลดตัวเลขนโยบายปัจจุบันไม่ได้ — รายการนี้ไม่ได้จดรุ่นไว้ จึงยังแก้ตัวเลขและบันทึกไม่ได้ (กด "ลองโหลดใหม่" ที่แถบเตือนของหน้าประเมิน)'}
+                </div>
+              )}
 
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
                 {[['รหัส/ชื่อทรัพย์','text'],['วันที่ประเมิน','date'],['ผู้ประเมิน','text'],['ประเภทการประเมิน','text']].map(([k, t]) => (
                   <div key={k}>
-                    <label style={lbl}>{k}</label>
-                    <input type={t} value={editForm[k]} onChange={e => ef(k, e.target.value)} style={inp} />
+                    <label style={lbl}>{t === 'date' ? `${k} (พ.ศ.)` : k}</label>
+                    {t === 'date'
+                      ? <BeDateInput label={k} value={editForm[k]} onChange={iso => ef(k, iso)} inline inputProps={{ style: { ...inp, paddingRight: 38 } }} />
+                      : <input type={t} value={editForm[k]} onChange={e => ef(k, e.target.value)} style={inp} />}
                   </div>
                 ))}
               </div>
 
               <div style={{ margin: '14px 0 8px', fontSize: 12, fontWeight: 700, color: BRAND.gold }}>💰 ผลการประเมิน</div>
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
-                {[['มูลค่าตลาดรวม','number'],['FSV (80%)','number', `ราคาบังคับขาย (${Math.round((Number(editForm.fsvRate) || 0.72) * 100)}% ของราคาตลาด)`],['วงเงินแนะนำ','number'],['วงเงินที่ลูกค้าขอ','number'],['Property Score','number'],['LTV Rate (%)','number']].map(([k, t, label]) => (
-                  <div key={k}>
-                    <label style={lbl}>{label || k}</label>
-                    <input type={t} value={editForm[k]} onChange={e => ef(k, e.target.value)} style={inp} />
-                  </div>
-                ))}
+                {[['มูลค่าตลาดรวม','number'],['FSV (80%)','number', `ราคาบังคับขาย (${Math.round((Number(editForm.fsvRate) || 0.72) * 100)}% ของราคาตลาด)`],['วงเงินแนะนำ','number'],['วงเงินที่ลูกค้าขอ','number'],['Property Score','number'],['LTV Rate (%)','number']].map(([k, t, label]) => {
+                  const locked = needsPolicy && RECALC_KEYS.includes(k)
+                  return (
+                    <div key={k}>
+                      <label style={lbl}>{label || k}</label>
+                      <input type={t} value={editForm[k]} onChange={e => ef(k, e.target.value)} disabled={locked} title={locked ? 'รอโหลดตัวเลขนโยบายให้เสร็จก่อนแก้ช่องนี้' : undefined} style={{ ...inp, opacity: locked ? 0.6 : 1 }} />
+                    </div>
+                  )
+                })}
               </div>
 
               <div style={{ margin: '14px 0 8px', fontSize: 12, fontWeight: 700, color: BRAND.gold }}>📋 อื่นๆ</div>
@@ -591,7 +688,7 @@ function HistoryView({ appsScriptUrl }) {
 
               <div style={{ display: 'flex', gap: 10, marginTop: 20 }}>
                 <button onClick={() => setEditRow(null)} style={{ flex: 1, padding: '10px', borderRadius: 10, border: `1px solid ${BRAND.border}`, background: 'transparent', color: BRAND.textSec, fontSize: 13, cursor: 'pointer' }}>ยกเลิก</button>
-                <button onClick={handleUpdate} disabled={saving} style={{ flex: 2, padding: '10px', borderRadius: 10, border: 'none', background: BRAND.teal, color: 'var(--ax-c-000)', fontSize: 13, fontWeight: 700, cursor: 'pointer' }}>
+                <button onClick={handleUpdate} disabled={saveBlocked} title={saveTitle} style={{ flex: 2, padding: '10px', borderRadius: 10, border: 'none', background: BRAND.teal, color: 'var(--ax-c-000)', fontSize: 13, fontWeight: 700, cursor: saveBlocked ? 'not-allowed' : 'pointer', opacity: saveBlocked ? 0.6 : 1 }}>
                   {saving ? '⏳ กำลังบันทึก...' : '💾 บันทึกการแก้ไข'}
                 </button>
               </div>
@@ -676,18 +773,37 @@ function HistoryView({ appsScriptUrl }) {
         </div>
       )}
 
-      <div style={{ fontWeight: 700, fontSize: 16, color: BRAND.textPri, marginBottom: 4 }}>
-        📋 ประวัติการประเมิน ({rows.length} รายการ)
+      {/* แถบเครื่องมืออยู่ก่อนข้อความ "ไม่มีรายการ": ซ่อนครบทุกรายการแล้วยังสลับกลับมาดูได้ */}
+      <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap', marginBottom: 4 }}>
+        <div style={{ fontWeight: 700, fontSize: 16, color: BRAND.textPri }}>
+          📋 ประวัติการประเมิน ({shown.length} รายการ)
+        </div>
+        <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: BRAND.textSec, cursor: 'pointer' }}>
+          <input type="checkbox" checked={showHidden} onChange={e => setShowHidden(e.target.checked)} />
+          แสดงรายการที่ซ่อนไว้{hidden > 0 ? ` (${hidden})` : ''}
+        </label>
+        {!softDeleteOk && (
+          <span style={{ fontSize: 11, padding: '2px 10px', borderRadius: 20, border: `1px solid ${BRAND.gold}`, color: BRAND.gold }}>ยังไม่ได้รัน supabase_valuation_soft_delete.sql — ซ่อนรายการไม่ได้</span>
+        )}
       </div>
-      {[...rows].reverse().map((row, i) => {
+      {shown.length === 0 && (
+        <div style={{ textAlign: 'center', padding: 40, color: BRAND.textSec }}>
+          {rows.length === 0 ? 'ยังไม่มีข้อมูลการประเมิน' : `ไม่มีรายการที่แสดง · ซ่อนไว้ ${hidden} รายการ`}
+        </div>
+      )}
+      {[...shown].reverse().map((row, i) => {
         const isContracted = row['สถานะ'] === 'สร้างสัญญาแล้ว'
+        const isHidden = isHiddenRow(row)
         const isExpanded = expandedContracted[row['_rowIndex'] || i]
         return (
-        <Card key={row['_rowIndex'] || i} style={{ padding: 16, opacity: isContracted ? 0.75 : 1 }}>
+        <Card key={row['_rowIndex'] || i} style={{ padding: 16, opacity: isHidden ? 0.65 : isContracted ? 0.75 : 1, borderStyle: isHidden ? 'dashed' : 'solid' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8, marginBottom: isContracted && !isExpanded ? 0 : 10 }}>
             <div style={{ flex: 1 }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                 <div style={{ fontWeight: 700, color: isContracted ? BRAND.textSec : BRAND.textPri, fontSize: 15 }}>{row['รหัส/ชื่อทรัพย์'] || '—'}</div>
+                {isHidden && (
+                  <span style={{ padding: '2px 8px', borderRadius: 6, border: `1px solid ${BRAND.gold}`, color: BRAND.gold, fontSize: 10, fontWeight: 700 }}>ซ่อนไว้</span>
+                )}
                 {isContracted && (
                   <button
                     onClick={() => setExpandedContracted(p => ({ ...p, [row['_rowIndex'] || i]: !isExpanded }))}
@@ -700,6 +816,11 @@ function HistoryView({ appsScriptUrl }) {
               <div style={{ fontSize: 12, color: BRAND.textSec, marginTop: 2 }}>
                 {row['ประเภทการประเมิน']} • {row['ประเภทย่อย']} • {row['จังหวัด']}
               </div>
+              {isHidden && (
+                <div style={{ fontSize: 11, color: BRAND.gold, marginTop: 2 }}>
+                  ซ่อนเมื่อ {dateTh(hiddenDateIso(row.deletedAt))}{row.deletedNote ? ` · ${row.deletedNote}` : ''}
+                </div>
+              )}
             </div>
             <div style={{ display: 'flex', alignItems: 'flex-start', gap: 8 }}>
               <div style={{ textAlign: 'right' }}>
@@ -747,13 +868,24 @@ function HistoryView({ appsScriptUrl }) {
               >
                 📄
               </button>
-              <button
-                onClick={() => setConfirmRow(row)}
-                title="ลบรายการนี้"
-                style={{ padding: '5px 9px', borderRadius: 8, border: `1px solid rgba(239,68,68,0.3)`, background: 'rgba(239,68,68,0.08)', color: 'var(--ax-c-f87171)', fontSize: 14, cursor: 'pointer', lineHeight: 1 }}
-              >
-                🗑️
-              </button>
+              {isHidden ? (
+                <button
+                  onClick={() => handleRestore(row)}
+                  disabled={restoringIdx === row['_rowIndex']}
+                  title="เรียกคืนรายการที่ซ่อนไว้"
+                  style={{ padding: '5px 9px', borderRadius: 8, border: `1px solid ${BRAND.teal}`, background: 'transparent', color: BRAND.teal, fontSize: 12, cursor: 'pointer', fontWeight: 600, whiteSpace: 'nowrap' }}
+                >
+                  {restoringIdx === row['_rowIndex'] ? '⏳' : '↩ เรียกคืน'}
+                </button>
+              ) : (
+                <button
+                  onClick={() => { setHideNote(''); setConfirmRow(row) }}
+                  title="ซ่อนรายการนี้ (ไม่ลบข้อมูล เรียกคืนได้)"
+                  style={{ padding: '5px 9px', borderRadius: 8, border: `1px solid rgba(239,68,68,0.3)`, background: 'rgba(239,68,68,0.08)', color: 'var(--ax-c-f87171)', fontSize: 14, cursor: 'pointer', lineHeight: 1 }}
+                >
+                  🗑️
+                </button>
+              )}
             </div>
           </div>
           {(!isContracted || isExpanded) && (
@@ -986,7 +1118,7 @@ function Step1({ form, update, updateDeed, addDeed, removeDeed, customers, asset
       key: 'val-' + row._rowIndex,
       source: 'ประวัติประเมิน',
       label: row['ชื่อลูกค้า'] || row['รหัส/ชื่อทรัพย์'] || '—',
-      subLabel: row['วันที่ประเมิน'] || '',
+      subLabel: row['วันที่ประเมิน'] ? dateTh(row['วันที่ประเมิน']) : '',
       deeds: row.deeds.map(d => ({ ...d, id: Date.now() + Math.random() })),
       province: row['จังหวัด'] || '',
       district: row['อำเภอ/เขต'] || '',
@@ -1214,8 +1346,10 @@ function Step1({ form, update, updateDeed, addDeed, removeDeed, customers, asset
           )}
           <Label>ชื่อโครงการ / หมายเหตุเพิ่มเติม</Label>
           <Inp value={form.projectName} onChange={e => update('projectName', e.target.value)} placeholder="เช่น ที่ดินเลียบคลองฯ ซ.20" style={{ marginBottom: 10 }} />
-          <Label>วันที่ประเมิน</Label>
-          <Inp type="date" value={form.assessmentDate} onChange={e => update('assessmentDate', e.target.value)} style={{ marginBottom: 10 }} />
+          <Label>วันที่ประเมิน (พ.ศ.)</Label>
+          <div style={{ marginBottom: 10 }}>
+            <BeDateInput label="วันที่ประเมิน" value={form.assessmentDate} onChange={iso => update('assessmentDate', iso)} inline inputProps={{ style: { ...inputBase, paddingRight: 38 } }} />
+          </div>
           <Label>ผู้ประเมิน</Label>
           <Inp value={form.assessorName} onChange={e => update('assessorName', e.target.value)} placeholder="ชื่อผู้ประเมิน" style={{ marginBottom: 10 }} />
           {/* ช่องเดียวกับขั้นที่ 4: รู้วงเงินตั้งแต่ต้นแล้วการ์ดสรุปในขั้นสุดท้ายจะเทียบกับเงินรับคืนสุทธิให้ทันที (ไม่บังคับกรอก) */}
@@ -2513,7 +2647,7 @@ function CompAdjPanel({ form, update, calc }) {
             </div>
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
               <div><Label>ราคา (บาท/ตร.ว.)</Label><Inp type="number" min="0" value={c.price} onChange={e => updateComp(i, 'price', e.target.value)} placeholder="เช่น 8500" /></div>
-              <div><Label>วันที่ขาย Comp</Label><Inp type="date" value={c.date} onChange={e => updateComp(i, 'date', e.target.value)} /></div>
+              <div><Label>วันที่ขาย Comp (พ.ศ.)</Label><BeDateInput label={`วันที่ขาย Comp ${i + 1}`} value={c.date} onChange={iso => updateComp(i, 'date', iso)} inline inputProps={{ style: { ...inputBase, paddingRight: 38 } }} /></div>
               <div><Label>ขนาดแปลง Comp</Label>
                 <Sel value={c.size} onChange={e => updateComp(i, 'size', e.target.value)}>
                   {Object.keys(COMP_ADJ.size).map(k => <option key={k}>{k}</option>)}
@@ -3007,12 +3141,14 @@ function CollateralTiles({ card, calc, form, update }) {
   )
 }
 
-// สมมติฐานค่าใช้จ่ายขาย (form.recovery · ค่าตั้งต้นจาก RECOVERY_DEFAULTS) + รายการหัก + ถ้าขายได้ต่ำกว่าอีก 10–40%
+// สมมติฐานค่าใช้จ่ายขาย (form.recovery · ค่าตั้งต้นจากตัวเลขนโยบายรุ่นที่ใช้อยู่ numbers.recovery) + รายการหัก + ถ้าขายได้ต่ำกว่าอีก 10–40%
 // ช่องกรอกเป็น no-print: บนกระดาษเหลือบรรทัดสมมติฐานและตารางหักซึ่งเป็นข้อความล้วน
-function RecoveryAssumptions({ form, update, card }) {
-  const inputs = recoveryInputs(form)
+function RecoveryAssumptions({ form, update, card, numbers }) {
+  const policyRecovery = numbers ? numbers.recovery : undefined
+  const inputs = recoveryInputs(form, policyRecovery)
   const r = card.recovery
-  const edited = recoveryEdited(form)
+  const edited = recoveryEdited(form, policyRecovery)
+  const defaults = recoveryDefaultsOf(policyRecovery)
   const set = (key, value) => update('recovery', { ...(form.recovery && typeof form.recovery === 'object' ? form.recovery : {}), [key]: value })
   const breakdown = [
     ['ค่าธรรมเนียมโอน', r.transferFee],
@@ -3037,7 +3173,7 @@ function RecoveryAssumptions({ form, update, card }) {
             {f.type === 'select'
               ? <Sel className="no-print" value={inputs[f.key]} onChange={e => set(f.key, e.target.value)}>{f.options.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}</Sel>
               : <Inp className="no-print" type="number" inputMode="decimal" min={f.min ?? 0} max={f.max} step={f.unit === '%' ? '0.1' : f.unit === 'ปี' ? '1' : '1000'}
-                  value={form.recovery && form.recovery[f.key] != null ? form.recovery[f.key] : ''} placeholder={`ค่าตั้งต้น ${RECOVERY_DEFAULTS[f.key]}`}
+                  value={form.recovery && form.recovery[f.key] != null ? form.recovery[f.key] : ''} placeholder={`ค่าตั้งต้น ${defaults[f.key]}`}
                   disabled={f.key === 'holdingYears' && inputs.sellerType === 'company'} onChange={e => set(f.key, e.target.value)} />}
             {f.help && <div style={{ fontSize: 10, color: BRAND.textMut, marginTop: 4, lineHeight: 1.5 }}>{f.help}</div>}
           </div>
@@ -3072,7 +3208,8 @@ function RecoveryAssumptions({ form, update, card }) {
 }
 
 // ── Step 4 ─────────────────────────────────────────────
-function Step4({ form, calc, update, policy, card, onGoToStep, underwritingMemo, underwritingLoading, underwritingError, onGenerateUnderwriting, onCopyUnderwriting }) {
+// policy = ผลด่านนโยบาย (buildUnderwritingPolicy) · valuationPolicy = ตัวเลขนโยบายรุ่นที่ใช้คำนวณ (ชุด 2) · policyReady = โหลดรุ่นเสร็จแล้ว (ปุ่ม AI เปิด)
+function Step4({ form, calc, update, policy, card, onGoToStep, underwritingMemo, underwritingLoading, underwritingError, onGenerateUnderwriting, onCopyUnderwriting, valuationPolicy = CODE_POLICY, policyReady = true }) {
   const reqLoan = parseFloat(form.requestedLoan) || 0
   const loanToGovLtv = calc.govPriceTotal > 0 ? (reqLoan / calc.govPriceTotal) * 100 : 0
   const reqLtv = calc.marketValue > 0 ? (reqLoan / calc.marketValue) * 100 : 0
@@ -3125,7 +3262,9 @@ function Step4({ form, calc, update, policy, card, onGoToStep, underwritingMemo,
         </div>
         <div style={{ textAlign: 'right', fontSize: 11, color: BRAND.textSec }}>
           <div>รายงานประเมินมูลค่าอสังหาริมทรัพย์</div>
-          <div>วันที่ {form.assessmentDate} | ผู้ประเมิน: {form.assessorName || '—'}</div>
+          <div>วันที่ {dateTh(form.assessmentDate)} | ผู้ประเมิน: {form.assessorName || '—'}</div>
+          {/* รุ่นตัวเลขนโยบายที่ใช้คำนวณ — เป็นข้อความ จึงติดไปในกระดาษด้วย */}
+          <div>{policySourceText(valuationPolicy)}</div>
         </div>
       </div>
 
@@ -3154,7 +3293,7 @@ function Step4({ form, calc, update, policy, card, onGoToStep, underwritingMemo,
       {card && card.status === 'insufficient'
         ? <InsufficientNotice card={card} onGoToStep={onGoToStep} />
         : card && <CollateralTiles card={card} calc={calc} form={form} update={update} />}
-      {card && card.status === 'ok' && <RecoveryAssumptions form={form} update={update} card={card} />}
+      {card && card.status === 'ok' && <RecoveryAssumptions form={form} update={update} card={card} numbers={valuationPolicy.numbers} />}
 
       {/* ส่วนที่เหลือพับไว้บนจอ (กางเองตอนพิมพ์ใน handlePrint) */}
       <details style={{ border: `1px solid ${BRAND.border}`, borderRadius: 12, padding: '12px 16px' }}>
@@ -3223,7 +3362,8 @@ function Step4({ form, calc, update, policy, card, onGoToStep, underwritingMemo,
                 <button
                   type="button"
                   onClick={onGenerateUnderwriting}
-                  disabled={underwritingLoading}
+                  disabled={underwritingLoading || !policyReady}
+                  title={policyReady ? undefined : 'รอโหลดตัวเลขนโยบายให้เสร็จก่อน'}
                   style={{
                     padding: '9px 12px',
                     borderRadius: 8,
@@ -3444,6 +3584,35 @@ export default function ValuationPage({ onBack, appsScriptUrl, customers = [], e
   // resumed = เปิดมาเจองานที่ทำค้างไว้ของรายการเดียวกัน (ดราฟต์ในเครื่อง) · reloadTick > 0 = เจ้าของสั่งทิ้งดราฟต์ โหลดจากที่บันทึกไว้
   const [resumed, setResumed] = useState(false)
   const [reloadTick, setReloadTick] = useState(0)
+  // ชุด 2: ตัวเลขนโยบายแบบมีรุ่น — ต้องรู้รุ่นก่อนบันทึก · 'loading' = ยังไม่รู้ (ปุ่มบันทึก/AI ปิด) · 'blocked' = โหลดไม่ได้และไม่มีสำรองในเครื่อง
+  // ห้ามเปลี่ยนเป็นใช้ค่าในโค้ดเงียบ ๆ เมื่อโหลดล้ม: รายการที่บันทึกจะจดรุ่นผิด (resolvePolicyLoad แยกสาเหตุให้แล้ว)
+  const [policy, setPolicy] = useState(CODE_POLICY)
+  const [policyStatus, setPolicyStatus] = useState('loading')
+  const [policyHistory, setPolicyHistory] = useState([])
+  const [policyTick, setPolicyTick] = useState(0)
+  useEffect(() => {
+    let cancelled = false
+    setPolicyStatus('loading')
+    fetchValuationPolicy()
+      .then(({ policy: loaded, history }) => {
+        if (cancelled) return
+        setPolicy(loaded)
+        setPolicyHistory(history)
+        setPolicyStatus(policyAlert(loaded) === 'danger' ? 'blocked' : 'ready')
+      })
+      .catch(() => { if (!cancelled) setPolicyStatus('blocked') })
+    return () => { cancelled = true }
+  }, [policyTick])
+  const retryPolicy = () => setPolicyTick(t => t + 1)
+  const policyReady = policyStatus === 'ready'
+  const policyLevel = policyStatus === 'blocked' ? 'danger' : policyAlert(policy)
+  const handlePublishedPolicy = (next) => {
+    setPolicy(next)
+    setPolicyStatus('ready')
+    setPolicyHistory(h => [{ version: next.version, note: next.note, editedBy: next.editedBy, createdAt: next.createdAt }, ...h.filter(x => x.version !== next.version)].slice(0, 20))
+  }
+  // ชุด 2: ซ่อน/เรียกคืนรายการที่กำลังประเมินต่ออยู่จากหน้าประวัติ → ฟอร์มรู้ทันที (ปุ่มบันทึกถูกกันจนเรียกคืน · ด่านจริงอยู่ใน handleSave ซึ่งถามฐานข้อมูลอีกครั้ง)
+  const handleHiddenChange = (id, hidden) => setEditing(e => (e && String(e.id) === String(id) ? { ...e, hidden } : e))
 
   useEffect(() => {
     if (!editId) return
@@ -3451,15 +3620,31 @@ export default function ValuationPage({ onBack, appsScriptUrl, customers = [], e
     if (reloadTick === 0 && initialDraft.editing && String(initialDraft.editing.id) === String(editId)) {
       setResumed(true)
       setView('form')
-      return
+      // ชุด 2: ร่างค้างของรายการที่ถูกซ่อนไปแล้ว — เปิดต่อได้ (ไม่ทิ้งที่กรอก) แต่บอกและกันบันทึกจนเรียกคืน
+      let cancelledResume = false
+      apiGetValuations({ includeDeleted: true })
+        .then(all => {
+          if (cancelledResume) return
+          const row = all.find(r => String(r._rowIndex) === String(editId))
+          if (row && isHiddenRow(row)) { setEditing(e => (e ? { ...e, hidden: true } : e)); showToast('รายการนี้ถูกซ่อนไว้ — เรียกคืนจากประวัติก่อนบันทึก (ร่างที่ค้างยังอยู่)') }
+        })
+        .catch(() => {})
+      return () => { cancelledResume = true }
     }
     let cancelled = false
     setEditLoading(true)
     apiGetValuations()
-      .then(rows => {
+      .then(async rows => {
         if (cancelled) return
         const row = rows.find(r => String(r._rowIndex) === String(editId))
-        if (!row) { showToast('ไม่พบรายการประเมินที่เลือก'); return }
+        if (!row) {
+          // รายการที่ถูกซ่อน (ชุด 2) ไม่อยู่ในรายการปกติ — บอกให้เรียกคืนก่อน ไม่เปิดฟอร์มทับ
+          const all = await apiGetValuations({ includeDeleted: true }).catch(() => [])
+          if (cancelled) return
+          const hiddenRow = all.find(r => String(r._rowIndex) === String(editId) && isHiddenRow(r))
+          showToast(hiddenRow ? 'รายการนี้ถูกซ่อนไว้ — เรียกคืนจากประวัติก่อนแก้' : 'ไม่พบรายการประเมินที่เลือก')
+          return
+        }
         const loaded = rowToForm(row, createInitialForm())
         setForm(loaded.form)
         setStep(1)
@@ -3468,7 +3653,8 @@ export default function ValuationPage({ onBack, appsScriptUrl, customers = [], e
         setUnderwritingMemo(row.underwritingMemo || '')
         setUnderwritingError('')
         setResumed(false)
-        setEditing({ id: row._rowIndex, label: row.leadSource ? leadTicketNo(row._rowIndex) : (row['รหัส/ชื่อทรัพย์'] || `รายการ ${row._rowIndex}`), rebuilt: loaded.rebuilt })
+        // จำรุ่นตัวเลขนโยบายที่รายการนี้เคยบันทึกไว้ (ไม่มี = บันทึกก่อนชุด 2) เพื่อเตือนเมื่อรุ่นปัจจุบันต่างออกไป
+        setEditing({ id: row._rowIndex, label: row.leadSource ? leadTicketNo(row._rowIndex) : (row['รหัส/ชื่อทรัพย์'] || `รายการ ${row._rowIndex}`), rebuilt: loaded.rebuilt, policy: loaded.policy ? { version: loaded.policy.version, source: loaded.policy.source } : null })
       })
       .catch(e => showToast('เปิดรายการประเมินไม่สำเร็จ: ' + e.message))
       .finally(() => { if (!cancelled) setEditLoading(false) })
@@ -3489,7 +3675,7 @@ export default function ValuationPage({ onBack, appsScriptUrl, customers = [], e
     localStorage.setItem(VALUATION_DRAFT_KEY, JSON.stringify({
       form,
       step,
-      editing: editing ? { id: editing.id, label: editing.label } : null,
+      editing: editing ? { id: editing.id, label: editing.label, policy: editing.policy || null } : null,
       updatedAt: new Date().toISOString(),
     }))
   }, [form, step, editing])
@@ -3546,12 +3732,13 @@ export default function ValuationPage({ onBack, appsScriptUrl, customers = [], e
     return () => { cancelled = true }
   }, [step, form.lat, form.lng, form.province, form.propertyType, form.propertySubtype])
 
-  const calc = useMemo(() => computeValuation(form), [form])
+  // ตัวคำนวณทั้งสามใช้ตัวเลขนโยบายรุ่นเดียวกัน (policy.numbers) · ยังโหลดไม่เสร็จ = ค่าในโค้ดชั่วคราว แต่ปุ่มบันทึกปิดอยู่
+  const calc = useMemo(() => computeValuation(form, policy.numbers), [form, policy])
   // การ์ดหลักประกัน 6 ตัวเลข (ชุด 1) ป้อนให้ด่านนโยบายด้วย: สถานะ "ข้อมูลไม่พอ" และธงเงินรับคืนสุทธิต่ำกว่าวงเงิน
-  const collateral = useMemo(() => collateralCard(form, calc), [form, calc])
+  const collateral = useMemo(() => collateralCard(form, calc, { numbers: policy.numbers }), [form, calc, policy])
   const underwritingPolicy = useMemo(
-    () => buildUnderwritingPolicy(form, calc, nearbyPricePoints, { card: collateral }),
-    [form, calc, nearbyPricePoints, collateral]
+    () => buildUnderwritingPolicy(form, calc, nearbyPricePoints, { card: collateral, numbers: policy.numbers }),
+    [form, calc, nearbyPricePoints, collateral, policy]
   )
 
   const handleGenerateUnderwriting = async () => {
@@ -3641,6 +3828,18 @@ export default function ValuationPage({ onBack, appsScriptUrl, customers = [], e
   }
 
   const handleSave = async () => {
+    // ชุด 2: ต้องรู้รุ่นตัวเลขนโยบายก่อนบันทึก — ไม่งั้นรายการจะจดรุ่นผิด (ปุ่มปิดอยู่แล้ว ด่านนี้กันทางลัด)
+    if (!policyReady) {
+      showToast(policyStatus === 'loading'
+        ? 'กำลังโหลดตัวเลขนโยบาย รอสักครู่แล้วกดบันทึกอีกครั้ง'
+        : `ยังบันทึกไม่ได้: โหลดตัวเลขนโยบายไม่ได้ (${POLICY_REASON_TEXT[policy.reason] || 'ไม่ทราบสาเหตุ'}) — กด "ลองโหลดใหม่" ที่แถบเตือนด้านบน`, 'error')
+      return
+    }
+    // กติกาธุรกิจ: มูลค่าประเมินต้องบันทึกวันที่ประเมินทุกครั้ง — ช่องตั้งต้นเป็นวันนี้อยู่แล้ว ว่าง/อ่านไม่ได้ = พิมพ์ผิดในขั้นที่ 1
+    if (!parseIsoDate(form.assessmentDate)) {
+      showToast('วันที่ประเมินยังว่างหรืออ่านไม่ได้ กลับไปแก้ที่ขั้นที่ 1 (พิมพ์ วว/ดด/ปปปป เป็นปี พ.ศ.)', 'error')
+      return
+    }
     // ข้อมูลตั้งต้นไม่พอ = ตัวเลขเงินทุกช่องเป็น 0 — ห้ามเขียนทับคอลัมน์ของรายการ/lead เดิมด้วย 0 (ร่างยังอยู่ในเครื่อง)
     if (collateral.status === 'insufficient') {
       showToast(`ยังบันทึกไม่ได้ ข้อมูลไม่พอ: ${collateral.missing.join(' · ')}`)
@@ -3648,6 +3847,13 @@ export default function ValuationPage({ onBack, appsScriptUrl, customers = [], e
     }
     setSaving(true)
     try {
+      // ชุด 2: รายการเดิมที่ถูกซ่อนไว้ระหว่างทาง (จากหน้าประวัติในแท็บนี้หรือเครื่องอื่น) ห้ามเขียนทับ — ถามฐานข้อมูลก่อนทุกครั้ง ไม่เชื่อสถานะบนจออย่างเดียว
+      if (editing) {
+        const target = (await apiGetValuations({ includeDeleted: true })).find(r => String(r._rowIndex) === String(editing.id)) || null
+        if (!target) { showToast('ไม่พบรายการเดิมในระบบ — ยังไม่บันทึก (ที่กรอกยังอยู่)', 'error'); return }
+        if (isHiddenRow(target)) { setEditing(e => (e ? { ...e, hidden: true } : e)); showToast('รายการนี้ถูกซ่อนไว้ — เรียกคืนจากประวัติก่อนบันทึก (ที่กรอกยังอยู่)', 'error'); return }
+        if (editing.hidden) setEditing(e => (e ? { ...e, hidden: false } : e))
+      }
       const primaryDeed = form.deeds[0] || {}
       const result = await apiSaveValuation({
         ...form,
@@ -3666,7 +3872,8 @@ export default function ValuationPage({ onBack, appsScriptUrl, customers = [], e
         // ข้อจำกัดเอกสารสิทธิ์ (เช่น "น.ส.3: ขายฝากได้แบบมีเงื่อนไข") ต่อท้ายคอลัมน์ปัจจัยเสี่ยง — ประเภทรายแปลงอยู่ใน deeds[].docType
         deedRiskText: deedRiskText(form),
         // ฟอร์มทั้งชุด + ผลวิเคราะห์ AI เก็บไว้กับรายการ (เปิดมาประเมินต่อได้ครบ)
-        formSnapshot: formSnapshotOf(form, { assessed: true }),
+        // + รุ่นและตัวเลขนโยบายที่ใช้คำนวณครั้งนี้ (snapshot.policy) — หน้าประวัติและสรุปส่งนายทุนคิดด้วยชุดนี้ ไม่ตามรุ่นที่เปลี่ยนภายหลัง
+        formSnapshot: formSnapshotOf(form, { assessed: true, policy, at: new Date().toISOString() }),
         underwritingMemo: underwritingMemo.trim(),
       }, editing ? { updateId: editing.id } : {})
       setSaved(true)
@@ -3721,7 +3928,8 @@ export default function ValuationPage({ onBack, appsScriptUrl, customers = [], e
           <div class="left">บริษัท แอสเสทเอ็กซ์ เอสเตท จำกัด<br><span style="font-size:10px;font-weight:400;">รายงานประเมินมูลค่าอสังหาริมทรัพย์</span></div>
           <div class="right">
             <span>📅 ${dateStr} &nbsp; 🕐 ${timeStr}</span><br>
-            <span>ผู้ประเมิน: ${form.assessorName || '—'} &nbsp;|&nbsp; วันที่ประเมิน: ${form.assessmentDate || '—'}</span>
+            <span>ผู้ประเมิน: ${form.assessorName || '—'} &nbsp;|&nbsp; วันที่ประเมิน: ${dateTh(form.assessmentDate)}</span><br>
+            <span>${policySourceText(policy)}</span>
           </div>
         </div>
         <div id="wrap">${printCopy.innerHTML}</div>
@@ -3774,18 +3982,40 @@ export default function ValuationPage({ onBack, appsScriptUrl, customers = [], e
 
       <div style={{ maxWidth: 1040, margin: '0 auto', padding: '20px 16px' }}>
         {/* Top Nav */}
-        <div className="no-print" style={{ display: 'flex', gap: 8, marginBottom: 20 }}>
+        {/* ปุ่มมี 3 ปุ่มแล้ว (ชุด 2 เพิ่ม ตัวเลขนโยบาย) จอ 390px ต้องให้ขึ้นบรรทัดใหม่ได้ ไม่งั้นล้นแนวนอน */}
+        <div className="no-print" style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 20 }}>
           <button onClick={handleReset} style={{ ...btn(view === 'form'), background: view === 'form' ? BRAND.gold : BRAND.border, color: view === 'form' ? 'var(--ax-c-000)' : BRAND.textSec }}>
             📋 ประเมินใหม่
           </button>
-          <button onClick={() => setView('history')} style={{ ...btn(false), background: view === 'history' ? 'rgba(45,212,191,0.15)' : BRAND.border, color: view === 'history' ? BRAND.teal : BRAND.textSec, border: view === 'history' ? `1px solid ${BRAND.teal}` : 'none' }}>
+          <button onClick={() => setView('history')} style={{ ...btn(false), background: view === 'history' ? withAlpha(BRAND.teal, '26') : BRAND.border, color: view === 'history' ? BRAND.teal : BRAND.textSec, border: view === 'history' ? `1px solid ${BRAND.teal}` : 'none' }}>
             📂 ประวัติการประเมิน
+          </button>
+          <button onClick={() => setView('policy')} style={{ ...btn(false), background: view === 'policy' ? withAlpha(BRAND.teal, '26') : BRAND.border, color: view === 'policy' ? BRAND.teal : BRAND.textSec, border: view === 'policy' ? `1px solid ${BRAND.teal}` : 'none' }}>
+            ⚙️ ตัวเลขนโยบาย
           </button>
           <span style={{ alignSelf: 'center', fontSize: 11, color: BRAND.textSec }}>
             บันทึกดราฟต์อัตโนมัติ
           </span>
           <button onClick={onBack} style={{ ...btn(false), marginLeft: 'auto' }}>← กลับหน้าหลัก</button>
         </div>
+
+        {/* สถานะตัวเลขนโยบาย (ชุด 2): เด่นเมื่อไม่รู้ความจริง — โหลดไม่ได้และไม่มีรุ่นสำรองในเครื่อง = บันทึกไม่ได้ */}
+        {view !== 'policy' && (policyStatus !== 'ready' || policyLevel !== 'ok') && (
+          <div className="no-print" role={policyStatus === 'blocked' ? 'alert' : 'status'} data-policy-status={policyStatus}
+            style={{ marginBottom: 16, padding: '10px 14px', borderRadius: 10, fontSize: 13, lineHeight: 1.6, color: BRAND.textPri,
+              border: `1px solid ${policyLevel === 'danger' ? 'var(--ax-c-ef4444)' : policyLevel === 'warn' ? BRAND.orange : policyLevel === 'info' ? BRAND.gold : BRAND.border}`,
+              background: policyLevel === 'danger' ? withAlpha(BRAND.pink, '14') : policyLevel === 'warn' ? withAlpha(BRAND.orange, '14') : withAlpha(BRAND.gold, '0d') }}>
+            {policyStatus === 'loading'
+              ? 'กำลังโหลดตัวเลขนโยบาย… ปุ่มบันทึกและประเมินด้วย AI จะเปิดเมื่อโหลดเสร็จ'
+              : <b style={{ fontWeight: policyLevel === 'danger' ? 700 : 500 }}>{policySourceText(policy)}</b>}
+            {policyStatus === 'blocked' && <span> — ยังบันทึกผลประเมินไม่ได้จนกว่าจะโหลดรุ่นได้ (ตัวเลขที่เห็นคิดจากค่าในโค้ดชั่วคราว)</span>}
+            {policyStatus !== 'loading' && policyLevel !== 'info' && (
+              <button type="button" onClick={retryPolicy} style={{ marginLeft: 10, padding: '4px 10px', borderRadius: 8, border: `1px solid ${BRAND.border}`, background: 'transparent', color: BRAND.textPri, fontSize: 12, cursor: 'pointer', fontWeight: 600 }}>ลองโหลดใหม่</button>
+            )}
+            {policyStatus === 'ready' && policyLevel === 'info' && policy.reason === 'missingTable' && <span> — รันไฟล์ supabase_valuation_policy.sql ใน Supabase ครั้งเดียวแล้วกด ⚙️ ตัวเลขนโยบาย เพื่อประกาศรุ่น</span>}
+            {policyStatus === 'ready' && policyLevel === 'info' && policy.reason === 'noVersion' && <span> — ยังไม่เคยประกาศรุ่น กด ⚙️ ตัวเลขนโยบาย เพื่อปักรุ่น 1</span>}
+          </div>
+        )}
 
         {/* กำลังประเมินรายการเดิม (เปิดมาจากหน้านายทุน) */}
         {view === 'form' && (editing || editLoading) && (
@@ -3803,13 +4033,18 @@ export default function ValuationPage({ onBack, appsScriptUrl, customers = [], e
                   </div>
                 )}
                 {editing.rebuilt && <div style={{ color: BRAND.gold }}>รายการนี้ยังไม่เคยประเมินละเอียด: ตรวจช่องประเภทเอกสารสิทธิ์ ประวัติน้ำท่วม และความเสี่ยงอีกครั้ง เพราะข้อมูลที่ผู้ส่งกรอกมาไม่ครบทุกช่อง</div>}
+                {editing.hidden && <div role="alert" style={{ color: 'var(--ax-c-fca5a5)' }}>รายการนี้ถูกซ่อนไว้ในประวัติ — เรียกคืนก่อน จึงบันทึกกลับได้ (ที่กรอกยังอยู่ในเครื่อง)</div>}
+                {editing.policy && Number(editing.policy.version) > 0 && policyReady && policy.version !== Number(editing.policy.version) && (
+                  <div style={{ color: BRAND.gold }}>ครั้งก่อนบันทึกด้วยตัวเลขนโยบายรุ่น {editing.policy.version} · ตอนนี้ใช้รุ่น {policy.version || 'ค่าในโค้ด'} — ตัวเลขบนจออาจต่างจากที่บันทึกไว้ และบันทึกครั้งนี้จะจดรุ่นปัจจุบัน</div>
+                )}
               </>
             )}
           </div>
         )}
 
         {/* History View */}
-        {view === 'history' && <HistoryView appsScriptUrl={appsScriptUrl} />}
+        {view === 'history' && <HistoryView appsScriptUrl={appsScriptUrl} policy={policy} policyStatus={policyStatus} onHiddenChange={handleHiddenChange} />}
+        {view === 'policy' && <ValuationPolicyPanel policy={policy} status={policyStatus} history={policyHistory} onPublished={handlePublishedPolicy} onRetry={retryPolicy} />}
 
         {/* Form View */}
         {view === 'form' && (
@@ -3831,6 +4066,8 @@ export default function ValuationPage({ onBack, appsScriptUrl, customers = [], e
                 underwritingError={underwritingError}
                 onGenerateUnderwriting={handleGenerateUnderwriting}
                 onCopyUnderwriting={handleCopyUnderwriting}
+                valuationPolicy={policy}
+                policyReady={policyReady}
               />
             )}
 
@@ -3842,7 +4079,7 @@ export default function ValuationPage({ onBack, appsScriptUrl, customers = [], e
                     <button onClick={handleReset} style={btn(false)}>+ ทรัพย์ใหม่</button>
                     {editing && saved && <button onClick={onBack} style={{ ...btn(false), color: BRAND.teal }}>← กลับไปส่งสรุปให้นายทุน</button>}
                     <button onClick={handlePrint} style={{ ...btn(false), color: BRAND.gold }}>📄 PDF</button>
-                    <button onClick={handleSave} disabled={saving || saved} style={{ ...btn(true), opacity: saved ? 0.7 : 1 }}>
+                    <button onClick={handleSave} disabled={saving || saved || !policyReady || Boolean(editing?.hidden)} title={editing?.hidden ? 'รายการนี้ถูกซ่อนไว้ — เรียกคืนจากประวัติก่อนบันทึก' : policyReady ? undefined : 'รอโหลดตัวเลขนโยบายให้เสร็จก่อนบันทึก'} style={{ ...btn(true), opacity: saved || !policyReady || editing?.hidden ? 0.7 : 1, cursor: policyReady && !editing?.hidden ? 'pointer' : 'not-allowed' }}>
                       {saving ? 'กำลังบันทึก...' : saved ? '✅ บันทึกแล้ว' : editing ? `💾 บันทึกกลับรายการ ${editing.label}` : '💾 บันทึกข้อมูล'}
                     </button>
                   </>

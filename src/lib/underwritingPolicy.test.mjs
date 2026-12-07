@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { computeValuation } from './valuationOptions.js'
 import { buildUnderwritingPolicy, RED_FLAG_CHECKS, DECISION_LABEL_TH } from './underwritingPolicy.js'
 import { collateralCard } from './collateralSummary.js'
+import { DEFAULT_POLICY_NUMBERS, CODE_POLICY, cloneDefaultNumbers } from './valuationPolicy.js'
 
 // ที่ดินเปล่า 1 แปลง 200 ตร.ว. ราคาราชการ 10,000 บ./ตร.ว. → ราคาตลาด 2,000,000 · บังคับขาย 72% = 1,440,000 · วงเงินแนะนำ LTV 50% = 720,000
 const baseForm = {
@@ -142,4 +143,33 @@ test('การ์ดหลักประกัน: เงินรับคื
   // ธงใหม่ไม่ดันรายการที่มีธง high อื่นหนึ่งข้อไป Decline/Committee
   const withHigh = policyWithCard({ ...cardForm, requestedLoan: '', risks: { encumbrance: true }, recovery: { seniorClaims: 5000000 } })
   assert.equal(withHigh.decision.status, 'Reduce Exposure')
+})
+
+test('ชุด 2 · ตัวเลขนโยบาย: ไม่ส่ง = ค่าในโค้ด · ส่ง numbers ตั้งต้นได้ผลเท่ากัน · เปลี่ยนสัดส่วนกรอบวงเงินแล้ววงเงินสูงสุด/ปลอดภัยขยับ · ส่ง policy ทั้งก้อนต้องพัง', () => {
+  const calc = computeValuation(baseForm)
+  const base = buildUnderwritingPolicy(baseForm, calc, [])
+  const same = buildUnderwritingPolicy(baseForm, calc, [], { numbers: DEFAULT_POLICY_NUMBERS })
+  assert.deepEqual(same.exposureBands, base.exposureBands)
+  assert.equal(same.decision.status, base.decision.status)
+  const n = cloneDefaultNumbers()
+  n.maxMarketShare = 0.5
+  n.safeFsvShare = 0.3
+  n.safeRecommendedShare = 0.7
+  const tuned = buildUnderwritingPolicy(baseForm, calc, [], { numbers: n })
+  assert.ok(tuned.exposureBands.maximum < base.exposureBands.maximum)
+  assert.ok(tuned.exposureBands.safe < base.exposureBands.safe)
+  assert.ok(Math.abs(tuned.exposureBands.maximum - calc.marketValue * 0.5) <= 1)
+  assert.throws(() => buildUnderwritingPolicy(baseForm, calc, [], { numbers: CODE_POLICY }), /buildUnderwritingPolicy.*policy ทั้งก้อน/)
+  assert.throws(() => buildUnderwritingPolicy(baseForm, calc, [], { numbers: null }), /buildUnderwritingPolicy/)
+  // computeValuation รับ numbers เช่นกัน: เพดาน LTV ทุกกลุ่ม 40% → วงเงินแนะนำ = บังคับขาย × 40% · อัตราตั้งต้นของประเภทย่อยเปลี่ยน → บังคับขายเปลี่ยน
+  const low = cloneDefaultNumbers()
+  low.bands.forEach((b) => { b.ltvMax = 40 })
+  low.baseFsvRate[baseForm.propertySubtype] = 0.6
+  const tunedCalc = computeValuation(baseForm, low)
+  assert.equal(tunedCalc.riskBand.ltvMax, 40)
+  assert.ok(Math.abs(tunedCalc.recommendedLoan - tunedCalc.fsv * 0.4) <= 1)
+  assert.ok(tunedCalc.fsv < calc.fsv)
+  assert.ok(Math.abs(tunedCalc.fsvRate - 0.6 * calc.riskBand.fsvAdj) < 0.011)
+  assert.deepEqual(computeValuation(baseForm, DEFAULT_POLICY_NUMBERS), calc)
+  assert.throws(() => computeValuation(baseForm, CODE_POLICY), /computeValuation.*policy ทั้งก้อน/)
 })

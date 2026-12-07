@@ -1,4 +1,5 @@
 import { deedPolicyFlags, deedChecks } from './deedTypes.js'
+import { DEFAULT_POLICY_NUMBERS, assertPolicyNumbers } from './valuationPolicy.js'
 
 export const POLICY_TAGS = [
   'assetx',
@@ -99,8 +100,11 @@ function pickDecision({ blockers = [], criticalCount, highCount, riskScore, requ
 // options.card = ผลของ collateralCard(form, calc) จาก collateralSummary.js (ชุด 1 · 4 ธ.ค. 2569)
 //   ไม่ส่ง = พฤติกรรมเดิมทั้งหมด (ผู้เรียกเก่าและเทสต์เดิมไม่เปลี่ยน) · ส่งแล้วได้: สถานะ "ข้อมูลไม่พอ" · ธงเงินรับคืนสุทธิต่ำกว่าวงเงินที่ขอ/วงเงินแนะนำ
 //   (ไม่นับใน highCount เพื่อไม่เปลี่ยนผลของรายการเก่า แต่เป็นเหตุให้ลดวงเงินโดยตรง) · วงเงินสูงสุดไม่เกินเงินรับคืนสุทธิ และวงเงินแนะนำ/ปลอดภัยไม่เกินวงเงินสูงสุด
+// options.numbers = ชุดตัวเลขนโยบายรุ่นที่ใช้ (policy.numbers จาก valuationPolicy.js · ชุด 2): สัดส่วนของกรอบวงเงินปลอดภัย/สูงสุด · ไม่ส่ง = ค่าในโค้ด
 export function buildUnderwritingPolicy(form = {}, calc = {}, nearbyPricePoints = [], options = {}) {
   const card = options && options.card && typeof options.card === 'object' ? options.card : null
+  // options.numbers = ชุดตัวเลขนโยบาย (policy.numbers ไม่ใช่ policy ทั้งก้อน — ส่งผิดรูปต้องพัง ไม่ใช่หลุดไปใช้ค่าโค้ดเงียบ ๆ)
+  const numbers = options && options.numbers !== undefined ? assertPolicyNumbers(options.numbers, 'buildUnderwritingPolicy') : DEFAULT_POLICY_NUMBERS
   const insufficient = card && card.status === 'insufficient' ? (Array.isArray(card.missing) && card.missing.length ? card.missing : ['ข้อมูลตั้งต้น']) : false
   const recovery = card && card.status === 'ok' && card.recovery ? card.recovery : null
 
@@ -161,13 +165,14 @@ export function buildUnderwritingPolicy(form = {}, calc = {}, nearbyPricePoints 
 
   const decision = pickDecision({ blockers, criticalCount, highCount, riskScore, requestedLoan, recommendedLoan, missingFields, insufficient, recoveryBelow, recoveryShort })
 
+  // กรอบวงเงิน: สัดส่วนมาจากตัวเลขนโยบาย (ค่าในโค้ด 0.35 · 0.8 · 0.65 · LTV ตั้งต้น 50)
   const safeExposure = Math.round(Math.min(
-    Number(calc.fsv || 0) * 0.35,
-    recommendedLoan > 0 ? recommendedLoan * 0.8 : Number(calc.fsv || 0) * 0.35
+    Number(calc.fsv || 0) * numbers.safeFsvShare,
+    recommendedLoan > 0 ? recommendedLoan * numbers.safeRecommendedShare : Number(calc.fsv || 0) * numbers.safeFsvShare
   ))
   let maximumExposure = Math.round(Math.min(
     Number(calc.fsv || 0) * ((calc.riskBand?.ltvMax || 50) / 100),
-    Number(calc.marketValue || 0) * 0.65
+    Number(calc.marketValue || 0) * numbers.maxMarketShare
   ))
   // วงเงินสูงสุดต้องไม่เกินเงินที่จะกลับมาถ้าต้องขายจริง และวงเงินแนะนำ/ปลอดภัยต้องไม่สูงกว่าวงเงินสูงสุด (สามช่องเรียงจากน้อยไปมากเสมอ)
   if (recovery) maximumExposure = Math.min(maximumExposure, netRecovery)

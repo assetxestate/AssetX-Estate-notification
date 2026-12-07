@@ -144,3 +144,14 @@ test('sync: เพิ่มเฉพาะคนที่เคยส่งง�
   assert.equal(result.data.brokers[1].code, 'N002')
   assert.equal(result.data.brokers[1].first_lead_id, 2)
 })
+
+test('ชุด 2 · lead ที่ซ่อนไว้ไม่นับเป็นงานก่อนหน้าของนายหน้า และ sync ไม่เพิ่มคนจากรายการที่ซ่อน', async () => {
+  const hidden = lead(1, { contact_phone: '0800000001', deleted_at: '2026-12-01T00:00:00Z' })
+  const live = lead(2, { contact_phone: '0800000001' })
+  const db = fakeDb({ valuations: [hidden, live] })
+  const r = await registerLeadBroker(db, live)
+  assert.equal(r.broker.priorCount, 0)
+  const onlyHidden = fakeDb({ valuations: [lead(5, { contact_phone: '0855555555', deleted_at: '2026-12-01T00:00:00Z' })] })
+  const synced = await call(handlerFor(onlyHidden), { method: 'POST', body: { action: 'sync' } })
+  assert.equal(onlyHidden.tables.brokers.length, 0, JSON.stringify(synced.data))
+})

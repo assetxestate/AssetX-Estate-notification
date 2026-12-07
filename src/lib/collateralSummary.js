@@ -26,6 +26,7 @@
 //     ระหว่างถือครอง · ใครออกค่าใช้จ่ายวันโอนเป็นเรื่องตกลงกัน กฎหมายไม่บังคับ (ตั้งต้นให้ฝั่งขายรับทั้งหมด = สมมติฐานที่ระวังที่สุด ไม่ใช่ข้อบังคับ)
 
 import { PROPERTY_WHT_BRACKETS, STANDARD_EXPENSE_RATES } from './transactionCostEngine.js'
+import { DEFAULT_POLICY_NUMBERS, BAND_META, assertPolicyNumbers } from './valuationPolicy.js'
 
 // ประเภทผู้ขาย (ผู้ซื้อฝากที่ได้ทรัพย์หลุดมาแล้วขายต่อ): นายทุนในงานนี้ส่วนมากเป็นบุคคลธรรมดา จึงตั้งต้นที่บุคคลธรรมดา
 export const SELLER_TYPES = [
@@ -46,16 +47,22 @@ export const COMPANY_WHT_PCT = 1
 export const WHT_CAP_PCT = 20 // เพดานหัก ณ ที่จ่ายของบุคคลธรรมดา: ไม่เกินร้อยละ 20 ของราคาขาย ซึ่ง ม.49 ทวิ ให้ถือตามราคาประเมินทุนทรัพย์
 
 // ค่าตั้งต้นของสมมติฐานค่าใช้จ่ายเมื่อผู้ซื้อฝากขายทรัพย์ที่หลุดต่อให้บุคคลที่สาม
-export const RECOVERY_DEFAULTS = {
-  sellerType: 'individual', // ผู้ขาย (ผู้ซื้อฝากเดิม) เป็นบุคคลธรรมดาหรือนิติบุคคล — เปลี่ยนทั้งฐานและอัตราภาษีเงินได้
-  holdingYears: 2, // ปี พ.ศ. ที่ถือครองนับรวมปีจดขายฝากและปีขาย (จดปีหนึ่ง ขายปีถัดไป = 2 ปี) · ใช้กับหัก ณ ที่จ่ายบุคคลธรรมดา
-  salesTaxMode: 'auto', // ภาษีธุรกิจเฉพาะหรืออากรแสตมป์ (ดู SALES_TAX_MODES)
-  transferFeePct: 2, // ค่าธรรมเนียมจดทะเบียนโอน % ของราคาประเมินทุนทรัพย์ (ราคาราชการรวม) ไม่ใช่ราคาขาย
-  brokerPct: 3, // ค่านายหน้าขาย % ของราคาขายเร็ว · ไม่มีนายหน้าใส่ 0 ได้
-  otherCost: 0, // บาท: ค่าทวงถาม ค่าทนาย ค่าซ่อม ค่าถือครองระหว่างรอขาย
-  seniorClaims: 0, // บาท: ภาระที่ต้องชำระก่อนได้เงิน ซึ่งไม่ได้หักจากวงเงินตอนทำสัญญา (ขายฝากปกติเป็น 0 · หักจากวงเงินแล้วห้ามใส่ซ้ำ)
-  cushionPct: 25, // เงินรับคืนสุทธิควรเกินวงเงินอย่างน้อยกี่ % จึงถือว่าเผื่อพอ (นโยบายภายใน · ย้ายไปตั้งค่าได้ในชุด 2)
+// ส่วนที่เป็นนโยบายของบริษัท (ผู้ขาย · ปีถือครอง · โหมดภาษี · ค่านายหน้า · เงินเผื่อ) อ่านจาก valuationPolicy.js (ชุด 2: แก้บนจอได้เป็นรุ่น)
+// ส่วนที่เป็นข้อเท็จจริงทางกฎหมายหรือรายรายการ (ค่าโอน 2% · ค่าใช้จ่ายอื่น · ภาระก่อนได้เงิน) อยู่ในโค้ดและกรอกรายรายการ
+export function recoveryDefaultsOf(policyRecovery = DEFAULT_POLICY_NUMBERS.recovery) {
+  const p = policyRecovery && typeof policyRecovery === 'object' ? policyRecovery : DEFAULT_POLICY_NUMBERS.recovery
+  return {
+    sellerType: p.sellerType, // ผู้ขาย (ผู้ซื้อฝากเดิม) เป็นบุคคลธรรมดาหรือนิติบุคคล — เปลี่ยนทั้งฐานและอัตราภาษีเงินได้
+    holdingYears: p.holdingYears, // ปี พ.ศ. ที่ถือครองนับรวมปีจดขายฝากและปีขาย (จดปีหนึ่ง ขายปีถัดไป = 2 ปี) · ใช้กับหัก ณ ที่จ่ายบุคคลธรรมดา
+    salesTaxMode: p.salesTaxMode, // ภาษีธุรกิจเฉพาะหรืออากรแสตมป์ (ดู SALES_TAX_MODES)
+    transferFeePct: 2, // ค่าธรรมเนียมจดทะเบียนโอน % ของราคาประเมินทุนทรัพย์ (ราคาราชการรวม) ไม่ใช่ราคาขาย — อัตราตามกฎกระทรวง อยู่ในโค้ด
+    brokerPct: p.brokerPct, // ค่านายหน้าขาย % ของราคาขายเร็ว · ไม่มีนายหน้าใส่ 0 ได้
+    otherCost: 0, // บาท: ค่าทวงถาม ค่าทนาย ค่าซ่อม ค่าถือครองระหว่างรอขาย
+    seniorClaims: 0, // บาท: ภาระที่ต้องชำระก่อนได้เงิน ซึ่งไม่ได้หักจากวงเงินตอนทำสัญญา (ขายฝากปกติเป็น 0 · หักจากวงเงินแล้วห้ามใส่ซ้ำ)
+    cushionPct: p.cushionPct, // เงินรับคืนสุทธิควรเกินวงเงินอย่างน้อยกี่ % จึงถือว่าเผื่อพอ (นโยบายภายใน)
+  }
 }
+export const RECOVERY_DEFAULTS = recoveryDefaultsOf()
 
 // ช่องที่แสดงให้เจ้าของแก้ (ลำดับบนหน้าจอ) · cushionPct ไม่ให้แก้ในชุดนี้
 // help เขียนตามกติกาข้อกฎหมายของโปรเจกต์: กฎหลัก + ข้อยกเว้นที่เปลี่ยนคำตอบ + กำหนดเวลา ("โดยทั่วไป … เว้นแต่ …")
@@ -92,25 +99,28 @@ const pct = (v, fallback, max = 100) => Math.min(num(v, fallback), max)
 const oneOf = (v, options, fallback) => (options.some((o) => o.value === v) ? v : fallback)
 
 // รวมค่าที่เจ้าของแก้ (form.recovery) กับค่าตั้งต้น · ค่าที่ใช้ไม่ได้กลับไปใช้ค่าตั้งต้น
-export function recoveryInputs(form = {}) {
+// policyRecovery = ส่วน recovery ของตัวเลขนโยบายรุ่นที่ใช้ (ไม่ส่ง = ค่าในโค้ด)
+export function recoveryInputs(form = {}, policyRecovery) {
+  const d = recoveryDefaultsOf(policyRecovery)
   const r = form && form.recovery && typeof form.recovery === 'object' ? form.recovery : {}
   const field = (key) => RECOVERY_FIELDS.find((f) => f.key === key) || {}
   return {
-    sellerType: oneOf(r.sellerType, SELLER_TYPES, RECOVERY_DEFAULTS.sellerType),
-    holdingYears: Math.min(field('holdingYears').max ?? 10, Math.max(1, Math.floor(num(r.holdingYears, RECOVERY_DEFAULTS.holdingYears)) || 1)),
-    salesTaxMode: oneOf(r.salesTaxMode, SALES_TAX_MODES, RECOVERY_DEFAULTS.salesTaxMode),
-    transferFeePct: pct(r.transferFeePct, RECOVERY_DEFAULTS.transferFeePct, field('transferFeePct').max),
-    brokerPct: pct(r.brokerPct, RECOVERY_DEFAULTS.brokerPct, field('brokerPct').max),
-    otherCost: Math.round(num(r.otherCost, RECOVERY_DEFAULTS.otherCost)),
-    seniorClaims: Math.round(num(r.seniorClaims, RECOVERY_DEFAULTS.seniorClaims)),
-    cushionPct: pct(r.cushionPct, RECOVERY_DEFAULTS.cushionPct, 100),
+    sellerType: oneOf(r.sellerType, SELLER_TYPES, d.sellerType),
+    holdingYears: Math.min(field('holdingYears').max ?? 10, Math.max(1, Math.floor(num(r.holdingYears, d.holdingYears)) || 1)),
+    salesTaxMode: oneOf(r.salesTaxMode, SALES_TAX_MODES, d.salesTaxMode),
+    transferFeePct: pct(r.transferFeePct, d.transferFeePct, field('transferFeePct').max),
+    brokerPct: pct(r.brokerPct, d.brokerPct, field('brokerPct').max),
+    otherCost: Math.round(num(r.otherCost, d.otherCost)),
+    seniorClaims: Math.round(num(r.seniorClaims, d.seniorClaims)),
+    cushionPct: pct(r.cushionPct, d.cushionPct, 100),
   }
 }
 
-// เจ้าของแก้ค่าตั้งต้นไปหรือยัง (ไว้แสดงปุ่ม "คืนค่าตั้งต้น")
-export function recoveryEdited(form = {}) {
-  const i = recoveryInputs(form)
-  return Object.keys(RECOVERY_DEFAULTS).some((k) => i[k] !== RECOVERY_DEFAULTS[k])
+// เจ้าของแก้ค่าตั้งต้นไปหรือยัง (ไว้แสดงปุ่ม "คืนค่าตั้งต้น") · เทียบกับค่าตั้งต้นของรุ่นนโยบายที่ใช้
+export function recoveryEdited(form = {}, policyRecovery) {
+  const d = recoveryDefaultsOf(policyRecovery)
+  const i = recoveryInputs(form, policyRecovery)
+  return Object.keys(d).some((k) => i[k] !== d[k])
 }
 
 // ภาษีเงินได้หัก ณ ที่จ่ายของบุคคลธรรมดาเมื่อขายอสังหาฯ (ไม่ใช่มรดก/ให้โดยเสน่หา): ฐาน = ราคาประเมินทุนทรัพย์เท่านั้น
@@ -299,7 +309,10 @@ export function dataSufficiency(form = {}, calc = {}) {
 
 // การ์ด 6 ตัวเลข · status 'insufficient' = ไม่คืนตัวเลขเงินเลย บอกแค่ว่าขาดอะไร
 // extra.buildingGovValue = ราคาประเมินราชการของสิ่งปลูกสร้าง (ถ้ามี) เพื่อให้ฐานค่าธรรมเนียม/ภาษีตรงกับสรุปส่งนายทุน
+// extra.numbers = ชุดตัวเลขนโยบายรุ่นที่ใช้ (policy.numbers จาก valuationPolicy.js) → ค่าตั้งต้นของสมมติฐานค่าใช้จ่ายขาย · ไม่ส่ง = ค่าในโค้ด
+//   ส่งผิดรูป (policy ทั้งก้อน) ต้องพัง ไม่ใช่หลุดไปใช้ค่าโค้ดเงียบ ๆ
 export function collateralCard(form = {}, calc = {}, extra = {}) {
+  const numbers = extra && extra.numbers !== undefined ? assertPolicyNumbers(extra.numbers, 'collateralCard') : DEFAULT_POLICY_NUMBERS
   const sufficiency = dataSufficiency(form, calc)
   const requestedLoan = Math.round(num(form.requestedLoan))
   const recommendedLoan = Math.round(num(calc.recommendedLoan))
@@ -314,7 +327,7 @@ export function collateralCard(form = {}, calc = {}, extra = {}) {
   const buildingGov = Math.round(num(extra.buildingGovValue))
   const govLand = Math.round(num(calc.govPriceTotal))
   const govTotal = govLand + buildingGov
-  const recovery = computeRecovery({ scenarioValue: calc.fsv, govTotal, requestedLoan, inputs: recoveryInputs(form) })
+  const recovery = computeRecovery({ scenarioValue: calc.fsv, govTotal, requestedLoan, inputs: recoveryInputs(form, numbers.recovery) })
   return {
     status: 'ok', missing: [], requestedLoan, recommendedLoan,
     gov: { total: govTotal, land: govLand, building: buildingGov, perSqw: Math.round(num(calc.weightedGovPrice)), label: buildingGov > 0 ? 'ราคาราชการรวมสิ่งปลูกสร้าง' : 'ราคาราชการ (ที่ดิน)' },
@@ -345,6 +358,36 @@ export function clampFsvRate(rate, fallback = 0.72) {
   const r = Number(rate)
   if (!Number.isFinite(r) || r <= 0) return fallback
   return Math.min(1, Math.max(0.3, r))
+}
+
+// สูตรของโมดัลแก้ประวัติ (ชุด 2 · ย้ายออกจาก JSX ให้มีเทสต์): อัตราตั้งต้นของแถว และผลเมื่อแก้ราคาตลาด/คะแนน/LTV
+// numbers = ชุดตัวเลขนโยบาย "ของแถวนั้น" (form_snapshot.policy.numbers) ไม่ใช่รุ่นปัจจุบัน — แก้คะแนนแล้ววงเงินต้องขยับตามคะแนน ไม่ใช่ตามรุ่นที่เปลี่ยน
+export function historyBaseFsvRate(row = {}, numbers = DEFAULT_POLICY_NUMBERS) {
+  const subtype = row['ประเภทย่อย'] ?? row.property_subtype ?? row.propertySubtype
+  return clampFsvRate(fsvRateOf(row), numbers.baseFsvRate[subtype] ?? numbers.baseFsvFallback)
+}
+// ใช้กับ editForm ของโมดัล: คืนช่องที่ต้องเปลี่ยน { fsvRate?, 'FSV (80%)', 'วงเงินแนะนำ' } · changedKey = ช่องที่ผู้ใช้เพิ่งแก้
+export function historyRecalc(next = {}, changedKey = '', numbers = DEFAULT_POLICY_NUMBERS) {
+  const market = parseFloat(next['มูลค่าตลาดรวม']) || 0
+  const ltv = parseFloat(next['LTV Rate (%)']) || 50
+  const score = parseFloat(next['Property Score'])
+  // Property Score = 100 − คะแนนเสี่ยง → กลุ่มความเสี่ยงตามขอบคะแนนของโค้ด (BAND_META) กับตัวคูณ/เพดานของรุ่นที่แถวใช้
+  const found = Number.isFinite(score) ? BAND_META.findIndex((b) => 100 - score <= b.maxScore) : -1
+  // คะแนนเสี่ยงเกินขอบสุดท้าย (Property Score ติดลบ) = กลุ่มเสี่ยงสูงสุด เหมือน computeValuation
+  const bandIndex = Number.isFinite(score) ? (found === -1 ? BAND_META.length - 1 : found) : -1
+  const band = bandIndex >= 0 ? numbers.bands[bandIndex] : null
+  const out = {}
+  let fsvRate = Number(next.fsvRate) || numbers.baseFsvFallback
+  // เปลี่ยนคะแนนแล้วอัตราบังคับขายต้องตามกลุ่มความเสี่ยงใหม่ (สูตรเดียวกับ computeValuation: อัตราตั้งต้นของประเภทย่อย × fsvAdj)
+  if (changedKey === 'Property Score' && band) {
+    fsvRate = clampFsvRate(Math.round((numbers.baseFsvRate[next['ประเภทย่อย']] ?? numbers.baseFsvFallback) * band.fsvAdj * 100) / 100)
+    out.fsvRate = fsvRate
+  }
+  const fsv = Math.round(market * fsvRate)
+  const cappedLtv = band ? Math.min(ltv, band.ltvMax) : ltv
+  out['FSV (80%)'] = fsv
+  out['วงเงินแนะนำ'] = Math.round(fsv * (cappedLtv / 100))
+  return out
 }
 
 // วันที่ตามเวลาเครื่อง (YYYY-MM-DD) · toISOString() เป็น UTC ทำให้หลังเที่ยงคืนถึงเจ็ดโมงเช้าได้วันก่อนหน้า

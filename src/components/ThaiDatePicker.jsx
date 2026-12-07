@@ -1,8 +1,8 @@
-// ปฏิทินเลือกวันที่ ชื่อเดือนภาษาไทย ปี พ.ศ. — ใช้กับช่องวันที่ของหน้า /land-docs (DateField ใน LandDocsEditor.jsx)
+// ปฏิทินเลือกวันที่ ชื่อเดือนภาษาไทย ปี พ.ศ. — ใช้กับช่องวันที่ พ.ศ. (BeDateInput.jsx) ทั้งหน้า /land-docs และหน้าประเมิน
 // เจ้าของทักวันที่ 4 ธ.ค. 2569: ปฏิทินของเบราว์เซอร์ (showPicker) แสดงปี ค.ศ. และชื่อเดือนภาษาอังกฤษ และปรับไม่ได้ จึงวาดเอง
 // ค่าเข้าและออกเป็น ISO ค.ศ. เหมือนช่องวันที่ ปฏิทินแสดงเป็น พ.ศ. เท่านั้น
 // วางเป็น portal ที่ body (position: fixed ติดปุ่มปฏิทิน): ไม่อยู่ใน <label> ของช่อง คลิกพื้นที่ว่างในปฏิทินจึงไม่ไปโฟกัสช่องพิมพ์
-//   และไม่ถูกกล่องที่ตัดขอบบัง · สีใช้ตัวแปรธีมทั้งหมด (โหมดสว่าง/มืด)
+//   และไม่ถูกกล่องที่ตัดขอบบัง · สีใช้ตัวแปรธีมทั้งหมด (โหมดสว่าง/มืด) · สไตล์อยู่ใน beDate.css (z-index สูงกว่าโมดัลของหน้าประเมิน)
 // คีย์บอร์ด: ลูกศร = วันก่อน/ถัดไป/สัปดาห์ · PageUp/PageDown = เดือน · Home/End = ต้น/ท้ายสัปดาห์ · Enter = เลือก · Esc = ปิด
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
@@ -10,6 +10,7 @@ import {
   BE_OFFSET, THAI_MONTHS, THAI_WEEKDAYS, THAI_WEEKDAYS_SHORT,
   addDays, addMonths, calendarCells, daysInMonth, isoDate, parseIsoDate, todayIso, weekdayOf,
 } from '../lib/thaiDocText.js'
+import './beDate.css'
 
 const YEARS_BACK = 100 // วันเกิดของผู้สูงอายุ
 const YEARS_AHEAD = 20 // วันบัตรหมดอายุ

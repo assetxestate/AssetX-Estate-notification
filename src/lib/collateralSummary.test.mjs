@@ -6,7 +6,9 @@ import {
   RECOVERY_DEFAULTS, RECOVERY_FIELDS, RECOVERY_CAVEATS, STRESS_DISCOUNTS, SBT_AUTO_MAX_CALENDAR_YEARS,
   recoveryInputs, recoveryEdited, computeRecovery, individualWht, salesTaxKind, recoveryAssumptionLabel, VERDICT_LABEL,
   marketEvidence, dataSufficiency, collateralCard, fsvRateOf, clampFsvRate, localDateIso,
+  recoveryDefaultsOf, historyBaseFsvRate, historyRecalc,
 } from './collateralSummary.js'
+import { DEFAULT_POLICY_NUMBERS, CODE_POLICY, cloneDefaultNumbers } from './valuationPolicy.js'
 
 // ตัวเลขทุกตัวในไฟล์นี้สมมติขึ้น ไม่ใช่ทรัพย์หรือลูกค้าจริง
 const company = { ...RECOVERY_DEFAULTS, sellerType: 'company' }
@@ -296,4 +298,65 @@ test('อัตราบังคับขายของแถวประว�
   assert.equal(localDateIso(new Date(2026, 11, 4, 0, 30)), '2026-12-04')
   assert.equal(localDateIso(new Date(2026, 0, 1, 23, 59)), '2026-01-01')
   assert.match(localDateIso(), /^\d{4}-\d{2}-\d{2}$/)
+})
+
+test('ชุด 2 · ตัวเลขนโยบาย: การ์ดด้วย numbers ตั้งต้น = การ์ดแบบไม่ส่ง · ค่านายหน้าตั้งต้น 5% ทำให้เงินรับคืนสุทธิลด · ค่าที่กรอกรายรายการยังชนะค่าตั้งต้น · ส่งผิดรูปต้องพัง', () => {
+  const calc = computeValuation(landForm)
+  const base = collateralCard(landForm, calc)
+  assert.equal(base.status, 'ok')
+  assert.deepEqual(collateralCard(landForm, calc, { numbers: DEFAULT_POLICY_NUMBERS }), base)
+  const n = cloneDefaultNumbers()
+  n.recovery.brokerPct = 5
+  const tuned = collateralCard(landForm, calc, { numbers: n })
+  assert.ok(tuned.recovery.brokerFee > base.recovery.brokerFee)
+  assert.ok(tuned.recovery.netRecovery < base.recovery.netRecovery)
+  assert.match(tuned.recovery.assumptionLabel, /นายหน้า 5%/)
+  // รายการที่กรอกค่านายหน้าเอง 0% ไม่เปลี่ยนตามรุ่น
+  const own = collateralCard({ ...landForm, recovery: { brokerPct: 0 } }, calc, { numbers: n })
+  assert.equal(own.recovery.brokerFee, 0)
+  assert.throws(() => collateralCard(landForm, calc, { numbers: CODE_POLICY }), /collateralCard.*policy ทั้งก้อน/)
+  // ค่าตั้งต้นของแผงสมมติฐานตามรุ่น · recoveryInputs/recoveryEdited รับ policyRecovery
+  assert.equal(recoveryDefaultsOf(n.recovery).brokerPct, 5)
+  assert.equal(recoveryDefaultsOf(n.recovery).transferFeePct, 2) // ค่าโอนเป็นข้อเท็จจริงทางกฎหมาย ไม่อยู่ในนโยบาย
+  assert.deepEqual(recoveryDefaultsOf(), RECOVERY_DEFAULTS)
+  assert.deepEqual(recoveryDefaultsOf(null), RECOVERY_DEFAULTS)
+  assert.equal(recoveryInputs({}, n.recovery).brokerPct, 5)
+  assert.equal(recoveryEdited({}, n.recovery), false)
+  assert.equal(recoveryEdited({ recovery: { brokerPct: 3 } }, n.recovery), true)
+})
+
+test('ชุด 2 · โมดัลแก้ประวัติ: อัตราตั้งต้นของแถว และผลคิดใหม่ตามตัวเลขนโยบายของแถว ไม่ใช่รุ่นปัจจุบัน', () => {
+  const subtype = 'ที่ดินเปล่า (โฉนด)'
+  const baseRate = DEFAULT_POLICY_NUMBERS.baseFsvRate[subtype]
+  assert.equal(historyBaseFsvRate({ 'ประเภทย่อย': subtype, 'มูลค่าตลาดรวม': 2000000, 'FSV (80%)': 1440000 }), 0.72)
+  assert.equal(historyBaseFsvRate({ 'ประเภทย่อย': subtype }), baseRate)
+  assert.equal(historyBaseFsvRate({ 'ประเภทย่อย': 'ไม่มีในรายการ' }), DEFAULT_POLICY_NUMBERS.baseFsvFallback)
+  assert.equal(historyBaseFsvRate({ 'ประเภทย่อย': subtype, 'มูลค่าตลาดรวม': 1000, 'FSV (80%)': 5000 }), 1) // พิมพ์ fsv เกินราคาตลาด → บีบไว้ที่ 100%
+  const rowNumbers = cloneDefaultNumbers()
+  rowNumbers.baseFsvRate[subtype] = 0.6
+  assert.equal(historyBaseFsvRate({ 'ประเภทย่อย': subtype }, rowNumbers), 0.6)
+
+  const next = { 'ประเภทย่อย': subtype, 'มูลค่าตลาดรวม': '2000000', 'LTV Rate (%)': '50', 'Property Score': '90', fsvRate: 0.72 }
+  const market = historyRecalc(next, 'มูลค่าตลาดรวม')
+  assert.deepEqual(market, { 'FSV (80%)': 1440000, 'วงเงินแนะนำ': 720000 }) // แก้ราคาตลาดไม่แตะอัตรา
+  // คะแนน 90 = เสี่ยง 10 → กลุ่มแรก ตัวคูณ 1 → อัตรา = อัตราตั้งต้นของประเภทย่อย
+  const top = historyRecalc(next, 'Property Score')
+  assert.equal(top.fsvRate, baseRate)
+  assert.equal(top['FSV (80%)'], Math.round(2000000 * baseRate))
+  // คะแนน 20 = เสี่ยง 80 → กลุ่มสุดท้าย ตัวคูณ 0.78 เพดาน LTV 45 (LTV ที่กรอก 60 ถูกตัด)
+  const risky = historyRecalc({ ...next, 'Property Score': '20', 'LTV Rate (%)': '60' }, 'Property Score')
+  const riskyRate = clampFsvRate(Math.round(baseRate * 0.78 * 100) / 100)
+  assert.equal(risky.fsvRate, riskyRate)
+  assert.equal(risky['FSV (80%)'], Math.round(2000000 * riskyRate))
+  assert.equal(risky['วงเงินแนะนำ'], Math.round(Math.round(2000000 * riskyRate) * 0.45))
+  // คะแนนติดลบ = กลุ่มสุดท้ายเช่นกัน ไม่พัง
+  assert.equal(historyRecalc({ ...next, 'Property Score': '-5' }, 'Property Score').fsvRate, riskyRate)
+  // แถวที่จดรุ่นซึ่งเพดานกลุ่มสุดท้าย 30%: วงเงินต่างจากรุ่นปัจจุบัน
+  const rowPolicy = cloneDefaultNumbers()
+  rowPolicy.bands[4].ltvMax = 30
+  const byRow = historyRecalc({ ...next, 'Property Score': '20', 'LTV Rate (%)': '60' }, 'Property Score', rowPolicy)
+  assert.equal(byRow['วงเงินแนะนำ'], Math.round(Math.round(2000000 * riskyRate) * 0.3))
+  // ไม่มีคะแนน → ใช้ LTV ที่กรอกตรง ๆ และอัตราเดิมของแถว
+  const noScore = historyRecalc({ 'มูลค่าตลาดรวม': '1000000', 'LTV Rate (%)': '55', fsvRate: 0.7 }, 'LTV Rate (%)')
+  assert.deepEqual(noScore, { 'FSV (80%)': 700000, 'วงเงินแนะนำ': 385000 })
 })

@@ -3,11 +3,18 @@ import { BRAND } from "../lib/config.js";
 import { formatThai } from "../lib/utils.js";
 import { getValuations } from "../lib/api.js";
 import { deedAssessment, findValuationPriceForDeed } from "../lib/deedAssessment.js";
+import BeDateInput from "./BeDateInput.jsx";
 
 // โหลดผลประเมินครั้งเดียวต่อการเปิดหน้า เพื่อเสนอราคาที่เคยประเมินโฉนดเลขเดียวกันไว้ (โหลดพลาดแล้วลองใหม่ครั้งถัดไปได้)
+// แคชมีอายุ 1 นาที: รายการที่เพิ่งซ่อน/เรียกคืนในหน้าประวัติ (ชุด 2) จะหาย/กลับมาในตัวเลือกนี้โดยไม่ต้องรีโหลดทั้งหน้า
+const VALUATIONS_CACHE_MS = 60000;
 let valuationsPromise = null;
+let valuationsLoadedAt = 0;
 const loadValuations = () => {
-  if (!valuationsPromise) valuationsPromise = getValuations().catch(() => { valuationsPromise = null; return []; });
+  if (!valuationsPromise || Date.now() - valuationsLoadedAt > VALUATIONS_CACHE_MS) {
+    valuationsLoadedAt = Date.now();
+    valuationsPromise = getValuations().catch(() => { valuationsPromise = null; return []; });
+  }
   return valuationsPromise;
 };
 
@@ -114,8 +121,9 @@ export function DeedAssessmentEditor({ customer, deed, index, onSave }) {
               <input type="number" min="0" step="any" value={building} onChange={e => setBuilding(e.target.value)} style={inp} placeholder="ที่ดินเปล่าใส่ 0" />
             </div>
             <div>
-              <label style={lbl}>วันที่อ้างอิงราคา</label>
-              <input type="date" value={date} onChange={e => setDate(e.target.value)} style={inp} />
+              <label style={lbl}>วันที่อ้างอิงราคา (พ.ศ.)</label>
+              {/* ช่องวันที่ พ.ศ. ร่วมกับหน้าประเมิน — ห้ามกลับไปใช้ type="date" ซึ่งแสดงปีตามภาษาของเครื่อง */}
+              <BeDateInput label="วันที่อ้างอิงราคา" value={date} onChange={setDate} inline inputProps={{ style: { ...inp, paddingRight: 34 } }} />
             </div>
           </div>
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, flexWrap: "wrap" }}>

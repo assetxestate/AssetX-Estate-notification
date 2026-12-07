@@ -1,6 +1,7 @@
 // ── ตาราง options + สูตรคำนวณสำหรับการประเมินทรัพย์ ─────────────────
 // ใช้ร่วมกันระหว่าง ValuationPage.jsx (หน้าประเมินภายใน) และ AssessPage.jsx (หน้าประเมินออนไลน์สาธารณะ)
 import { effectiveTitleType } from './deedTypes.js'
+import { DEFAULT_POLICY_NUMBERS, BAND_META, assertPolicyNumbers } from './valuationPolicy.js'
 
 export const ASSESSMENT_TYPES = [
   { value: 'ขายฝาก', icon: '🔒', desc: 'รับซื้อฝาก / ได้ผลตอบแทนหลัง' },
@@ -246,20 +247,16 @@ export const RISK_FACTORS = [
   { key: 'noUtilities',    label: 'ไม่มีสาธารณูปโภค',              score: 10 },
   { key: 'nuisance',       label: 'ติดสิ่งรบกวน (โรงงาน/กม.)',     score: 12 },
 ]
-export const BASE_FSV_RATE = {
-  'บ้านเดี่ยว': 0.78, 'บ้านแฝด': 0.75, 'ทาวน์เฮ้าส์': 0.75, 'ตึกแถว': 0.73,
-  'ที่ดินเปล่า (โฉนด)': 0.72, 'ที่ดินเปล่า (น.ส.3)': 0.65, 'ที่ดินเปล่า (ส.ค.1)': 0.60, 'ที่ดินเปล่า (เอกสารสิทธิ์อื่น)': 0.60,
-  'ที่ดินพร้อมสิ่งปลูกสร้าง': 0.70, 'คอนโดมิเนียม': 0.73, 'อาคารชุด': 0.70,
-  'อาคารพาณิชย์': 0.70, 'โกดัง': 0.65, 'โรงงาน': 0.60,
-}
+// ตัวเลขนโยบาย (อัตราบังคับขายตั้งต้น · ตัวคูณ/เพดาน LTV ของกลุ่มความเสี่ยง · LTV ตั้งต้น) ย้ายไปอยู่ที่ valuationPolicy.js (ชุด 2 · 7 ธ.ค. 2569)
+// ค่าในโค้ดเหมือนเดิมทุกตัว · เจ้าของแก้บนจอได้เป็นรุ่น (ตาราง valuation_policy_versions) แล้วส่งเข้า computeValuation(form, numbers)
+// BASE_FSV_RATE / RISK_BANDS ยังเป็นค่าตั้งต้นในโค้ดสำหรับผู้ใช้เดิม (หน้า /assess สาธารณะ · เทสต์) — หน้าประเมินใช้ riskBandsOf(numbers) ตามรุ่นที่โหลดมา
+export const BASE_FSV_RATE = DEFAULT_POLICY_NUMBERS.baseFsvRate
 // สีใช้ตัวแปรธีม (โหมดสว่างเข้มขึ้นให้อ่านได้ · โหมดมืดค่าเดิม)
-export const RISK_BANDS = [
-  { maxScore: 15,  label: 'ต่ำมาก',  color: 'var(--ax-c-10b981)', fsvAdj: 1.00, ltvMax: 75 },
-  { maxScore: 30,  label: 'ต่ำ',     color: 'var(--ax-c-84cc16)', fsvAdj: 0.98, ltvMax: 70 },
-  { maxScore: 50,  label: 'กลาง',    color: 'var(--ax-c-f59e0b)', fsvAdj: 0.95, ltvMax: 65 },
-  { maxScore: 70,  label: 'สูง',     color: 'var(--ax-c-f97316)', fsvAdj: 0.88, ltvMax: 55 },
-  { maxScore: 100, label: 'สูงมาก',  color: 'var(--ax-c-ef4444)', fsvAdj: 0.78, ltvMax: 45 },
-]
+const BAND_COLORS = ['var(--ax-c-10b981)', 'var(--ax-c-84cc16)', 'var(--ax-c-f59e0b)', 'var(--ax-c-f97316)', 'var(--ax-c-ef4444)']
+export function riskBandsOf(numbers = DEFAULT_POLICY_NUMBERS) {
+  return BAND_META.map((band, i) => ({ ...band, color: BAND_COLORS[i], fsvAdj: numbers.bands[i].fsvAdj, ltvMax: numbers.bands[i].ltvMax }))
+}
+export const RISK_BANDS = riskBandsOf(DEFAULT_POLICY_NUMBERS)
 export const COMP_ADJ = {
   size:      { '< 200 ตร.ว.': 0.05, '200–500 ตร.ว.': 0, '500–1,000 ตร.ว.': -0.10, '> 1,000 ตร.ว.': -0.20 },
   access:    { 'ถนนหลัก': 0, 'ซอยปกติ': -0.08, 'ซอยลึก': -0.15, 'ซอยตัน': -0.25 },
@@ -269,7 +266,11 @@ export const COMP_ADJ = {
 export const EMPTY_DEED = () => ({ id: Date.now() + Math.random(), titleDeedNo: '', mapSheet: '', surveyPage: '', landNo: '', areaRai: 0, areaNgan: 0, areaSqw: 0, govPrice: 0 })
 
 // ── สูตรคำนวณราคา/ความเสี่ยง (pure function — ย้ายมาจาก calc useMemo ใน ValuationPage.jsx) ─────
-export function computeValuation(form) {
+// numbers = ตัวเลขนโยบายรุ่นที่ใช้ (valuationPolicy.js) · ไม่ส่ง = ค่าในโค้ด (พฤติกรรมเดิมทุกตัว)
+export function computeValuation(form, numbers = DEFAULT_POLICY_NUMBERS) {
+  // ส่งของผิดรูป (เช่น policy ทั้งก้อน) ต้องพัง ไม่ใช่หลุดไปใช้ค่าโค้ดเงียบ ๆ ทั้งที่ป้ายบอกว่าใช้รุ่น N
+  if (numbers !== DEFAULT_POLICY_NUMBERS) assertPolicyNumbers(numbers, 'computeValuation')
+  const bands = numbers === DEFAULT_POLICY_NUMBERS ? RISK_BANDS : riskBandsOf(numbers)
   const deeds = form.deeds || []
   const totalSqw = deeds.reduce((s, d) => s + d.areaRai * 400 + d.areaNgan * 100 + +d.areaSqw, 0)
   const weightedGovPrice = totalSqw > 0
@@ -290,11 +291,12 @@ export function computeValuation(form) {
   const titleScore = TITLE_TYPES.find(t => t.value === effectiveTitleType(form))?.score ?? 0
   const flagScore = RISK_FACTORS.reduce((s, rf) => s + (form.risks?.[rf.key] ? rf.score : 0), 0)
   const riskScore = Math.min(100, floodScore + titleScore + flagScore)
-  const riskBand = RISK_BANDS.find(b => riskScore <= b.maxScore) || RISK_BANDS[RISK_BANDS.length - 1]
+  const riskBand = bands.find(b => riskScore <= b.maxScore) || bands[bands.length - 1]
   const propertyScore = Math.max(0, 100 - riskScore)
-  const baseFsvRate = BASE_FSV_RATE[form.propertySubtype] ?? 0.72
+  const baseFsvRate = numbers.baseFsvRate[form.propertySubtype] ?? numbers.baseFsvFallback
   const fsvRate = Math.round(baseFsvRate * riskBand.fsvAdj * 100) / 100
   const fsv = marketValue * fsvRate
+  // LTV ตั้งต้น 50 อยู่ในโค้ด (ฟอร์มตั้งค่านี้เองทุกรายการ ไม่ใช่ตัวเลขนโยบาย)
   const cappedLtv = Math.min(form.ltvRate ?? 50, riskBand.ltvMax)
   const recommendedLoan = fsv * (cappedLtv / 100)
   const compAdjPrices = (form.comps || []).filter(c => +c.price > 0).map(c => {

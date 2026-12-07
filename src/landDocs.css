@@ -97,39 +97,8 @@ button.ld-count { cursor: pointer; }
 .ld-field select:disabled { opacity: 0.65; cursor: not-allowed; }
 /* ช่องเลือกจังหวัด → อำเภอ → ตำบล ในโหมดพิมพ์เอง (PlacePicker ใน LandDocsEditor.jsx) */
 .ld-place-note { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; font-size: 12px; line-height: 1.45; color: var(--ax-c-94a3b8); }
-/* ช่องวันที่ พ.ศ.: ช่องพิมพ์ + ป้าย พ.ศ. ท้ายช่อง + ปุ่มเปิดปฏิทินภาษาไทย (ThaiDatePicker) */
-.ld-date { position: relative; display: flex; gap: 6px; align-items: stretch; min-width: 0; }
-.ld-date-box { position: relative; flex: 1; min-width: 0; }
-.ld-field .ld-date-box input { padding-right: 38px; }
-.ld-date-era { position: absolute; right: 9px; top: 50%; transform: translateY(-50%); font-size: 12px; font-weight: 400; color: var(--ax-c-94a3b8); pointer-events: none; }
-.ld-date-pick { flex: none; width: 34px; display: grid; place-items: center; padding: 0; background: var(--ax-c-07101f); border: 1px solid var(--ax-c-334155); border-radius: 6px; color: var(--ax-text-pri); cursor: pointer; }
-.ld-date-pick:hover { border-color: var(--ax-teal); }
-.ld-date-pick:focus-visible { outline: 2px solid var(--ax-teal); outline-offset: 1px; }
-.ld-date-pick:disabled { cursor: default; opacity: .6; }
-.ld-date-pick[aria-expanded="true"] { border-color: var(--ax-teal); color: var(--ax-teal); }
-
-/* ปฏิทินเลือกวันที่ (src/components/ThaiDatePicker.jsx) — วางใต้ body ไม่อยู่ใน .ld-shell จึงตั้งฟอนต์และสีเองจากตัวแปรธีม
-   top/left ตั้งจากโค้ดตามตำแหน่งปุ่มปฏิทิน · ตัวหนังสือทุกสถานะอ่านได้ ≥ 4.5:1 ทั้งสองโหมด (ลิงก์สีเขียวจึงขีดเส้นใต้แทนพื้นตอนชี้) */
-.ld-cal { position: fixed; top: 0; left: 0; z-index: 1000; width: 292px; box-sizing: border-box; padding: 10px 10px 8px; background: var(--ax-bg-card); border: 1px solid var(--ax-c-334155); border-radius: 10px; box-shadow: var(--ax-pop-shadow); color: var(--ax-text-pri); font-family: 'Sarabun', sans-serif; font-size: 14px; line-height: 1.4; }
-.ld-cal-head { display: flex; align-items: center; gap: 4px; margin-bottom: 6px; }
-.ld-cal-head select { min-width: 0; height: 30px; padding: 0 4px; background: var(--ax-c-07101f); border: 1px solid var(--ax-c-334155); border-radius: 6px; color: var(--ax-text-pri); font: inherit; font-weight: 700; cursor: pointer; }
-.ld-cal-month { flex: 1; }
-.ld-cal-year { flex: none; width: 68px; }
-.ld-cal-era { flex: none; font-size: 12px; color: var(--ax-c-94a3b8); }
-.ld-cal-nav { flex: none; width: 30px; height: 30px; display: grid; place-items: center; padding: 0; background: transparent; border: 1px solid transparent; border-radius: 6px; color: var(--ax-text-pri); cursor: pointer; }
-.ld-cal-nav:hover { background: var(--ax-c-1e293b); }
-.ld-cal-grid { width: 100%; border-collapse: collapse; table-layout: fixed; }
-.ld-cal-grid th { padding: 4px 0; font-size: 12px; font-weight: 600; color: var(--ax-c-94a3b8); text-align: center; }
-.ld-cal-grid td { padding: 1px; text-align: center; }
-.ld-cal-day { width: 100%; height: 34px; padding: 0; background: transparent; border: 1px solid transparent; border-radius: 6px; color: var(--ax-text-pri); font: inherit; cursor: pointer; }
-.ld-cal-day:hover { background: var(--ax-c-1e293b); }
-.ld-cal-day.out { color: var(--ax-c-94a3b8); }
-.ld-cal-day.today { border-color: var(--ax-teal); font-weight: 700; }
-.ld-cal-day.sel, .ld-cal-day.sel:hover { background: var(--ax-teal); border-color: var(--ax-teal); color: var(--ax-c-062723); font-weight: 700; }
-.ld-cal-foot { display: flex; justify-content: space-between; margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--ax-border); }
-.ld-cal-link { padding: 4px 8px; background: transparent; border: 0; border-radius: 6px; color: var(--ax-teal); font: inherit; font-weight: 600; cursor: pointer; }
-.ld-cal-link:hover { text-decoration: underline; }
-.ld-cal button:focus-visible, .ld-cal select:focus-visible { outline: 2px solid var(--ax-teal); outline-offset: 1px; }
+/* ช่องวันที่ พ.ศ. (.ld-date*) และปฏิทินเลือกวันที่ (.ld-cal*) ย้ายไป src/components/beDate.css (7 ธ.ค. 2569) เพราะหน้าประเมินใช้ด้วย
+   คอมโพเนนต์ BeDateInput.jsx / ThaiDatePicker.jsx import ไฟล์นั้นเอง · ที่นี่เหลือเฉพาะกฎในจอแคบด้านล่าง */
 .ld-check { display: flex; align-items: flex-start; gap: 8px; font-size: 13px; color: var(--ax-text-pri); cursor: pointer; line-height: 1.5; }
 .ld-check input { width: 16px; height: 16px; margin-top: 2px; accent-color: var(--ax-teal); flex: none; }
 .ld-checks { display: grid; gap: 8px; margin-top: 12px; }
@@ -173,5 +142,6 @@ button.ld-count { cursor: pointer; }
   .ld-field.wide { grid-column: auto; }
   .ld-grid { grid-template-columns: 1fr 1fr; }
   /* ช่องแคบ: เก็บป้าย พ.ศ. ไว้ (เจ้าของต้องเห็นว่าช่องนี้ใช้ปี พ.ศ.) แล้วซ่อนปุ่มปฏิทินแทน พิมพ์ตัวเลข 8 หลักได้ */
-  .ld-date-pick { display: none; }
+  /* เฉพาะหน้า /land-docs (ช่องวันที่แคบ): สไตล์ของหน้านี้ถูกฉีดเข้า document ทั้ง session จึงต้อง scope ไม่งั้นปุ่มปฏิทินของหน้าประเมินหายบนมือถือหลังแวะหน้านี้ */
+  .ld-shell .ld-date-pick { display: none; }
 }

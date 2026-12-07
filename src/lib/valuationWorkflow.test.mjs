@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { rowToForm, formSnapshotOf, isAssessed, buildInvestorSummary, investorDefaults, millions, contractPrefill, waitingHours, returnStatusOf } from './valuationWorkflow.js'
+import { rowToForm, formSnapshotOf, isAssessed, buildInvestorSummary, investorDefaults, millions, contractPrefill, waitingHours, returnStatusOf, snapshotPolicyOf } from './valuationWorkflow.js'
+import { policyFromRow, cloneDefaultNumbers, DEFAULT_POLICY_NUMBERS } from './valuationPolicy.js'
 
 const INITIAL = {
   assessmentType: 'ขายฝาก', propertyType: 'ที่ดิน', propertySubtype: 'ที่ดินเปล่า (โฉนด)', projectName: '', assessmentDate: '2026-11-18', assessorName: '',
@@ -179,4 +180,45 @@ test('boundary drawn on the map: measured area and difference from the deed go i
   assert.doesNotMatch(msg, /NaN|undefined/)
   const none = buildInvestorSummary({ _rowIndex: 22, totalSqw: 236, formSnapshot: { deeds: [{}] } })
   assert.equal(none.split('\n').length, msg.split('\n').length - 1)
+})
+
+test('ชุด 2 · รุ่นนโยบายในรายการ: snapshot จดรุ่นและตัวเลขที่ใช้ · rowToForm แยก policy ออกจากฟอร์ม · สรุปส่งนายทุนคิดด้วยตัวเลขของรุ่นที่จดและบอกรุ่น · snapshot เดิมไม่เปลี่ยน', () => {
+  const edited = rowToForm(leadRow, INITIAL).form
+  const plain = formSnapshotOf(edited, { assessed: true })
+  assert.equal('policy' in plain, false)
+  assert.equal(snapshotPolicyOf({ formSnapshot: plain }), null)
+  assert.equal(rowToForm({ ...leadRow, formSnapshot: plain }, INITIAL).policy, null)
+  assert.equal(rowToForm(leadRow, INITIAL).policy, null)
+
+  const numbers = cloneDefaultNumbers()
+  numbers.recovery.brokerPct = 6
+  const policy = policyFromRow({ version: 2, numbers, note: 'ทดสอบ', created_at: '2026-12-07T00:00:00Z' })
+  const snap = formSnapshotOf(edited, { assessed: true, policy, at: '2026-12-07T04:00:00Z' })
+  assert.equal(snap.policy.version, 2)
+  assert.equal(snap.policy.source, 'table')
+  assert.equal(snap.policy.at, '2026-12-07T04:00:00Z')
+  assert.equal(snap.policy.numbers.recovery.brokerPct, 6)
+  assert.deepEqual(snapshotPolicyOf({ formSnapshot: snap }), snap.policy)
+  const back = rowToForm({ ...leadRow, formSnapshot: snap }, INITIAL)
+  assert.equal(back.policy.version, 2)
+  assert.equal('policy' in back.form, false)
+  assert.equal(back.rebuilt, false)
+  // ช่องฟอร์มอื่นเท่ากับ snapshot ที่ไม่มี policy
+  const { policy: _p, ...rest } = snap
+  assert.deepEqual(rest, plain)
+
+  // สรุปส่งนายทุน: ใช้ค่านายหน้า 6% ของรุ่นที่จด และระบุรุ่น · รายการที่ไม่มีรุ่นไม่พิมพ์คำว่ารุ่น
+  const assessedPlain = { ...resort, formSnapshot: { ...resort.formSnapshot, _assessed: true, compPrice: '23000', recovery: { sellerType: 'company' } } }
+  const before = buildInvestorSummary(assessedPlain, { buildingGovValue: '1523511' })
+  assert.doesNotMatch(before, /ตามตัวเลขนโยบาย/)
+  const withPolicy = buildInvestorSummary({ ...assessedPlain, formSnapshot: { ...assessedPlain.formSnapshot, policy: snap.policy } }, { buildingGovValue: '1523511' })
+  assert.match(withPolicy, /นายหน้า 6% · ตามตัวเลขนโยบายรุ่น 2 · ค่าประมาณ/)
+  // นายหน้า 6% แทน 3% → หักมากขึ้น เงินรับคืนสุทธิลด (ตัวเลขเดิม 471,180 / 4.8 ลบ.)
+  assert.doesNotMatch(withPolicy, /≈ 471,180 บาท/)
+  assert.match(withPolicy, /เงินรับคืนสุทธิถ้าต้องขาย ≈ 4\.64 ลบ\./)
+  // รุ่นที่จดเป็นค่าในโค้ด (ตารางยังไม่มีรุ่น) ก็บอกที่มา ไม่เขียนรุ่น 0
+  const codeSnap = formSnapshotOf(edited, { assessed: true, policy: { version: 0, source: 'code', reason: 'noVersion', numbers: DEFAULT_POLICY_NUMBERS }, at: '2026-12-07T04:00:00Z' })
+  const codeMsg = buildInvestorSummary({ ...assessedPlain, formSnapshot: { ...assessedPlain.formSnapshot, policy: codeSnap.policy } }, { buildingGovValue: '1523511' })
+  assert.match(codeMsg, /นายหน้า 3% · ตามตัวเลขนโยบายค่าในโค้ด · ค่าประมาณ/)
+  assert.doesNotMatch(codeMsg, /รุ่น 0/)
 })

@@ -31,8 +31,11 @@ async function allBrokers(db) {
   return data || []
 }
 
+// deleted_at (รายการที่ซ่อนจากหน้าประวัติ · supabase_valuation_soft_delete.sql) ขอมาด้วยเพื่อไม่นับเป็นงาน/ทรัพย์ซ้ำ · ยังไม่รัน SQL = ไม่มีคอลัมน์ → ถามใหม่แบบเดิม
 async function recentLeads(db) {
-  const { data, error } = await db.from('valuations').select(LEAD_COLUMNS).order('id', { ascending: false }).limit(LEAD_SCAN_LIMIT)
+  const query = (columns) => db.from('valuations').select(columns).order('id', { ascending: false }).limit(LEAD_SCAN_LIMIT)
+  let { data, error } = await query(`${LEAD_COLUMNS},deleted_at`)
+  if (error && /deleted_at/.test(`${error.message || ''} ${error.details || ''}`)) ({ data, error } = await query(LEAD_COLUMNS))
   if (error) throw error
   return data || []
 }
@@ -75,7 +78,7 @@ export async function registerLeadBroker(db, row) {
       index = brokerIndex(brokers)
     }
     const mine = new Set(brokers.filter((b) => b.phone_key && Number(index.final(b).id) === Number(sender.id)).map((b) => b.phone_key))
-    const priorCount = leads.filter((l) => { const f = leadFacts(l); return f.isBroker && f.id !== facts.id && f.status !== CANCELLED_STATUS && mine.has(f.phone) }).length
+    const priorCount = leads.filter((l) => { const f = leadFacts(l); return f.isBroker && f.id !== facts.id && f.status !== CANCELLED_STATUS && !f.hidden && mine.has(f.phone) }).length
     return { broker: { code: sender.code || brokerCodeOf(sender.id), isNew: isNew || (sender.status === 'new' && priorCount === 0), priorCount, mismatch: Boolean(brokerOfLead(row, index)?.mismatch), unidentified: false }, duplicates }
   } catch (error) {
     if (!['42P01', 'PGRST205'].includes(error?.code)) console.error('broker register failed:', error?.message || error)
@@ -115,7 +118,7 @@ export function createBrokersHandler({ authorized = verifySession, database = de
         const added = []
         for (const lead of [...await recentLeads(db)].reverse()) {
           const facts = leadFacts(lead)
-          if (!facts.isBroker || !facts.phone || facts.status === CANCELLED_STATUS || seen.has(facts.phone)) continue
+          if (!facts.isBroker || !facts.phone || facts.status === CANCELLED_STATUS || facts.hidden || seen.has(facts.phone)) continue
           seen.add(facts.phone)
           added.push(await insertBroker(db, { name: text(lead.contact_name, 120), phone: text(lead.contact_phone, 30), phone_key: facts.phone, line_id: text(lead.contact_line, 60), status: 'new', first_lead_id: facts.id }))
         }

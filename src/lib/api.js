@@ -6,6 +6,7 @@ import { supabase } from "./supabase";
 import { dehydrateWorkspace } from "./marketingMedia.js";
 import { haversineDistanceMeters } from "./pricePoints";
 import { postponeTopupInstallment } from "./topupSchedule.js";
+import { isMissingColumnError, softDeletePatch, restorePatch } from "./valuationSoftDelete.js";
 
 // ── Customers ─────────────────────────────────────────────────
 
@@ -268,11 +269,22 @@ export async function deletePaymentRecord(customerId, installment) {
 
 // ── Valuations ────────────────────────────────────────────────
 
-export async function getValuations() {
-  const { data, error } = await supabase
-    .from("valuations")
-    .select("*")
-    .order("created_at", { ascending: false });
+// ข้อความ error ของ PostgREST บอกชื่อคอลัมน์ที่ยังไม่มี (ยังไม่ได้รันไฟล์ SQL เพิ่มคอลัมน์) — ตรรกะอยู่ใน valuationSoftDelete.js (มีเทสต์)
+const missingColumn = (error, column) => isMissingColumnError(error, column);
+
+// ยังไม่ได้รัน supabase_valuation_soft_delete.sql = ไม่มีคอลัมน์ deleted_at: จำผลไว้ต่อการเปิดหน้า จะได้ไม่ยิงคำขอซ้ำสองครั้งทุกการโหลด
+// (null = ยังไม่รู้ · false = ไม่มีคอลัมน์ · true = มี) · หน้าจอถามด้วย softDeleteReady() ว่าซ่อนรายการได้ไหม
+let softDeleteColumn = null;
+export const softDeleteReady = () => softDeleteColumn !== false;
+
+// includeDeleted = true → รวมรายการที่ซ่อนไว้ (deleted_at) ไว้ให้หน้าประวัติเรียกคืน · ค่าตั้งต้นซ่อนจากทุกหน้า
+// ไม่มีคอลัมน์ deleted_at → ถามโดยไม่กรอง (ยังไม่มีรายการที่ซ่อนอยู่แน่ เพราะซ่อนไม่ได้จนกว่าจะรัน SQL)
+export async function getValuations({ includeDeleted = false } = {}) {
+  const baseQuery = () => supabase.from("valuations").select("*").order("created_at", { ascending: false });
+  const filtered = !includeDeleted && softDeleteColumn !== false;
+  let { data, error } = filtered ? await baseQuery().is("deleted_at", null) : await baseQuery();
+  if (error && filtered && missingColumn(error, "deleted_at")) { softDeleteColumn = false; ({ data, error } = await baseQuery()); }
+  else if (!error && filtered) softDeleteColumn = true;
   if (error) throw error;
 
   return data.map((v) => ({
@@ -337,6 +349,9 @@ export async function getValuations() {
     investorSummary: v.investor_summary || "",
     approvedLoan: v.approved_loan || 0,
     _customerId: v.customer_id || "",
+    // ซ่อนรายการ (ชุด 2 · supabase_valuation_soft_delete.sql): เวลาที่ซ่อนและเหตุผล · ว่าง = รายการปกติ
+    deletedAt: v.deleted_at || "",
+    deletedNote: v.deleted_note || "",
   }));
 }
 
@@ -645,6 +660,8 @@ export async function updateValuation(rowIndex, data) {
   Object.entries(fieldMap).forEach(([jsKey, dbKey]) => {
     if (data[jsKey] !== undefined) updates[dbKey] = data[jsKey];
   });
+  // คอลัมน์ DATE ไม่รับสตริงว่าง (ช่องวันที่ พ.ศ. ส่ง '' เมื่อลบหรือพิมพ์ไม่ครบ) → ไม่แตะวันที่เดิม (ไม่เขียน null — มูลค่าประเมินต้องมีวันที่ประเมินเสมอ หน้าจอกันไว้อีกชั้นแล้ว)
+  if (updates.assessment_date === "") delete updates.assessment_date;
   if (data.deeds !== undefined) updates.deeds = data.deeds;
   if (data.propertyImages !== undefined) updates.property_images = data.propertyImages;
 
@@ -659,10 +676,26 @@ export async function updateValuationStatus(rowIndex, status) {
   return { success: true };
 }
 
-export async function deleteValuation(rowIndex) {
-  const { error } = await supabase.from("valuations").delete().eq("id", rowIndex);
+// "ลบ" รายการประเมิน = ซ่อน (soft delete) เท่านั้น: เขียน deleted_at + เหตุผล แถวยังอยู่ เรียกคืนได้ด้วย restoreValuation
+// เดิมเป็น .delete() จริง (เอาออก 7 ธ.ค. 2569 ตามกติกา ห้ามลบข้อมูลลูกค้าออกจากฐานข้อมูลโดยตรง) · ไฟล์ SQL ถอนสิทธิ์ DELETE ของทุกคีย์ด้วย
+// ยังไม่มีคอลัมน์ (ยังไม่รัน SQL) → แจ้งให้รันก่อน ไม่ถอยไปลบจริง · previousNote = หมายเหตุเดิมของแถว (ซ่อนซ้ำหลังเรียกคืนต่อท้าย ไม่ล้าง)
+export async function deleteValuation(rowIndex, note = "", previousNote = "") {
+  const patch = softDeletePatch(new Date(), note, previousNote);
+  const { error } = await supabase.from("valuations").update(patch).eq("id", rowIndex);
+  if (error) {
+    if (missingColumn(error, "deleted_")) { softDeleteColumn = false; throw new Error("ยังซ่อนไม่ได้: ต้องรันไฟล์ supabase_valuation_soft_delete.sql ใน Supabase ครั้งเดียว — รายการยังอยู่ ไม่ได้ลบ"); }
+    throw error;
+  }
+  softDeleteColumn = true;
+  return { success: true, deletedAt: patch.deleted_at, deletedNote: patch.deleted_note };
+}
+
+// เรียกคืนรายการที่ซ่อน: เหตุผลเดิมคงอยู่พร้อมเวลาที่เรียกคืน (ไม่ล้างประวัติ)
+export async function restoreValuation(rowIndex, previousNote = "") {
+  const patch = restorePatch(previousNote, new Date());
+  const { error } = await supabase.from("valuations").update(patch).eq("id", rowIndex);
   if (error) throw error;
-  return { success: true };
+  return { success: true, deletedNote: patch.deleted_note };
 }
 
 // -- Case workflow ----------------------------------------------------------

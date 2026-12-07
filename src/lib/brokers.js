@@ -49,6 +49,8 @@ export function leadFacts(row = {}) {
     id: Number(row.id ?? row._rowIndex) || 0,
     createdAt: row.created_at ?? row.createdAt ?? '',
     status: row.status ?? row['สถานะ'] ?? '',
+    // ซ่อนไว้จากหน้าประวัติ (deleted_at · ชุด 2): ไม่นับเป็นงานและไม่นับทรัพย์ซ้ำ เหมือนรายการที่ยกเลิก (เดิมลบจริงแล้วหายไปทั้งคู่)
+    hidden: Boolean(row.deleted_at ?? row.deletedAt),
     isBroker: (row.lead_source ?? row.leadSource) === 'broker',
     isLead: Boolean(row.lead_source ?? row.leadSource),
     ref: cleanRef(row.lead_ref ?? row.leadRef),
@@ -113,7 +115,7 @@ export function brokerStats(brokers = [], rows = []) {
     const owner = index.byPhone.get(facts.phone)
     let entry = owner ? stats.get(Number(owner.id)) : loose.get(facts.phone)
     if (!entry) { entry = { phone: facts.phone, name: facts.name, count: 0, cancelled: 0, lastAt: '', tickets: [] }; loose.set(facts.phone, entry) }
-    if (facts.status === CANCELLED_STATUS) { entry.cancelled += 1; continue }
+    if (facts.status === CANCELLED_STATUS || facts.hidden) { entry.cancelled += 1; continue }
     entry.count += 1
     entry.tickets.push(leadTicketNo(facts.id))
     if (String(facts.createdAt) > String(entry.lastAt)) { entry.lastAt = facts.createdAt; if (!owner) entry.name = facts.name || entry.name }
@@ -134,7 +136,7 @@ export function findDuplicateLeads(row, rows = []) {
   const out = []
   for (const other of rows) {
     const it = leadFacts(other)
-    if (!it.id || it.id === me.id || it.status === CANCELLED_STATUS) continue
+    if (!it.id || it.id === me.id || it.status === CANCELLED_STATUS || it.hidden) continue
     if (!me.province || me.province !== it.province) continue
     const districtClash = me.district && it.district && me.district !== it.district
     const sameDeed = !districtClash && me.deedNos.some((no) => it.deedNos.includes(no))

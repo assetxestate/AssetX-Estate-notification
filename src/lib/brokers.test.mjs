@@ -140,3 +140,15 @@ test('leadFacts: อ่านเลขโฉนดจากทุกช่อง
   assert.equal(facts.district, 'จอมทอง')
   assert.equal(facts.id, 3)
 })
+
+test('ชุด 2 · รายการที่ซ่อนไว้ (deleted_at หรือ deletedAt) ไม่นับงานของนายหน้า และไม่ถือเป็นทรัพย์ซ้ำ', () => {
+  const hidden = lead(1, { deeds: [{ titleDeedNo: '777' }], deleted_at: '2026-12-07T00:00:00Z' })
+  const live = lead(2, { deeds: [{ titleDeedNo: '777' }], contact_phone: '0800000002' })
+  assert.equal(leadFacts(hidden).hidden, true)
+  assert.equal(leadFacts(live).hidden, false)
+  assert.equal(leadFacts({ _rowIndex: 9, deletedAt: '2026-12-07T00:00:00Z' }).hidden, true)
+  assert.deepEqual(findDuplicateLeads(live, [hidden, live]), [])
+  const stats = brokerStats(brokers, [hidden, live, lead(3)])
+  assert.equal(stats.registered.find((s) => s.broker.id === 1).count, 1) // lead(1) ถูกซ่อน เหลือ lead(3)
+  assert.equal(stats.registered.find((s) => s.broker.id === 2).count, 1)
+})
