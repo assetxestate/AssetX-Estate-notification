@@ -29,6 +29,7 @@ import {
 import { ADDRESS_PROVINCES, getDistrictsByProvince, getSubdistrictsByDistrict } from './lib/thaiAddress.js'
 import { buildUnderwritingPolicy } from './lib/underwritingPolicy.js'
 import { rowToForm, formSnapshotOf } from './lib/valuationWorkflow.js'
+import { collateralCard, recoveryInputs, recoveryEdited, RECOVERY_FIELDS, RECOVERY_DEFAULTS, STRESS_DISCOUNTS, fsvRateOf, clampFsvRate, localDateIso } from './lib/collateralSummary.js'
 import { leadTicketNo } from './lib/leadSource.js'
 import { parseLandsMapsText, landsMapsConflicts, LANDSMAPS_FIELD_LABELS } from './lib/landsmapsPaste.js'
 import { TITLE_ENCUMBRANCES, legacyTitleType, deedTypeKeyFor, deedVerdict, formDeedTypeKeys, strictestDeedType, formEncumbrance, deedTypeOf, deedRiskText } from './lib/deedTypes.js'
@@ -46,7 +47,8 @@ const PARCEL_BOUNDARY_IMPORT_ENABLED = import.meta.env.VITE_ENABLE_PARCEL_BOUNDA
 
 const INITIAL_FORM = {
   assessmentType: 'ขายฝาก', propertyType: 'ที่ดิน', propertySubtype: 'ที่ดินเปล่า (โฉนด)',
-  projectName: '', assessmentDate: new Date().toISOString().split('T')[0], assessorName: '',
+  // วันที่ประเมินตั้งต้นถูกเติมใน createInitialForm() ทุกครั้งที่สร้างฟอร์มใหม่ (ค่าคงที่ระดับโมดูลจะค้างวันที่โหลดหน้า)
+  projectName: '', assessmentDate: '', assessorName: '',
   deeds: [EMPTY_DEED()],
   province: 'กรุงเทพมหานคร', district: '', subdistrict: '',
   roadType: '', roadWidth: '', landFrontage: '', distanceFromMain: '',
@@ -60,10 +62,14 @@ const INITIAL_FORM = {
   requestedLoan: '', assetCode: '',
   propertyImages: [],
   parcelBoundary: null,
+  // สมมติฐานค่าใช้จ่ายขายสำหรับเงินรับคืนสุทธิ (collateralSummary.js) · null = ใช้ค่าตั้งต้นทั้งหมด
+  recovery: null,
 }
 
 const createInitialForm = () => ({
   ...INITIAL_FORM,
+  // วันที่ตามเวลาเครื่อง ณ ตอนสร้างฟอร์ม (toISOString เป็น UTC เคยให้วันก่อนหน้าช่วงหลังเที่ยงคืนถึงเจ็ดโมงเช้า)
+  assessmentDate: localDateIso(),
   deeds: INITIAL_FORM.deeds.map(deed => ({ ...deed })),
   comps: INITIAL_FORM.comps.map(comp => ({ ...comp })),
 })
@@ -249,9 +255,9 @@ function printHistoryRow(row) {
       <div style="font-size:9px;color:#64748b">Market Value</div>
     </div>
     <div class="kpi kpi-fsv">
-      <div class="kpi-lbl">Forced Sale Value</div>
+      <div class="kpi-lbl">ราคาบังคับขาย</div>
       <div class="kpi-val">${fm(row['FSV (80%)'])}</div>
-      <div style="font-size:9px;color:#64748b">FSV 80%</div>
+      <div style="font-size:9px;color:#64748b">${fsvRateOf(row) != null ? `${Math.round(fsvRateOf(row) * 100)}% ของราคาตลาด` : 'ราคาบังคับขาย'}</div>
     </div>
     <div class="kpi kpi-rec">
       <div class="kpi-lbl">วงเงินแนะนำ</div>
@@ -310,7 +316,7 @@ function printHistoryRow(row) {
         <div style="padding:0 10px 8px;">
           ${[
             ['มูลค่าตลาด', fm(row['มูลค่าตลาดรวม'])],
-            ['FSV (80%)', fm(row['FSV (80%)'])],
+            [fsvRateOf(row) != null ? `ราคาบังคับขาย (${Math.round(fsvRateOf(row) * 100)}%)` : 'ราคาบังคับขาย', fm(row['FSV (80%)'])],
             ['วงเงินแนะนำ (LTV ' + ltv + '%)', fm(row['วงเงินแนะนำ'])],
           ].map(([k,v]) => `<div class="data-row"><span class="data-key">${k}</span><span class="data-val" style="color:#0f766e">${v}</span></div>`).join('')}
         </div>
@@ -397,6 +403,9 @@ function HistoryView({ appsScriptUrl }) {
       'หมายเหตุ': row['หมายเหตุ'] || '',
       'สถานะ': row['สถานะ'] || 'รอดำเนินการ',
       deeds: Array.isArray(row.deeds) && row.deeds.length > 0 ? row.deeds : [EMPTY_DEED()],
+      // อัตราบังคับขายจริงของรายการ (fsv ÷ ราคาตลาด) — เดิมคิดใหม่ที่ 80% ตายตัว ทั้งที่ฟอร์มใช้ 60–78% ตามประเภทและความเสี่ยง
+      // แถวที่เคยพิมพ์ fsv เองอาจเกิน 100% → บีบไว้ในช่วงที่ระบบใช้จริงก่อนคิดต่อ · ไม่มีข้อมูลใช้อัตราตั้งต้นของประเภทย่อย ไม่ใช่ 72% เสมอ
+      fsvRate: clampFsvRate(fsvRateOf(row), BASE_FSV_RATE[row['ประเภทย่อย']] ?? 0.72),
     })
     setEditRow(row)
   }
@@ -476,12 +485,18 @@ function HistoryView({ appsScriptUrl }) {
         const lbl = { fontSize: 11, color: BRAND.textSec, display: 'block', marginBottom: 2 }
         const ef = (k, v) => setEditForm(p => {
           const next = { ...p, [k]: v }
-          if (k === 'มูลค่าตลาดรวม' || k === 'LTV Rate (%)') {
-            const market = parseFloat(k === 'มูลค่าตลาดรวม' ? v : next['มูลค่าตลาดรวม']) || 0
-            const ltv = parseFloat(k === 'LTV Rate (%)' ? v : next['LTV Rate (%)']) || 50
-            const fsv = Math.round(market * 0.8)
+          if (k === 'มูลค่าตลาดรวม' || k === 'LTV Rate (%)' || k === 'Property Score') {
+            const market = parseFloat(next['มูลค่าตลาดรวม']) || 0
+            const ltv = parseFloat(next['LTV Rate (%)']) || 50
+            // LTV ถูกเพดานของกลุ่มความเสี่ยงตัดเหมือนในฟอร์ม (Property Score = 100 − Risk Score) — เดิมหน้านี้ใช้ LTV ที่กรอกตรง ๆ
+            const score = parseFloat(next['Property Score'])
+            const band = Number.isFinite(score) ? (RISK_BANDS.find(b => 100 - score <= b.maxScore) || RISK_BANDS[RISK_BANDS.length - 1]) : null
+            // เปลี่ยนคะแนนแล้วอัตราบังคับขายต้องตามกลุ่มความเสี่ยงใหม่ด้วย (สูตรเดียวกับ computeValuation: อัตราตั้งต้นของประเภทย่อย × fsvAdj) ไม่ใช่อัตราเดิมของแถว
+            if (k === 'Property Score' && band) next.fsvRate = clampFsvRate(Math.round((BASE_FSV_RATE[next['ประเภทย่อย']] ?? 0.72) * band.fsvAdj * 100) / 100)
+            const fsv = Math.round(market * (Number(next.fsvRate) || 0.72))
+            const cappedLtv = band ? Math.min(ltv, band.ltvMax) : ltv
             next['FSV (80%)'] = fsv
-            next['วงเงินแนะนำ'] = Math.round(fsv * (ltv / 100))
+            next['วงเงินแนะนำ'] = Math.round(fsv * (cappedLtv / 100))
           }
           return next
         })
@@ -504,9 +519,9 @@ function HistoryView({ appsScriptUrl }) {
 
               <div style={{ margin: '14px 0 8px', fontSize: 12, fontWeight: 700, color: BRAND.gold }}>💰 ผลการประเมิน</div>
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
-                {[['มูลค่าตลาดรวม','number'],['FSV (80%)','number'],['วงเงินแนะนำ','number'],['วงเงินที่ลูกค้าขอ','number'],['Property Score','number'],['LTV Rate (%)','number']].map(([k, t]) => (
+                {[['มูลค่าตลาดรวม','number'],['FSV (80%)','number', `ราคาบังคับขาย (${Math.round((Number(editForm.fsvRate) || 0.72) * 100)}% ของราคาตลาด)`],['วงเงินแนะนำ','number'],['วงเงินที่ลูกค้าขอ','number'],['Property Score','number'],['LTV Rate (%)','number']].map(([k, t, label]) => (
                   <div key={k}>
-                    <label style={lbl}>{k}</label>
+                    <label style={lbl}>{label || k}</label>
                     <input type={t} value={editForm[k]} onChange={e => ef(k, e.target.value)} style={inp} />
                   </div>
                 ))}
@@ -602,7 +617,7 @@ function HistoryView({ appsScriptUrl }) {
             </div>
             <PropertyImageGallery images={detailRow.propertyImages} compact />
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2,1fr)', gap: 8, marginBottom: 16 }}>
-              {[['มูลค่าตลาด', `฿${fmt(detailRow['มูลค่าตลาดรวม'])}`], ['FSV (80%)', `฿${fmt(detailRow['FSV (80%)'])}`], ['วงเงินแนะนำ', `฿${fmt(detailRow['วงเงินแนะนำ'])}`], ['Property Score', `${detailRow['Property Score']}/100`], ['วงเงินที่ลูกค้าขอ', `฿${fmt(detailRow['วงเงินที่ลูกค้าขอ'])}`], ['LTV ลูกค้า (%)', `${detailRow['LTV ลูกค้า (% ต่อตลาด)'] || '—'}%`]].map(([k, v]) => (
+              {[['มูลค่าตลาด', `฿${fmt(detailRow['มูลค่าตลาดรวม'])}`], [fsvRateOf(detailRow) != null ? `ราคาบังคับขาย (${Math.round(fsvRateOf(detailRow) * 100)}%)` : 'ราคาบังคับขาย', `฿${fmt(detailRow['FSV (80%)'])}`], ['วงเงินแนะนำ', `฿${fmt(detailRow['วงเงินแนะนำ'])}`], ['Property Score', `${detailRow['Property Score']}/100`], ['วงเงินที่ลูกค้าขอ', `฿${fmt(detailRow['วงเงินที่ลูกค้าขอ'])}`], ['LTV ลูกค้า (%)', `${detailRow['LTV ลูกค้า (% ต่อตลาด)'] || '—'}%`]].map(([k, v]) => (
                 <div key={k} style={{ background: BRAND.bg, borderRadius: 8, padding: '8px 12px' }}>
                   <div style={{ fontSize: 10, color: BRAND.textMut }}>{k}</div>
                   <div style={{ fontSize: 14, fontWeight: 700, color: BRAND.teal }}>{v}</div>
@@ -746,7 +761,7 @@ function HistoryView({ appsScriptUrl }) {
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4,1fr)', gap: 8 }}>
                 {[
                   ['มูลค่าตลาด', `฿${fmt(row['มูลค่าตลาดรวม'])}`],
-                  ['FSV', `฿${fmt(row['FSV (80%)'])}`],
+                  [fsvRateOf(row) != null ? `บังคับขาย ${Math.round(fsvRateOf(row) * 100)}%` : 'ราคาบังคับขาย', `฿${fmt(row['FSV (80%)'])}`],
                   ['วงเงินแนะนำ', `฿${fmt(row['วงเงินแนะนำ'])}`],
                   ['Score', `${row['Property Score']}/100`],
                 ].map(([k, v]) => (
@@ -1202,7 +1217,11 @@ function Step1({ form, update, updateDeed, addDeed, removeDeed, customers, asset
           <Label>วันที่ประเมิน</Label>
           <Inp type="date" value={form.assessmentDate} onChange={e => update('assessmentDate', e.target.value)} style={{ marginBottom: 10 }} />
           <Label>ผู้ประเมิน</Label>
-          <Inp value={form.assessorName} onChange={e => update('assessorName', e.target.value)} placeholder="ชื่อผู้ประเมิน" />
+          <Inp value={form.assessorName} onChange={e => update('assessorName', e.target.value)} placeholder="ชื่อผู้ประเมิน" style={{ marginBottom: 10 }} />
+          {/* ช่องเดียวกับขั้นที่ 4: รู้วงเงินตั้งแต่ต้นแล้วการ์ดสรุปในขั้นสุดท้ายจะเทียบกับเงินรับคืนสุทธิให้ทันที (ไม่บังคับกรอก) */}
+          <Label>วงเงินที่ลูกค้าขอ (บาท) · ไม่บังคับ แต่ไม่มีก็เทียบวงเงินไม่ได้</Label>
+          <Inp type="number" min="0" step="10000" inputMode="numeric" value={form.requestedLoan} onChange={e => update('requestedLoan', e.target.value)} placeholder="เช่น 1500000" />
+          {Number(form.requestedLoan) > 0 && <div style={{ fontSize: 11, color: BRAND.textSec, marginTop: 4 }}>= {fmt(Number(form.requestedLoan))} บาท</div>}
         </Card>
       </div>
 
@@ -2755,33 +2774,35 @@ function PolicyGatePanel({ policy, compact = false }) {
     <Card style={{ borderColor: `${withAlpha(policy.decision.color, '55')}`, background: compact ? 'var(--ax-c-r15-23-42-a350)' : BRAND.bgCard }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12, flexWrap: 'wrap', marginBottom: 12 }}>
         <div>
-          <div style={{ fontSize: 13, fontWeight: 800, color: BRAND.gold }}>Underwriting Policy Gate</div>
+          <div style={{ fontSize: 13, fontWeight: 800, color: BRAND.gold }}>ด่านนโยบายวงเงิน</div>
           <div style={{ fontSize: 11, color: BRAND.textSec, marginTop: 3 }}>{policy.decision.reason}</div>
         </div>
-        <div style={{ padding: '5px 12px', borderRadius: 20, border: `1px solid ${withAlpha(policy.decision.color, '66')}`, background: `${withAlpha(policy.decision.color, '0c')}`, color: policy.decision.color, fontSize: 12, fontWeight: 800 }}>
-          {policy.decision.status}
+        <div style={{ padding: '5px 12px', borderRadius: 20, border: `1px solid ${withAlpha(policy.decision.color, '66')}`, background: `${withAlpha(policy.decision.color, '0c')}`, color: policy.decision.color, fontSize: 12, fontWeight: 800, textAlign: 'right' }}>
+          {policy.decisionLabelTh || policy.decision.status}
+          {policy.decisionLabelTh && policy.decisionLabelTh !== policy.decision.status && <div style={{ fontSize: 9, fontWeight: 600, opacity: 0.8 }}>{policy.decision.status}</div>}
         </div>
       </div>
 
+      {/* ข้อมูลไม่พอ = ไม่มีตัวเลขวงเงิน (แสดง — ไม่ใช่ ฿0 ซึ่งอ่านเป็นวงเงินจริงได้) */}
       <div style={{ display: 'grid', gridTemplateColumns: compact ? '1fr' : 'repeat(3, 1fr)', gap: 8, marginBottom: 12 }}>
         {[
-          ['Safe', policy.exposureBands.safe],
-          ['Recommended', policy.exposureBands.recommended],
-          ['Maximum', policy.exposureBands.maximum],
+          ['วงเงินปลอดภัย', policy.exposureBands.safe],
+          ['วงเงินแนะนำ', policy.exposureBands.recommended],
+          ['วงเงินสูงสุด', policy.exposureBands.maximum],
         ].map(([label, value]) => (
           <div key={label} style={{ padding: 10, borderRadius: 8, background: BRAND.bg, border: `1px solid ${BRAND.border}` }}>
-            <div style={{ fontSize: 10, color: BRAND.textSec }}>{label} exposure</div>
-            <div style={{ fontSize: 15, fontWeight: 800, color: label === 'Recommended' ? BRAND.teal : BRAND.textPri }}>฿{fmt(value)}</div>
+            <div style={{ fontSize: 10, color: BRAND.textSec }}>{label}</div>
+            <div style={{ fontSize: 15, fontWeight: 800, color: value == null ? BRAND.textMut : label === 'วงเงินแนะนำ' ? BRAND.teal : BRAND.textPri }}>{value == null ? '—' : `฿${fmt(value)}`}</div>
           </div>
         ))}
       </div>
 
       {visibleFlags.length > 0 && (
         <div style={{ marginBottom: 10 }}>
-          <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--ax-c-fca5a5)', marginBottom: 6 }}>Red flags</div>
+          <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--ax-c-fca5a5)', marginBottom: 6 }}>ธงเสี่ยง</div>
           <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
             {visibleFlags.map((flag) => (
-              <span key={flag.key} style={{ padding: '4px 8px', borderRadius: 8, background: 'rgba(239,68,68,0.09)', border: '1px solid rgba(239,68,68,0.3)', color: 'var(--ax-c-fca5a5)', fontSize: 11 }}>
+              <span key={flag.key} style={{ padding: '4px 8px', borderRadius: 8, background: withAlpha('var(--ax-c-ef4444)', '17'), border: `1px solid ${withAlpha('var(--ax-c-ef4444)', '4d')}`, color: 'var(--ax-c-fca5a5)', fontSize: 11 }}>
                 {flag.label}
               </span>
             ))}
@@ -2790,7 +2811,7 @@ function PolicyGatePanel({ policy, compact = false }) {
       )}
 
       <div>
-        <div style={{ fontSize: 11, fontWeight: 700, color: BRAND.teal, marginBottom: 6 }}>Conditions precedent</div>
+        <div style={{ fontSize: 11, fontWeight: 700, color: BRAND.teal, marginBottom: 6 }}>เงื่อนไขก่อนอนุมัติ</div>
         <div style={{ display: 'grid', gap: 6 }}>
           {visibleConditions.map((condition) => (
             <div key={condition} style={{ fontSize: 11, color: BRAND.textSec, lineHeight: 1.45 }}>• {condition}</div>
@@ -2919,17 +2940,154 @@ function PropertyImageGallery({ images = [], compact = false }) {
   )
 }
 
+// ── การ์ดหลักประกัน 6 ตัวเลข (ชุด 1 · collateralSummary.js) ─────────────────────
+const verdictColor = (verdict) => verdict === 'ok' ? BRAND.success : verdict === 'thin' ? 'var(--ax-c-f59e0b)' : verdict === 'below' ? 'var(--ax-c-ef4444)' : BRAND.textSec
+const confidenceColor = (level) => level === 'สูง' ? BRAND.success : level === 'ปานกลาง' ? 'var(--ax-c-f59e0b)' : 'var(--ax-c-f97316)'
+
+// ข้อมูลตั้งต้นไม่พอ (เนื้อที่ 0 · ราคาราชการ 0 · ไม่มีประเภท): ไม่แสดงตัวเลขเงินเลย บอกว่าขาดอะไรและพากลับไปกรอก
+function InsufficientNotice({ card, onGoToStep }) {
+  return (
+    <div style={{ padding: '14px 18px', borderRadius: 12, border: '1px solid var(--ax-c-f59e0b)', background: withAlpha('var(--ax-c-f59e0b)', '14') }}>
+      <div style={{ fontSize: 15, fontWeight: 800, color: 'var(--ax-c-f59e0b)' }}>ข้อมูลไม่พอสำหรับตัวเลขเงิน</div>
+      <div style={{ fontSize: 12, color: BRAND.textPri, marginTop: 6, lineHeight: 1.6 }}>
+        ยังขาด: <b>{card.missing.join(' · ')}</b> — ระบบไม่แสดงราคา วงเงิน และผลพิจารณาจนกว่าจะเติมครบ
+      </div>
+      {onGoToStep && (
+        <button type="button" className="no-print" onClick={() => onGoToStep(1)} style={{ marginTop: 10, padding: '8px 14px', borderRadius: 8, border: `1px solid ${BRAND.border}`, background: BRAND.bg, color: BRAND.textPri, fontSize: 12, fontWeight: 700, cursor: 'pointer' }}>
+          ← กลับไปกรอกขั้นที่ 1
+        </button>
+      )}
+    </div>
+  )
+}
+
+// 6 กล่อง: ราคาราชการ · ราคาตลาด+ที่มา · ราคาขายเร็ว · เงินรับคืนสุทธิ · วงเงินที่ขอเทียบเงินรับคืนสุทธิ · ความเชื่อมั่น
+// ตัวเลขทุกตัวมาจาก collateralCard() ไม่คิดเองในหน้าจอ · แสดง % ทิศเดียวกับ LTV (วงเงิน ÷ ฐาน) เท่านั้น
+function CollateralTiles({ card, calc, form, update }) {
+  const { gov, market, scenario, recovery, coverage, confidence } = card
+  const vColor = verdictColor(coverage.verdict)
+  const parcels = Array.isArray(form.deeds) ? form.deeds.length : 1
+  // ฟอร์มประเมินไม่มีช่องราคาราชการสิ่งปลูกสร้าง (กรอกได้ในแผงนายทุนตอนสรุปส่ง) → ทรัพย์ที่ไม่ใช่ที่ดินเปล่าต้องบอกว่าฐานค่าโอน/ภาษียังเป็นที่ดินอย่างเดียว
+  const landOnlyBase = gov.building <= 0 && (form.propertyType !== 'ที่ดิน' || /สิ่งปลูกสร้าง/.test(form.propertySubtype || ''))
+  const tiles = [
+    { label: gov.label, value: `฿${fmt(gov.total)}`, sub: `${fmt(gov.perSqw)} บาท/ตร.ว.${parcels > 1 ? ` (ถัวเฉลี่ย ${parcels} แปลง)` : ''}${gov.building > 0 ? ` · สิ่งปลูกสร้าง ฿${fmt(gov.building)}` : ''}` },
+    { label: 'ราคาตลาด', value: `฿${fmt(market.value)}`, sub: `${fmt(market.perSqw)} บาท/ตร.ว. · ที่มา: ${market.label}` },
+    { label: 'ราคาขายเร็ว', value: `฿${fmt(scenario.value)}`, sub: `${scenario.ratePct}% ของราคาตลาด · ความเสี่ยง${calc.riskBand?.label || '—'}` },
+    { label: 'เงินรับคืนสุทธิถ้าต้องขาย', value: `฿${fmt(recovery.netRecovery)}`, sub: `หักค่าโอน ภาษี ค่าขาย${recovery.seniorClaims > 0 ? ' และภาระเดิม' : ''} ≈ ฿${fmt(recovery.totalCosts)}${landOnlyBase ? ' · ฐานค่าโอน/ภาษี = ราคาราชการที่ดิน ยังไม่รวมสิ่งปลูกสร้าง (ใส่ได้ในสรุปส่งนายทุน)' : ''}`, hi: true },
+    // ช่องกรอกวงเงินอยู่ในกล่องนี้ทั้งสองแบบ: ถ้าใส่เฉพาะตอนยังไม่มีวงเงิน พิมพ์ตัวแรกแล้วช่องจะหายและหลุดโฟกัส (ทีมตรวจ 4 ธ.ค. 2569)
+    coverage.verdict === 'no-loan'
+      ? { label: 'วงเงินที่ขอเทียบเงินรับคืนสุทธิ', value: '—', sub: 'ยังไม่ระบุวงเงินที่ลูกค้าขอ', color: BRAND.textSec, input: true }
+      : {
+        label: 'วงเงินที่ขอเทียบเงินรับคืนสุทธิ',
+        value: coverage.loanPctOfNet != null ? `${coverage.loanPctOfNet}%` : 'ไม่เหลือเงินคืน',
+        sub: `${coverage.label}${coverage.cushionBaht != null ? ` · ${coverage.cushionBaht >= 0 ? 'เหลือ' : 'ขาด'} ฿${fmt(Math.abs(coverage.cushionBaht))}` : ''}${coverage.overRecommended > 0 ? ` · เกินวงเงินแนะนำตาม LTV ฿${fmt(coverage.overRecommended)}` : ''}`,
+        color: vColor,
+        input: true,
+      },
+    { label: 'ความเชื่อมั่นของราคาตลาด', value: confidence.level, sub: confidence.reason, color: confidenceColor(confidence.level) },
+  ]
+  return (
+    <div>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 10 }}>
+        {tiles.map(t => (
+          <div key={t.label} style={{ padding: 14, borderRadius: 12, border: `1px solid ${t.color ? withAlpha(t.color, '66') : t.hi ? withAlpha(BRAND.teal, '66') : BRAND.border}`, background: t.hi ? withAlpha(BRAND.teal, '0f') : BRAND.bgCard, minWidth: 0 }}>
+            <div style={{ fontSize: 10, color: BRAND.textSec, marginBottom: 6 }}>{t.label}</div>
+            <div style={{ fontSize: 17, fontWeight: 800, color: t.color || (t.hi ? BRAND.teal : BRAND.textPri), overflowWrap: 'anywhere' }}>{t.value}</div>
+            {t.input && (
+              <input className="no-print" type="number" min="0" step="10000" inputMode="numeric" value={form.requestedLoan} onChange={e => update('requestedLoan', e.target.value)} placeholder="กรอกวงเงินที่ขอ (บาท)" style={{ ...inputBase, marginTop: 8, fontSize: 12, padding: '6px 8px' }} />
+            )}
+            <div style={{ fontSize: 10, color: BRAND.textMut, marginTop: 4, lineHeight: 1.5 }}>{t.sub}</div>
+          </div>
+        ))}
+      </div>
+      <div style={{ fontSize: 10, color: BRAND.textMut, marginTop: 8, lineHeight: 1.6 }}>
+        {(card.caveats || []).map(c => <div key={c}>• {c}</div>)}
+      </div>
+    </div>
+  )
+}
+
+// สมมติฐานค่าใช้จ่ายขาย (form.recovery · ค่าตั้งต้นจาก RECOVERY_DEFAULTS) + รายการหัก + ถ้าขายได้ต่ำกว่าอีก 10–40%
+// ช่องกรอกเป็น no-print: บนกระดาษเหลือบรรทัดสมมติฐานและตารางหักซึ่งเป็นข้อความล้วน
+function RecoveryAssumptions({ form, update, card }) {
+  const inputs = recoveryInputs(form)
+  const r = card.recovery
+  const edited = recoveryEdited(form)
+  const set = (key, value) => update('recovery', { ...(form.recovery && typeof form.recovery === 'object' ? form.recovery : {}), [key]: value })
+  const breakdown = [
+    ['ค่าธรรมเนียมโอน', r.transferFee],
+    [r.salesTaxKind === 'sbt' ? 'ภาษีธุรกิจเฉพาะ' : 'อากรแสตมป์', r.sbt + r.stamp],
+    ['ภาษีเงินได้หัก ณ ที่จ่าย', r.wht],
+    ['ค่านายหน้าขาย', r.brokerFee],
+    r.otherCost > 0 && ['ค่าใช้จ่ายอื่น', r.otherCost],
+    r.seniorClaims > 0 && ['ภาระที่ต้องชำระก่อนได้เงิน', r.seniorClaims],
+  ].filter(Boolean)
+  const rowStyle = { display: 'flex', justifyContent: 'space-between', gap: 10, padding: '5px 0', borderBottom: `1px solid ${BRAND.border}`, fontSize: 12 }
+  return (
+    <details style={{ border: `1px solid ${BRAND.border}`, borderRadius: 12, background: BRAND.bgCard, padding: '12px 16px' }}>
+      <summary style={{ cursor: 'pointer', fontSize: 13, fontWeight: 700, color: BRAND.gold }}>
+        สมมติฐานค่าใช้จ่ายขาย (แก้ได้)
+        <span style={{ display: 'block', fontSize: 11, color: BRAND.textSec, fontWeight: 400, marginTop: 4, lineHeight: 1.5 }}>{r.assumptionLabel}</span>
+      </summary>
+      {/* ทั้งตารางช่องกรอกเป็น no-print: บนกระดาษช่องถูกซ่อนอยู่แล้ว เหลือแต่ป้ายกับคำอธิบายที่อ่านเป็นช่องว่าง ค่าที่ใช้อยู่ในบรรทัดสรุปด้านบนครบแล้ว */}
+      <div className="no-print" style={{ marginTop: 12, display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: 12 }}>
+        {RECOVERY_FIELDS.map(f => (
+          <div key={f.key}>
+            <Label>{f.label}{f.unit ? ` (${f.unit})` : ''}{f.base ? ` · ${f.base}` : ''}</Label>
+            {f.type === 'select'
+              ? <Sel className="no-print" value={inputs[f.key]} onChange={e => set(f.key, e.target.value)}>{f.options.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}</Sel>
+              : <Inp className="no-print" type="number" inputMode="decimal" min={f.min ?? 0} max={f.max} step={f.unit === '%' ? '0.1' : f.unit === 'ปี' ? '1' : '1000'}
+                  value={form.recovery && form.recovery[f.key] != null ? form.recovery[f.key] : ''} placeholder={`ค่าตั้งต้น ${RECOVERY_DEFAULTS[f.key]}`}
+                  disabled={f.key === 'holdingYears' && inputs.sellerType === 'company'} onChange={e => set(f.key, e.target.value)} />}
+            {f.help && <div style={{ fontSize: 10, color: BRAND.textMut, marginTop: 4, lineHeight: 1.5 }}>{f.help}</div>}
+          </div>
+        ))}
+      </div>
+      {edited && (
+        <button type="button" className="no-print" onClick={() => update('recovery', null)} style={{ marginTop: 10, padding: '6px 12px', borderRadius: 8, border: `1px solid ${BRAND.border}`, background: 'transparent', color: BRAND.textSec, fontSize: 11, cursor: 'pointer' }}>
+          คืนค่าตั้งต้นทั้งหมด
+        </button>
+      )}
+      <div style={{ marginTop: 14, display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: 16 }}>
+        <div>
+          <div style={{ fontSize: 11, fontWeight: 700, color: BRAND.textSec, marginBottom: 4 }}>รายการหักจากราคาขายเร็ว ฿{fmt(r.scenarioValue)} (ฐานภาษี ฿{fmt(r.taxBase)})</div>
+          {breakdown.map(([k, v]) => (
+            <div key={k} style={rowStyle}><span style={{ color: BRAND.textSec }}>{k}</span><span style={{ color: BRAND.textPri }}>฿{fmt(v)}</span></div>
+          ))}
+          <div style={{ ...rowStyle, fontWeight: 700 }}><span style={{ color: BRAND.textPri }}>เงินรับคืนสุทธิ</span><span style={{ color: BRAND.teal }}>฿{fmt(r.netRecovery)}</span></div>
+        </div>
+        <div>
+          <div style={{ fontSize: 11, fontWeight: 700, color: BRAND.textSec, marginBottom: 4 }}>ถ้าขายได้ต่ำกว่าราคาขายเร็วอีก</div>
+          {r.stress.map(s => (
+            <div key={s.discountPct} style={rowStyle}>
+              <span style={{ color: BRAND.textSec }}>−{s.discountPct}% (฿{fmt(s.value)})</span>
+              <span style={{ color: s.below ? 'var(--ax-c-ef4444)' : BRAND.textPri }}>฿{fmt(s.netRecovery)}{s.below ? ' · ต่ำกว่าวงเงิน' : ''}</span>
+            </div>
+          ))}
+          {STRESS_DISCOUNTS.length > 0 && r.requestedLoan > 0 && <div style={{ fontSize: 10, color: BRAND.textMut, marginTop: 4 }}>เทียบกับวงเงินที่ขอ ฿{fmt(r.requestedLoan)}</div>}
+        </div>
+      </div>
+    </details>
+  )
+}
+
 // ── Step 4 ─────────────────────────────────────────────
-function Step4({ form, calc, update, policy, underwritingMemo, underwritingLoading, underwritingError, onGenerateUnderwriting, onCopyUnderwriting }) {
+function Step4({ form, calc, update, policy, card, onGoToStep, underwritingMemo, underwritingLoading, underwritingError, onGenerateUnderwriting, onCopyUnderwriting }) {
   const reqLoan = parseFloat(form.requestedLoan) || 0
   const loanToGovLtv = calc.govPriceTotal > 0 ? (reqLoan / calc.govPriceTotal) * 100 : 0
   const reqLtv = calc.marketValue > 0 ? (reqLoan / calc.marketValue) * 100 : 0
   const reqLtvVsFsv = calc.fsv > 0 ? (reqLoan / calc.fsv) * 100 : 0
-  const isOverLimit = reqLoan > calc.recommendedLoan
-  const reqColor = reqLoan === 0 ? BRAND.textSec : isOverLimit ? 'var(--ax-c-ef4444)' : BRAND.success
-  const formatLtv = (value, base) => base > 0 ? `${value.toFixed(2)}%` : '—'
+  // ข้อมูลไม่พอ (การ์ด 6 ตัวเลขบอก) = ส่วนรายละเอียดก็ต้องไม่โชว์ ฿0 / 0.00% ที่อ่านเป็นผลประเมินจริงได้
+  const insufficient = card?.status === 'insufficient'
+  const money = (v) => insufficient ? '—' : `฿${fmt(v)}`
+  // วงเงินแนะนำที่ใช้เทียบ = ค่าจากด่านนโยบาย ซึ่งถูกจำกัดด้วยเงินรับคืนสุทธิแล้ว (แถว "วงเงินแนะนำ (LTV xx%)" ยังเป็นตัวเลขตาม LTV ล้วน)
+  const effectiveRecommended = insufficient ? 0 : Math.min(calc.recommendedLoan, policy?.exposureBands?.recommended ?? calc.recommendedLoan)
+  const recommendedCapped = !insufficient && effectiveRecommended < calc.recommendedLoan
+  const isOverLimit = !insufficient && reqLoan > effectiveRecommended
+  const reqColor = reqLoan === 0 || insufficient ? BRAND.textSec : isOverLimit ? 'var(--ax-c-ef4444)' : BRAND.success
+  const formatLtv = (value, base) => base > 0 && !insufficient ? `${value.toFixed(2)}%` : '—'
   const formatCushion = (base) => {
-    if (!reqLoan || !base) return '—'
+    if (!reqLoan || !base || insufficient) return '—'
     const diff = base - reqLoan
     return `${diff >= 0 ? 'เหลือกันชน' : 'เกินฐานราคา'} ฿${fmt(Math.abs(diff))}`
   }
@@ -2949,7 +3107,7 @@ function Step4({ form, calc, update, policy, underwritingMemo, underwritingLoadi
       note: form.compPrice ? 'ใช้ราคา Comp/ตลาดที่กรอก' : 'ใช้ราคาตลาดจากสูตรประเมิน',
     },
     {
-      label: 'เทียบ Forced Sale Value',
+      label: 'เทียบราคาบังคับขาย',
       base: calc.fsv,
       unit: calc.totalSqw > 0 ? calc.fsv / calc.totalSqw : 0,
       ltv: reqLtvVsFsv,
@@ -2992,30 +3150,26 @@ function Step4({ form, calc, update, policy, underwritingMemo, underwritingLoadi
         </div>
       )}
 
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4,1fr)', gap: 10 }}>
-        {[
-          { icon: '🏛️', label: 'ราคาประเมินรัฐ', value: `฿${fmt(calc.govPriceTotal)}`, sub: `${fmt(calc.weightedGovPrice)} บาท/ตร.ว. (ถัวเฉลี่ย)` },
-          { icon: '📊', label: 'ราคาตลาดโดยประมาณ', value: `฿${fmt(calc.marketValue)}`, sub: `${fmt(calc.effectiveMarketPrice)} บาท/ตร.ว.` },
-          { icon: '🔥', label: 'FORCED SALE VALUE', value: `฿${fmt(calc.fsv)}`, sub: `${Math.round(calc.fsvRate * 100)}% ของราคาตลาด (Risk: ${calc.riskBand?.label || '—'})` },
-          { icon: '🏦', label: 'วงเงินขายฝากแนะนำ', value: `฿${fmt(calc.recommendedLoan)}`, sub: `LTV ${calc.cappedLtv}% × FSV`, hi: true },
-        ].map(item => (
-          <div key={item.label} style={{ padding: 14, borderRadius: 12, border: `1px solid ${item.hi ? 'rgba(45,212,191,0.4)' : BRAND.border}`, background: item.hi ? 'rgba(45,212,191,0.06)' : BRAND.bgCard, textAlign: 'center' }}>
-            <div style={{ fontSize: 20, marginBottom: 8 }}>{item.icon}</div>
-            <div style={{ fontSize: 10, color: BRAND.textSec, marginBottom: 6 }}>{item.label}</div>
-            <div style={{ fontSize: 15, fontWeight: 800, color: item.hi ? BRAND.teal : BRAND.textPri }}>{item.value}</div>
-            <div style={{ fontSize: 10, color: BRAND.textMut, marginTop: 4 }}>{item.sub}</div>
-          </div>
-        ))}
-      </div>
+      {/* การ์ด 6 ตัวเลข (ชุด 1): ตัวเลขเงินทั้งหมดมาจาก collateralCard() · ข้อมูลไม่พอ = ไม่แสดงเงินเลย */}
+      {card && card.status === 'insufficient'
+        ? <InsufficientNotice card={card} onGoToStep={onGoToStep} />
+        : card && <CollateralTiles card={card} calc={calc} form={form} update={update} />}
+      {card && card.status === 'ok' && <RecoveryAssumptions form={form} update={update} card={card} />}
 
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16 }}>
+      {/* ส่วนที่เหลือพับไว้บนจอ (กางเองตอนพิมพ์ใน handlePrint) */}
+      <details style={{ border: `1px solid ${BRAND.border}`, borderRadius: 12, padding: '12px 16px' }}>
+      <summary style={{ cursor: 'pointer', fontSize: 13, fontWeight: 700, color: BRAND.gold, marginBottom: 4 }}>
+        รายละเอียดการประเมิน
+        <span style={{ display: 'block', fontSize: 11, color: BRAND.textSec, fontWeight: 400, marginTop: 2 }}>ทำเล · ความเสี่ยง · ด่านนโยบายวงเงิน · เทียบวงเงินที่ขอกับสามฐานราคา · วิเคราะห์ด้วย AI</span>
+      </summary>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: 16, marginTop: 12 }}>
         <Card>
           <div style={{ fontSize: 13, fontWeight: 700, color: BRAND.gold, marginBottom: 12 }}>📋 รายละเอียดทรัพย์</div>
           {[
             ['ประเภทการประเมิน', form.assessmentType],
             ['ประเภทอสังหาริมทรัพย์', `${form.propertyType} — ${form.propertySubtype}`],
             ['เนื้อที่รวม', `${fmt(calc.totalSqw)} ตร.ว. (${form.deeds.length} แปลง)`],
-            ['ราคาประเมินกรมธนารักษ์', `${fmt(calc.weightedGovPrice)} บาท/ตร.ว. (ถัวเฉลี่ย)`],
+            ['ราคาประเมินกรมธนารักษ์', insufficient ? '—' : `${fmt(calc.weightedGovPrice)} บาท/ตร.ว. (ถัวเฉลี่ย)`],
             ['ทำเล', form.roadType || '—'], ['ถนนหน้าที่ดิน', form.roadWidth || '—'],
             ['หน้ากว้าง', form.landFrontage || '—'], ['ผังเมือง', form.zoneColor || '—'],
             ['สภาพดิน', form.soilCondition || '—'],
@@ -3042,15 +3196,17 @@ function Step4({ form, calc, update, policy, underwritingMemo, underwritingLoadi
           </Card>
           <Card>
             <div style={{ fontSize: 13, fontWeight: 700, color: BRAND.gold, marginBottom: 12 }}>💰 สรุปวงเงิน</div>
-            {[['มูลค่าตลาด', calc.marketValue], [`FSV (${Math.round(calc.fsvRate*100)}%)`, calc.fsv], [`วงเงินแนะนำ (LTV ${calc.cappedLtv}%)`, calc.recommendedLoan]].map(([k, v]) => (
+            {[['มูลค่าตลาด', calc.marketValue], [`ราคาบังคับขาย (${Math.round(calc.fsvRate*100)}%)`, calc.fsv], [`วงเงินแนะนำ (LTV ${calc.cappedLtv}%)`, calc.recommendedLoan]].map(([k, v]) => (
               <div key={k} style={{ display: 'flex', justifyContent: 'space-between', padding: '7px 0', borderBottom: `1px solid ${BRAND.border}`, fontSize: 12 }}>
                 <span style={{ color: BRAND.textSec }}>{k}</span>
-                <span style={{ color: BRAND.textPri, fontWeight: 600 }}>฿{fmt(v)}</span>
+                <span style={{ color: BRAND.textPri, fontWeight: 600 }}>{money(v)}</span>
               </div>
             ))}
             <div style={{ marginTop: 12, padding: 12, background: 'rgba(45,212,191,0.08)', border: '1px solid rgba(45,212,191,0.3)', borderRadius: 10, textAlign: 'center' }}>
               <div style={{ fontSize: 11, color: BRAND.textSec }}>วงเงินขายฝากที่แนะนำ</div>
-              <div style={{ fontSize: 22, fontWeight: 800, color: BRAND.teal }}>฿{fmt(calc.recommendedLoan)}</div>
+              <div style={{ fontSize: 22, fontWeight: 800, color: insufficient ? BRAND.textSec : BRAND.teal }}>{money(effectiveRecommended)}</div>
+              {insufficient && <div style={{ fontSize: 10, color: BRAND.textSec, marginTop: 2 }}>ยังคิดไม่ได้ · ขาด {card.missing.join(' · ')}</div>}
+              {recommendedCapped && <div style={{ fontSize: 10, color: 'var(--ax-c-f97316)', marginTop: 2 }}>จำกัดด้วยเงินรับคืนสุทธิถ้าต้องขาย (ตาม LTV อย่างเดียวได้ ฿{fmt(calc.recommendedLoan)})</div>}
             </div>
           </Card>
 
@@ -3145,22 +3301,22 @@ function Step4({ form, calc, update, policy, underwritingMemo, underwritingLoadi
                     <div key={row.label} style={{ display: 'grid', gridTemplateColumns: '1.25fr 0.95fr 0.7fr 1fr', gap: 8, padding: '8px 0', borderBottom: `1px solid ${BRAND.border}`, alignItems: 'center' }}>
                       <div>
                         <div style={{ fontSize: 11, fontWeight: 700, color: BRAND.textPri }}>{row.label}</div>
-                        <div style={{ fontSize: 9, color: BRAND.textMut }}>{row.unit ? `${fmt(row.unit)} บาท/ตร.ว. · ${row.note}` : row.note}</div>
+                        <div style={{ fontSize: 9, color: BRAND.textMut }}>{row.unit && !insufficient ? `${fmt(row.unit)} บาท/ตร.ว. · ${row.note}` : row.note}</div>
                       </div>
-                      <div style={{ fontSize: 11, fontWeight: 700, color: BRAND.textPri, textAlign: 'right' }}>฿{fmt(row.base)}</div>
+                      <div style={{ fontSize: 11, fontWeight: 700, color: BRAND.textPri, textAlign: 'right' }}>{money(row.base)}</div>
                       <div style={{ fontSize: 12, fontWeight: 800, color: row.ltv > 75 ? 'var(--ax-c-ef4444)' : row.ltv > 60 ? 'var(--ax-c-f59e0b)' : BRAND.success, textAlign: 'right' }}>{formatLtv(row.ltv, row.base)}</div>
                       <div style={{ fontSize: 10, color: row.base >= reqLoan ? BRAND.success : 'var(--ax-c-ef4444)', textAlign: 'right' }}>{formatCushion(row.base)}</div>
                     </div>
                   ))}
                   <div style={{ marginTop: 8, fontSize: 10, color: BRAND.textSec }}>
-                    วงเงินขายฝากที่นำมาเทียบ: ฿{fmt(reqLoan)} · วงเงินแนะนำจากระบบ: ฿{fmt(calc.recommendedLoan)}
+                    วงเงินขายฝากที่นำมาเทียบ: ฿{fmt(reqLoan)} · วงเงินแนะนำจากระบบ: {money(effectiveRecommended)}{recommendedCapped ? ' (จำกัดด้วยเงินรับคืนสุทธิ)' : ''}
                   </div>
                 </div>
                 {/* ตารางเปรียบเทียบ */}
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginBottom: 12 }}>
                   {[
-                    { label: 'LTV ต่อราคาตลาด', value: `${reqLtv.toFixed(2)}%`, sub: `฿${fmt(reqLoan)} ÷ ฿${fmt(calc.marketValue)}` },
-                    { label: `LTV ต่อ FSV (${Math.round(calc.fsvRate*100)}%)`, value: `${reqLtvVsFsv.toFixed(2)}%`, sub: `฿${fmt(reqLoan)} ÷ ฿${fmt(calc.fsv)}` },
+                    { label: 'LTV ต่อราคาตลาด', value: formatLtv(reqLtv, calc.marketValue), sub: `฿${fmt(reqLoan)} ÷ ${money(calc.marketValue)}` },
+                    { label: `LTV ต่อราคาบังคับขาย (${Math.round(calc.fsvRate*100)}%)`, value: formatLtv(reqLtvVsFsv, calc.fsv), sub: `฿${fmt(reqLoan)} ÷ ${money(calc.fsv)}` },
                   ].map(item => (
                     <div key={item.label} style={{ padding: 12, borderRadius: 10, background: BRAND.bg, border: `1px solid ${BRAND.border}`, textAlign: 'center' }}>
                       <div style={{ fontSize: 10, color: BRAND.textSec, marginBottom: 4 }}>{item.label}</div>
@@ -3170,14 +3326,19 @@ function Step4({ form, calc, update, policy, underwritingMemo, underwritingLoadi
                   ))}
                 </div>
 
-                {/* ผลเทียบวงเงินแนะนำ */}
+                {/* ผลเทียบวงเงินแนะนำ (ข้อมูลไม่พอ = บอกตรง ๆ ไม่โชว์ "เกินวงเงิน ฿0") */}
+                {insufficient ? (
+                  <div style={{ padding: '10px 14px', borderRadius: 10, background: withAlpha('var(--ax-c-f59e0b)', '14'), border: `1px solid ${withAlpha('var(--ax-c-f59e0b)', '59')}`, fontSize: 12, color: BRAND.textPri }}>
+                    ยังเทียบกับวงเงินแนะนำไม่ได้ · ขาด {card.missing.join(' · ')}
+                  </div>
+                ) : (
                 <div style={{ padding: '10px 14px', borderRadius: 10, background: isOverLimit ? 'rgba(239,68,68,0.08)' : 'rgba(16,185,129,0.08)', border: `1px solid ${isOverLimit ? 'rgba(239,68,68,0.35)' : 'rgba(16,185,129,0.35)'}`, display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
                   <div>
-                    <div style={{ fontSize: 11, color: BRAND.textSec }}>เทียบกับวงเงินแนะนำ (฿{fmt(calc.recommendedLoan)})</div>
+                    <div style={{ fontSize: 11, color: BRAND.textSec }}>เทียบกับวงเงินแนะนำ (฿{fmt(effectiveRecommended)}{recommendedCapped ? ' จำกัดด้วยเงินรับคืนสุทธิ' : ''})</div>
                     <div style={{ fontSize: 13, fontWeight: 700, color: reqColor, marginTop: 2 }}>
                       {isOverLimit
-                        ? `⚠️ เกินวงเงิน ฿${fmt(reqLoan - calc.recommendedLoan)}`
-                        : `✅ อยู่ในวงเงิน เหลือ ฿${fmt(calc.recommendedLoan - reqLoan)}`}
+                        ? `⚠️ เกินวงเงิน ฿${fmt(reqLoan - effectiveRecommended)}`
+                        : `✅ อยู่ในวงเงิน เหลือ ฿${fmt(effectiveRecommended - reqLoan)}`}
                     </div>
                   </div>
                   <div style={{ textAlign: 'right' }}>
@@ -3187,11 +3348,13 @@ function Step4({ form, calc, update, policy, underwritingMemo, underwritingLoadi
                     </div>
                   </div>
                 </div>
+                )}
               </>
             )}
           </Card>
         </div>
       </div>
+      </details>
       {form.lat && form.lng && (
         <MiniMap lat={form.lat} lng={form.lng} label={form.projectName || form.province}
           boundaries={(form.deeds.some(d => d.parcelBoundary?.points?.length >= 3) ? form.deeds.map(d => d.parcelBoundary?.points) : [form.parcelBoundary?.points]).filter(p => Array.isArray(p) && p.length >= 3)} />
@@ -3384,13 +3547,17 @@ export default function ValuationPage({ onBack, appsScriptUrl, customers = [], e
   }, [step, form.lat, form.lng, form.province, form.propertyType, form.propertySubtype])
 
   const calc = useMemo(() => computeValuation(form), [form])
+  // การ์ดหลักประกัน 6 ตัวเลข (ชุด 1) ป้อนให้ด่านนโยบายด้วย: สถานะ "ข้อมูลไม่พอ" และธงเงินรับคืนสุทธิต่ำกว่าวงเงิน
+  const collateral = useMemo(() => collateralCard(form, calc), [form, calc])
   const underwritingPolicy = useMemo(
-    () => buildUnderwritingPolicy(form, calc, nearbyPricePoints),
-    [form, calc, nearbyPricePoints]
+    () => buildUnderwritingPolicy(form, calc, nearbyPricePoints, { card: collateral }),
+    [form, calc, nearbyPricePoints, collateral]
   )
 
   const handleGenerateUnderwriting = async () => {
     if (underwritingLoading) return
+    // ข้อมูลไม่พอ = ตัวเลขเงินเป็น 0 ทั้งชุด ส่งให้ AI เขียนบันทึกไม่ได้ (จะเขียนรอบ ฿0 เหมือนเป็นผลจริง)
+    if (collateral.status === 'insufficient') { setUnderwritingError(`ยังวิเคราะห์ไม่ได้ ข้อมูลไม่พอ: ${collateral.missing.join(' · ')}`); return }
     setUnderwritingLoading(true)
     setUnderwritingError('')
     setUnderwritingMemo('')
@@ -3474,6 +3641,11 @@ export default function ValuationPage({ onBack, appsScriptUrl, customers = [], e
   }
 
   const handleSave = async () => {
+    // ข้อมูลตั้งต้นไม่พอ = ตัวเลขเงินทุกช่องเป็น 0 — ห้ามเขียนทับคอลัมน์ของรายการ/lead เดิมด้วย 0 (ร่างยังอยู่ในเครื่อง)
+    if (collateral.status === 'insufficient') {
+      showToast(`ยังบันทึกไม่ได้ ข้อมูลไม่พอ: ${collateral.missing.join(' · ')}`)
+      return
+    }
     setSaving(true)
     try {
       const primaryDeed = form.deeds[0] || {}
@@ -3510,6 +3682,10 @@ export default function ValuationPage({ onBack, appsScriptUrl, customers = [], e
   const handlePrint = () => {
     const printArea = document.getElementById('print-area')
     if (!printArea) return
+    // ส่วนที่พับเก็บบนจอ (details) ต้องกางครบในกระดาษ — กางบนสำเนา ไม่แตะหน้าจอจริง
+    const printCopy = printArea.cloneNode(true)
+    printCopy.querySelectorAll('details').forEach((d) => d.setAttribute('open', ''))
+    printCopy.querySelectorAll('.no-print').forEach((el) => el.remove())
     const now = new Date()
     const timeStr = now.toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' })
     const dateStr = now.toLocaleDateString('th-TH', { year: 'numeric', month: 'long', day: 'numeric' })
@@ -3534,7 +3710,8 @@ export default function ValuationPage({ onBack, appsScriptUrl, customers = [], e
           #wrap { zoom: 0.62; display: flex; flex-direction: column; gap: 8px; }
           #wrap > div:first-child { display: none !important; }
           #wrap * { color: black !important; background: white !important; border-color: #ccc !important; box-shadow: none !important; }
-          #wrap input, #wrap button, .no-print { display: none !important; }
+          #wrap input, #wrap select, #wrap button, .no-print { display: none !important; }
+          #wrap details > summary { list-style: none; }
           .card, [class*="card"] { border: 1px solid #ccc !important; padding: 8px !important; border-radius: 8px; }
           img { max-width: 100%; }
         </style>
@@ -3547,7 +3724,7 @@ export default function ValuationPage({ onBack, appsScriptUrl, customers = [], e
             <span>ผู้ประเมิน: ${form.assessorName || '—'} &nbsp;|&nbsp; วันที่ประเมิน: ${form.assessmentDate || '—'}</span>
           </div>
         </div>
-        <div id="wrap">${printArea.innerHTML}</div>
+        <div id="wrap">${printCopy.innerHTML}</div>
         <script>window.onload = () => { window.print(); window.close(); }<\/script>
       </body>
       </html>
@@ -3647,6 +3824,8 @@ export default function ValuationPage({ onBack, appsScriptUrl, customers = [], e
                 calc={calc}
                 update={update}
                 policy={underwritingPolicy}
+                card={collateral}
+                onGoToStep={setStep}
                 underwritingMemo={underwritingMemo}
                 underwritingLoading={underwritingLoading}
                 underwritingError={underwritingError}

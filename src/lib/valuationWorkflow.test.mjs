@@ -112,6 +112,34 @@ test('สรุปส่งนายทุน: ข้อมูลน้อยก
   assert.match(buildInvestorSummary({ lat: 13.5, lng: 100.5 }), /📍 https:\/\/maps\.google\.com\/\?q=13\.5,100\.5/)
 })
 
+// ชุด 1 (4 ธ.ค. 2569): รายการที่ประเมินละเอียดแล้วได้บรรทัดเงินรับคืนสุทธิ ที่มาราคาตลาด และ LTV ต่อเงินรับคืนสุทธิ ต่อท้ายบล็อกเดิม
+test('สรุปส่งนายทุน: เงินรับคืนสุทธิและที่มาราคาตลาดเฉพาะรายการที่ประเมินละเอียดแล้ว · สูตรเดียวกับการ์ดขั้นที่ 4 แต่ฐานรวมสิ่งปลูกสร้างที่กรอกในแผงนายทุน · lead ที่ยังไม่ประเมินไม่มีบรรทัดนี้', () => {
+  const assessed = { ...resort, formSnapshot: { ...resort.formSnapshot, _assessed: true, compPrice: '23000', recovery: { sellerType: 'company' } } }
+  const msg = buildInvestorSummary(assessed, { buildingGovValue: '1523511', ratePct: '' })
+  // ราคาราชการรวม 4,323,511 · บังคับขาย 5,270,000 → ฐานภาษี 5,270,000 · ค่าโอน 86,470 · ภธ. 173,910 · หัก ณ ที่จ่าย 52,700 · นายหน้า 158,100 → รวม 471,180 → สุทธิ 4,798,820
+  assert.match(msg, /ราคาบังคับขาย ≈ 5\.27 ลบ\.\nเงินรับคืนสุทธิถ้าต้องขาย ≈ 4\.8 ลบ\. \(หักค่าโอน ภาษี ค่าขาย ≈ 471,180 บาท\)\nสมมติผู้ขายเป็นนิติบุคคล · ค่าโอน 2% ของราคาราชการ · ภาษีธุรกิจเฉพาะ 3\.3% · หัก ณ ที่จ่าย 1% · นายหน้า 3% · ค่าประมาณ ไม่รวมภาษีเงินได้ประจำปีของผู้ซื้อฝาก\nที่มาราคาตลาด: ราคาที่กรอกเอง \(ประกาศขาย ปี 2569\) · ความเชื่อมั่นต่ำ/)
+  // 4,500,000 ÷ 4,798,820 = 94%
+  assert.match(msg, /ราคาบังคับขาย ≈ 85%\nเงินรับคืนสุทธิ ≈ 94%\n/)
+  assert.doesNotMatch(msg, /⚠️ วงเงินสูงกว่า/)
+  // ขอเกินเงินรับคืนสุทธิ → เตือนพร้อมส่วนต่าง
+  const over = buildInvestorSummary(assessed, { buildingGovValue: '1523511', amount: '5000000' })
+  assert.match(over, /เงินรับคืนสุทธิ ≈ 104% ⚠️ วงเงินสูงกว่าเงินรับคืนสุทธิ 201,180 บาท/)
+  // ภาระสูงจนไม่เหลือเงิน: บอกตรง ๆ ไม่พิมพ์ค่าว่าง
+  const drowned = buildInvestorSummary({ ...assessed, formSnapshot: { ...assessed.formSnapshot, recovery: { sellerType: 'company', seniorClaims: 9000000 } } }, { buildingGovValue: '1523511' })
+  assert.match(drowned, /เงินรับคืนสุทธิถ้าต้องขาย ≈ 0 บาท \(หักค่าโอน ภาษี ค่าขาย และภาระที่ต้องชำระก่อน ≈ 9\.47 ลบ\.\)/)
+  assert.match(drowned, /เงินรับคืนสุทธิ: ค่าใช้จ่ายขายสูงกว่าราคาบังคับขาย ไม่เหลือเงินคืน/)
+  assert.doesNotMatch(drowned, /≈  |undefined|NaN/)
+  // ค่าตั้งต้น (บุคคลธรรมดา ถือครอง 2 ปี) เมื่อไม่มี recovery ใน snapshot
+  const individual = buildInvestorSummary({ ...assessed, formSnapshot: { ...assessed.formSnapshot, recovery: undefined } }, { buildingGovValue: '1523511' })
+  assert.match(individual, /สมมติผู้ขายเป็นบุคคลธรรมดา · ค่าโอน 2% ของราคาราชการ · ภาษีธุรกิจเฉพาะ 3\.3% · หัก ณ ที่จ่ายขั้นบันได ถือครอง 2 ปี · นายหน้า 3%/)
+  // รายการที่ยังไม่ประเมินละเอียด (lead จากเว็บ / รายการเก่า) ไม่มีบรรทัดใหม่เลย และข้อความเดิมไม่เปลี่ยน
+  const lead = buildInvestorSummary(resort, { buildingGovValue: '1523511' })
+  assert.doesNotMatch(lead, /เงินรับคืนสุทธิ|ที่มาราคาตลาด|สมมติผู้ขาย/)
+  assert.doesNotMatch(buildInvestorSummary(leadRow), /เงินรับคืนสุทธิ|ที่มาราคาตลาด/)
+  // ประเมินแล้วแต่ไม่มีราคาราชการ (เนื้อที่ 0) → ไม่มีบรรทัดเงินรับคืน
+  assert.doesNotMatch(buildInvestorSummary({ ...assessed, totalSqw: 0 }), /เงินรับคืนสุทธิ/)
+})
+
 test('ค่าตั้งต้นสัญญา: นายหน้าไม่ถูกใส่เป็นชื่อลูกค้า และเงินต้นใช้ยอดที่นายทุนอนุมัติก่อน', () => {
   assert.deepEqual(contractPrefill({ ...leadRow, approvedLoan: 1800000 }), {
     principal: 1800000, principalSource: 'วงเงินที่นายทุนอนุมัติ', customerName: '', brokerName: 'นายหน้า ตัวอย่าง (คุณเอ)',

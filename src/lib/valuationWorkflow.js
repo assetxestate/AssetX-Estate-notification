@@ -2,6 +2,7 @@
 // ฟังก์ชันล้วน ไม่แตะฐานข้อมูล — ทดสอบที่ valuationWorkflow.test.mjs
 import { leadTicketNo } from './leadSource.js'
 import { drawnBoundarySummary } from './parcelBoundary.js'
+import { computeRecovery, recoveryInputs, marketEvidence } from './collateralSummary.js'
 
 // ป้ายความเสี่ยงที่ saveValuation เขียนลงคอลัมน์ risks (ข้อความ) — ใช้แปลงกลับเป็นช่องติ๊กเมื่อรายการเก่าไม่มี form_snapshot
 export const RISK_LABELS = {
@@ -15,6 +16,9 @@ const SNAPSHOT_KEYS = [
   'province', 'district', 'subdistrict', 'roadType', 'roadWidth', 'landFrontage', 'distanceFromMain',
   'zoneColor', 'soilCondition', 'compPrice', 'compSource', 'locationNote', 'risks', 'floodLevel', 'titleType', 'titleEncumbrance',
   'comps', 'ltvRate', 'lat', 'lng', 'requestedLoan', 'assetCode', 'parcelBoundary',
+  // ผลสำรวจประกาศขายที่เจ้าของกด "ใช้ราคากลางนี้" (MarketSurveyPanel) และสมมติฐานค่าใช้จ่ายขาย (collateralSummary.js)
+  // สองคีย์แรกเคยหายไปจากรายการนี้ (พบ 4 ธ.ค. 2569) ทำให้บรรทัดช่วงราคาประกาศในสรุปส่งนายทุนไม่ขึ้นสำหรับรายการที่บันทึกแล้ว
+  'marketSurvey', 'marketSurveyJobId', 'recovery',
 ]
 
 // assessed = true เมื่อบันทึกจากฟอร์มประเมินเต็มของทีมงาน · false = ข้อมูลที่ผู้ส่งกรอกเองบนหน้า /assess
@@ -172,6 +176,25 @@ export function buildInvestorSummary(row = {}, input = {}) {
   const building = text(o.building).trim()
   const note = text(o.note).trim().slice(0, 800)
 
+  // ชุด 1 (4 ธ.ค. 2569): เงินรับคืนสุทธิถ้าต้องขายทรัพย์ที่หลุด และที่มาของราคาตลาด — เฉพาะรายการที่ทีมงานประเมินละเอียดแล้ว
+  // (lead จาก /assess ยังไม่มีราคาราชการที่ตรวจแล้ว) · สูตรและสมมติฐานชุดเดียวกับการ์ดขั้นที่ 4 แต่ฐานค่าโอน/ภาษีรวมราคาราชการสิ่งปลูกสร้าง
+  // ที่กรอกในแผงนายทุน ซึ่งฟอร์มประเมินไม่มีช่องนี้ (การ์ดขั้นที่ 4 ใช้ที่ดินอย่างเดียวและบอกไว้) ตัวเลขที่นี่จึงต่ำกว่าการ์ดเมื่อมีสิ่งปลูกสร้าง
+  // สมมติฐานค่าใช้จ่ายขายมาจาก form_snapshot.recovery (ค่าที่เจ้าของแก้บนหน้าประเมิน) · ตัวเลขทุกตัวเป็นค่าประมาณและบอกไว้ในข้อความ
+  const assessed = isAssessed(row)
+  const recovery = assessed && govTotal > 0 && fsv > 0 ? computeRecovery({ scenarioValue: fsv, govTotal, requestedLoan: amount, inputs: recoveryInputs(snap) }) : null
+  const evidence = assessed && market > 0 ? marketEvidence(snap, {}) : null
+  const netText = recovery ? (recovery.netRecovery > 0 ? millions(recovery.netRecovery) : '0 บาท') : ''
+  const recoveryLines = recovery ? [
+    `เงินรับคืนสุทธิถ้าต้องขาย ≈ ${netText} (หักค่าโอน ภาษี ค่าขาย${recovery.seniorClaims > 0 ? ' และภาระที่ต้องชำระก่อน' : ''} ≈ ${millions(recovery.totalCosts) || '0 บาท'})`,
+    `${recovery.assumptionLabel} · ค่าประมาณ ไม่รวมภาษีเงินได้ประจำปีของผู้ซื้อฝาก`,
+  ] : []
+  const evidenceLine = evidence ? `ที่มาราคาตลาด: ${evidence.label} · ความเชื่อมั่น${evidence.confidence} (${evidence.reason})` : ''
+  const recoveryLtvLine = recovery && amount > 0
+    ? (recovery.netRecovery > 0
+      ? `เงินรับคืนสุทธิ ≈ ${pct(amount, recovery.netRecovery)}${recovery.verdict === 'below' ? ` ⚠️ วงเงินสูงกว่าเงินรับคืนสุทธิ ${millions(amount - recovery.netRecovery) || `${Math.round(amount - recovery.netRecovery).toLocaleString('th-TH')} บาท`}` : ''}`
+      : 'เงินรับคืนสุทธิ: ค่าใช้จ่ายขายสูงกว่าราคาบังคับขาย ไม่เหลือเงินคืน')
+    : ''
+
   const block = (...lines) => { const kept = lines.flat().filter((l) => l !== false && l != null && l !== undefined && l !== ''); return kept.length ? [...kept, ''] : [] }
   const lines = [
     ...block(`${text(o.to).trim() ? `@${text(o.to).trim().replace(/^@/, '')} ` : ''}${text(o.title).trim() || 'สรุปทรัพย์เพื่อพิจารณา'}`, ticket && `เลขรับเรื่อง ${ticket}`),
@@ -192,6 +215,8 @@ export function buildInvestorSummary(row = {}, input = {}) {
       comps,
       surveyComps,
       fsv > 0 && `ราคาบังคับขาย ≈ ${millions(fsv)}`,
+      recoveryLines,
+      evidenceLine,
     ) : []),
     ...(amount > 0 ? block(
       '📝 เงื่อนไขที่ขอ',
@@ -205,6 +230,7 @@ export function buildInvestorSummary(row = {}, input = {}) {
       pct(amount, govTotal) && `ราคาราชการ ≈ ${pct(amount, govTotal)}`,
       pct(amount, market) && `ราคาตลาด ≈ ${pct(amount, market)}`,
       pct(amount, fsv) && `ราคาบังคับขาย ≈ ${pct(amount, fsv)}`,
+      recoveryLtvLine,
     ) : []),
     ...(alt > 0 ? block('วงเงินทางเลือกต่อรอง', `${millions(alt)} (${altPct}% ของราคาราชการ${buildingGov > 0 ? 'รวมสิ่งปลูกสร้าง' : ''})`) : []),
     ...(senderNote ? block('หมายเหตุจากผู้ส่ง', senderNote) : []),
