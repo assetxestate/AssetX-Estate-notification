@@ -384,7 +384,7 @@ test('research/content_plan.json: เวลา 09:00 · วันไม่ซ้
   }
   // คู่เลขคอนเทนต์ ↔ เลขไอเดียของชิ้นที่ทำแล้ว (ปฏิทินจับคู่ด้วย contentNo ก่อน ผิดคู่ = ชี้ผิดชิ้น) · ชิ้นใหม่เพิ่มคู่ที่นี่เมื่อใส่ contentNo ในแผน
   const pairs = Object.fromEntries(plan.entries.filter((r) => r.contentNo).map((r) => [r.contentNo, r.ideaId]))
-  for (const [no, ideaId] of Object.entries({ 56: 112, 57: 111, 58: 113, 59: 73, 60: 126, 61: 114 })) assert.equal(pairs[no], ideaId, `#${no} ต้องคู่กับไอเดีย ${ideaId}`)
+  for (const [no, ideaId] of Object.entries({ 56: 112, 57: 111, 58: 113, 59: 73, 60: 126, 61: 114, 62: 116, 63: 75, 64: 142 })) assert.equal(pairs[no], ideaId, `#${no} ต้องคู่กับไอเดีย ${ideaId}`)
   const numbered = plan.entries.filter((r) => r.contentNo).map((r) => r.contentNo)
   assert.equal(new Set(numbered).size, numbered.length, 'เลขคอนเทนต์ไม่ซ้ำ')
 })
