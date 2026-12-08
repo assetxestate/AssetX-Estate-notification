@@ -40,7 +40,8 @@ export function facebookCheckSummary(check = {}, { now = new Date(), post = null
       return {
         tone: 'success',
         message: `Facebook ตั้งเวลาไว้แล้ว ยังไม่ถึงเวลาเผยแพร่${when ? ` (${when})` : ''}${moved ? ' · เวลาในเว็บถูกปรับให้ตรงกับ Facebook แล้ว' : ''}`,
-        patch: local ? { ...base, scheduledAt: local, facebookScheduledAt: check.scheduledAt } : base,
+        // เวลาถูกแก้ที่ Facebook = คนตั้งเอง (manual): เหตุผล "วันว่างถัดไป" ที่จดไว้ใช้กับเวลาใหม่ไม่ได้แล้ว จึงล้างทิ้ง
+        patch: local ? { ...base, scheduledAt: local, facebookScheduledAt: check.scheduledAt, ...(moved ? { scheduleSource: 'manual', scheduleNote: '' } : {}) } : base,
       }
     }
     case 'stuck':

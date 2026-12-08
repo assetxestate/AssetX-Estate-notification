@@ -36,10 +36,13 @@ test('ยังรอเวลา: เวลาบน Facebook เป็นต�
   assert.equal(moved.patch.facebookScheduledAt, '2026-12-02T12:00:00.000Z')
   assert.equal(moved.patch.status, undefined, 'ไม่แตะสถานะและการอนุมัติ')
   assert.match(moved.message, /ปรับให้ตรงกับ Facebook/)
-  // เวลาเดิมตรงกันอยู่แล้ว = ไม่บอกว่าปรับ
+  assert.equal(moved.patch.scheduleSource, 'manual', 'เวลาถูกแก้ที่ Facebook = คนตั้งเอง')
+  assert.equal(moved.patch.scheduleNote, '', 'เหตุผลวันว่างถัดไปเดิมใช้กับเวลาใหม่ไม่ได้')
+  // เวลาเดิมตรงกันอยู่แล้ว = ไม่บอกว่าปรับ และไม่แตะที่มาของวัน
   const same = facebookCheckSummary({ state: 'scheduled', scheduledAt: '2026-12-02T03:59:00.000Z' }, { now, post })
   assert.equal(same.patch.scheduledAt, '2026-12-02T10:59')
   assert.doesNotMatch(same.message, /ปรับให้ตรง/)
+  assert.equal('scheduleSource' in same.patch, false)
   // ข้ามวันตามเวลาไทย · Facebook ไม่บอกเวลา = ไม่แตะเวลาที่จำไว้
   assert.equal(facebookCheckSummary({ state: 'scheduled', scheduledAt: '2026-12-02T18:30:00.000Z' }, { now }).patch.scheduledAt, '2026-12-03T01:30')
   assert.equal(Object.hasOwn(facebookCheckSummary({ state: 'scheduled' }, { now, post }).patch, 'scheduledAt'), false)

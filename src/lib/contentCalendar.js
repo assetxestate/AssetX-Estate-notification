@@ -106,19 +106,31 @@ export function matchPlan(entries, posts) {
   return { matched, used, live }
 }
 
-// ช่องเวลาตามแผนของโพสต์แต่ละชิ้น: รหัสโพสต์ → วันในแผน + เวลาโพสต์ของแผน (แผนไม่มีเวลา หรือโพสต์ไม่อยู่ในแผน = ไม่มีช่อง)
+// เวลาโพสต์ของแผน (HH:mm) · ไม่มีหรือผิดรูป = ''
+const planTimeOf = (plan) => (/^\d{2}:\d{2}$/.test(String(plan?.time || '')) ? plan.time : '')
+// ช่องเวลาหนึ่งช่อง: วัน + เวลาของแผน (เวลาไทย)
+const makeSlot = (date, time) => {
+  const scheduledAt = `${date}T${time}`
+  return { date, time, scheduledAt, ms: scheduledAtMs(scheduledAt), label: `${thaiDayLabel(date)} ${time} น.` }
+}
+// กุญแจวันถัดไป (บวกวันบนปฏิทิน ไม่ขึ้นกับเขตเวลา)
+const addDays = (key, n) => {
+  const [y, m, d] = key.split('-').map(Number)
+  return new Date(Date.UTC(y, m - 1, d + n)).toISOString().slice(0, 10)
+}
+
+// ช่องเวลาตามแผนของโพสต์แต่ละชิ้น: รหัสโพสต์ → วันในแผน + เวลาโพสต์ของแผน + ชนิดของแถว (แผนไม่มีเวลา หรือโพสต์ไม่อยู่ในแผน = ไม่มีช่อง)
 // เจ้าของ 1 ธ.ค. 2569: กดอนุมัติแล้วโพสต์ต้องเข้าปฏิทินเป็นชิ้นที่พร้อมโพสต์ ไม่ต้องใส่วันซ้ำ เพราะแผนบอกวันไว้แล้ว
 export function planSlotMap(plan, posts) {
   const slots = new Map()
-  const time = /^\d{2}:\d{2}$/.test(String(plan?.time || '')) ? plan.time : ''
+  const time = planTimeOf(plan)
   if (!time) return slots
   const entries = planEntries(plan)
   const { matched } = matchPlan(entries, posts)
   for (const entry of entries) {
     const post = matched.get(entry.index)
     if (!post || post.status === 'archived') continue
-    const scheduledAt = `${entry.date}T${time}`
-    slots.set(post.id, { date: entry.date, time, scheduledAt, ms: scheduledAtMs(scheduledAt), label: `${thaiDayLabel(entry.date)} ${time} น.` })
+    slots.set(post.id, { ...makeSlot(entry.date, time), kind: entry.kind })
   }
   return slots
 }
@@ -126,14 +138,89 @@ export function planSlotMap(plan, posts) {
 // ช่องตามแผนยังใช้ตั้งเวลาได้ไหม: ต้องอยู่ข้างหน้าอย่างน้อยเท่าที่ Facebook รับตั้งเวลา (10 นาที)
 export const slotUsable = (slot, now = Date.now()) => Boolean(slot) && Number.isFinite(slot.ms) && slot.ms >= Number(now) + FACEBOOK_MIN_SCHEDULE_MS
 
+// วันของร่างที่คนใส่วันไว้ก่อนอนุมัติ (itemState = draft): ใช้แค่กันวัน ไม่ใช่วันจริงของปฏิทิน
+const pendingMoment = (post) => {
+  const ms = scheduledAtMs(post.scheduledAt)
+  if (!Number.isFinite(ms)) return null
+  return { ms, key: dateKey(ms), time: timeLabel(ms) }
+}
+
+// วันที่ถูกใช้แล้ว: โพสต์อื่นที่มีวันจริง (พร้อมโพสต์ ตั้งเวลาบน Facebook หรือโพสต์แล้ว) → กุญแจวัน (เวลาไทย) → โพสต์นั้น
+// ร่างที่ยังไม่อนุมัติแต่คนใส่วันไว้แล้วก็กันวัน (ไม่งั้นชิ้นที่อนุมัติทีหลังได้วันเดียวกัน แล้วแผนหนึ่งวันหนึ่งชิ้นพัง)
+// แผนคือหนึ่งวันหนึ่งชิ้น จึงนับเป็นรายวัน ไม่ใช่รายเวลา · ร่างตัวอย่างและโพสต์ที่พักไว้ไม่นับ
+export function takenDays(posts, exceptId = null) {
+  const taken = new Map()
+  for (const post of Array.isArray(posts) ? posts : []) {
+    if (!post || isSample(post) || post.status === 'archived' || (exceptId !== null && post.id === exceptId)) continue
+    const moment = postMoment(post) || pendingMoment(post)
+    if (moment && !taken.has(moment.key)) taken.set(moment.key, post)
+  }
+  return taken
+}
+
+// วันว่างถัดไป (เจ้าของ 8 ธ.ค. 2569: ช่องตามแผนผ่านไปแล้วต้องได้วันใหม่เอง ไม่ใช่ปล่อยว่างจนต้องตั้งเวลาเองทีหลังแล้วแผนเลื่อนทั้งชุด)
+// = วันแรกตั้งแต่วันนี้ (เวลาไทย) — หรือตั้งแต่วัน from ถ้าอยู่ข้างหน้ากว่า เช่น วันในแผนที่ถูกโพสต์อื่นใช้ไป จะไม่ถอยไปก่อนวันในแผน —
+//   ที่เวลาของแผนยังอยู่ข้างหน้าอย่างน้อย 10 นาที และไม่มีโพสต์อื่นที่มีวันจริงในวันนั้น
+// แถวแผนที่ยังไม่ได้ทำไม่กันวัน (ไม่งั้นแผนที่เต็มทุกวันจะไม่มีวันว่างเลย) → ชิ้นที่ตามมาจึงเลื่อนเป็นลูกโซ่ ต้องแก้ไฟล์แผนตาม
+// คืน null เมื่อแผนไม่มีเวลา หรือหาไม่พบภายในกรอบวัน
+export function nextOpenSlot(plan, posts, now = Date.now(), exceptId = null, { horizonDays = 90, from = '' } = {}) {
+  const time = planTimeOf(plan)
+  const today = dateKey(now)
+  if (!time || !today) return null
+  const taken = takenDays(posts, exceptId)
+  let key = DATE_RE.test(String(from || '')) && from > today ? from : today
+  for (let i = 0; i < horizonDays; i += 1) {
+    const slot = makeSlot(key, time)
+    if (slotUsable(slot, now) && !taken.has(key)) return slot
+    key = addDays(key, 1)
+  }
+  return null
+}
+
 // วันที่ใส่ให้ตอนอนุมัติ: โพสต์ที่อยู่ในแผนและยังไม่มีวัน ได้วันและเวลาตามแผน
-// usable = false เมื่อช่องนั้นผ่านไปแล้วหรือใกล้เกินไป → ไม่ใส่ให้ ให้คนเลือกวันใหม่เอง
+// usable = false เมื่อช่องนั้นผ่านไปแล้ว/ใกล้เกินไป (reason.kind = 'passed') หรือวันนั้นมีโพสต์อื่นที่มีวันจริงอยู่แล้ว (reason.kind = 'taken')
+//   → fallback = วันว่างถัดไปที่เวลาของแผน (null เมื่อหาไม่พบ) ให้ผู้เรียกใส่แทน พร้อมเหตุผล (scheduleNoteFor)
 // คืน null เมื่อโพสต์มีวันอยู่แล้ว (คนเลือกเอง ระบบไม่ทับ) หรือโพสต์ไม่อยู่ในแผน
 export function approvalSchedule(post, plan, posts, now = Date.now()) {
   if (!post || cleanText(post.scheduledAt)) return null
   const slot = planSlotMap(plan, posts).get(post.id)
   if (!slot) return null
-  return { ...slot, usable: slotUsable(slot, now) }
+  const occupant = takenDays(posts, post.id).get(slot.date) || null
+  const passed = !slotUsable(slot, now)
+  if (!passed && !occupant) return { ...slot, usable: true, reason: null, fallback: null }
+  const reason = passed ? { kind: 'passed' } : { kind: 'taken', contentNo: Number.isInteger(occupant.contentNo) ? occupant.contentNo : null }
+  return { ...slot, usable: false, reason, fallback: nextOpenSlot(plan, posts, now, post.id, { from: slot.date }) }
+}
+
+// ข้อความเหตุผลที่ระบบใช้วันว่างถัดไป (เก็บไว้ที่ scheduleNote ของโพสต์ และแสดงบนการ์ด/ปุ่ม) · ช่องที่ยังใช้ได้หรือไม่มีวันว่าง = ''
+export function scheduleNoteFor(pick) {
+  if (!pick || pick.usable || !pick.fallback) return ''
+  const why = pick.reason?.kind === 'taken'
+    ? `มี${pick.reason.contentNo ? ` #${pick.reason.contentNo} ` : 'โพสต์อื่น'}อยู่แล้ว`
+    : 'ผ่านไปแล้ว'
+  return `วันในแผน (${pick.label}) ${why} · ระบบใช้วันว่างถัดไป ${pick.fallback.label}`
+}
+
+// ด่านก่อนส่งขึ้น Facebook ของโพสต์ที่อยู่ในแผน (1 ธ.ค. 2569 #56 ถูกตั้งเวลา 10:59 แทนเวลาของแผนโดยไม่มีใครทัก — ห้ามเอาออก แม้ตอนระบบส่งเองหลังอนุมัติ)
+// คืน null = ส่งได้โดยไม่ต้องถาม (ไม่อยู่ในแผน หรือเวลาตรงกับแผน) · ไม่งั้นบอกว่าต้องถามเรื่องอะไร:
+//   mismatch       = มีวันแต่ไม่ตรงกับแผน และไม่ใช่วันที่ระบบเลือก
+//   fallback       = วันที่ระบบเลือกเป็นวันว่างถัดไปแทนช่องตามแผน (scheduleSource = 'next-open') — ยืนยันวันที่ไม่ตรงแผนก่อนส่ง
+//   noDate         = ไม่มีวันทั้งที่ช่องตามแผนยังใช้ได้ (กดส่ง = โพสต์ทันที)
+//   noDateFallback = ไม่มีวัน ช่องตามแผนผ่านไปแล้ว แต่มีวันว่างถัดไปให้ใช้ (กดส่ง = โพสต์ทันที)
+//   noDateNoSlot   = ไม่มีวัน ช่องตามแผนผ่านไปแล้ว และไม่พบวันว่างในกรอบ 90 วัน (กดส่ง = โพสต์ทันที · ต้องใส่วันเอง) — ไม่มีวัน = ต้องถามเสมอ ไม่คืน null
+export function sendGuard(post, plan, posts, now = Date.now()) {
+  if (!post) return null
+  const slot = planSlotMap(plan, posts).get(post.id)
+  if (!slot) return null
+  const chosen = cleanText(post.scheduledAt).slice(0, 16)
+  if (chosen) {
+    if (chosen === slot.scheduledAt) return null
+    if (post.scheduleSource === 'next-open') return { kind: 'fallback', slot, chosen }
+    return { kind: 'mismatch', slot, chosen }
+  }
+  if (slotUsable(slot, now)) return { kind: 'noDate', slot }
+  const fallback = nextOpenSlot(plan, posts, now, post.id, { from: slot.date })
+  return fallback ? { kind: 'noDateFallback', slot, fallback } : { kind: 'noDateNoSlot', slot }
 }
 
 // ภาพของโพสต์: ผูกด้วย mediaAssetId ก่อน ไม่มีจึงดูภาพที่อ้างถึงโพสต์นี้ — กติกาเดียวกับ findMediaForPost ของหน้า /marketing

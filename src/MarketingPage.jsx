@@ -34,7 +34,7 @@ import { assignSeries, findSeries, repeatedEpisode, seriesEpisodes, seriesList }
 import { brandList, brandProfile, brandWarnings, cleanBrandId, effectiveBrand, saveBrandSettings } from './lib/marketingBrands.js'
 import { approveContent, attachBrief, checkGate, gatePayload, getProofFlags, storeReviewer, storedReviewer } from './lib/marketingProofApi.js'
 import ContentCalendar from './components/ContentCalendar.jsx'
-import { approvalSchedule, planSlotMap, slotUsable } from './lib/contentCalendar.js'
+import { approvalSchedule, planSlotMap, scheduleNoteFor, sendGuard } from './lib/contentCalendar.js'
 import contentPlan from '../research/content_plan.json'
 
 const STORAGE_KEY = 'assetx_marketing_workspace_v5'
@@ -1154,7 +1154,12 @@ export default function MarketingPage({ onBack }) {
   const [referenceLoading, setReferenceLoading] = useState(false)
   const [toast, setToast] = useState(null)
   const [facebookConnection, setFacebookConnection] = useState({ loading: true, connected: false })
-  const [facebookPublishingId, setFacebookPublishingId] = useState(null)
+  // ฟังก์ชัน async (ส่งเองหลังอนุมัติ) อ่านสถานะการเชื่อมต่อล่าสุดจาก ref ไม่ติดค่าเก่าของ closure ตอนกดปุ่ม
+  const facebookConnectionRef = useRef(facebookConnection)
+  facebookConnectionRef.current = facebookConnection
+  // โพสต์ที่กำลังส่งขึ้น Facebook: หลายชิ้นพร้อมกันได้ (ระบบส่งเองหลังอนุมัติชิ้นหนึ่ง ขณะคนกดส่งอีกชิ้น) · ref กันส่งชิ้นเดิมซ้ำระหว่างรอผล · state ไว้ปิดปุ่ม
+  const publishingIdsRef = useRef(new Set())
+  const [facebookPublishingIds, setFacebookPublishingIds] = useState([])
   const [facebookCheckingId, setFacebookCheckingId] = useState(null)
   const [artworkBrief, setArtworkBrief] = useState(null)
   // หน้าทำวิดีโอ: เลขคอนเทนต์ที่เปิดอยู่ (สถานะหน้าจอ · ที่อยู่ ?video=<เลข> ทำให้รีเฟรชแล้วกลับมาที่เดิม) — ข้อมูลอยู่ที่ post.contentPack ของโพสต์นั้น
@@ -1192,8 +1197,8 @@ export default function MarketingPage({ onBack }) {
     }), [allDrafts])
   const approvedDrafts = allDrafts.filter((post) => post.status === 'approved' || post.status === 'scheduled' || post.status === 'posted')
   // วันและเวลาตามแผนของแต่ละโพสต์ (research/content_plan.json) — ใช้ตอนอนุมัติ คำใบ้บนการ์ดร่าง และปุ่ม "ใช้วันตามแผน" ในแท็บ โพสต์
-  const planSlots = useMemo(() => planSlotMap(contentPlan, workspace.posts), [workspace.posts])
-  const planSlotOf = (post) => planSlots.get(post?.id) || null
+  // ช่องตามแผน + วันว่างถัดไปของโพสต์ที่ยังไม่มีวัน (ใช้ทั้งการ์ดร่างและแถวในแท็บ โพสต์) · อ่านจากเวิร์กสเปซฉบับล่าสุดเสมอ
+  const planPickOf = (post, now = Date.now()) => approvalSchedule(post, contentPlan, workspaceRef.current.posts, now)
   const queueGroups = organizeMarketingQueue(approvedDrafts)
   const selectedDraft = allDrafts.find((post) => post.id === selectedId) || allDrafts[0]
   const dashboardCounts = {
@@ -1525,8 +1530,9 @@ export default function MarketingPage({ onBack }) {
     return true
   }
 
+  // คืน patch ที่บันทึกจริง (อนุมัติไม่ผ่านด่านคำของแบรนด์ → patch กลายเป็น needs_edit) · ไม่ได้บันทึก = null — ผู้เรียกที่ทำงานต่อ (ส่ง Facebook เองหลังอนุมัติ) ต้องดูค่านี้
   const updatePost = (id, patch, message) => {
-    if (blockedWhileLoading()) return
+    if (blockedWhileLoading()) return null
     // ใช้เวิร์กสเปซล่าสุด: ถูกเรียกหลังรอเครือข่ายได้ (เช่น หลังส่ง Facebook) ต้องไม่ทับงานที่เกิดระหว่างรอ
     const latest = workspaceRef.current
     if (String(id).startsWith('sample-')) {
@@ -1538,7 +1544,7 @@ export default function MarketingPage({ onBack }) {
     if (!current) {
       // คอนเทนต์นี้ถูกลบไประหว่างรอ (เช่น ระหว่างส่ง Facebook) — ไม่ตรวจ ไม่บันทึก แจ้งตามจริง
       if (message) notify(`${message} · แต่คอนเทนต์นี้ถูกลบจากหน้านี้ไปแล้ว`, 'warn')
-      return
+      return null
     }
     if (Object.hasOwn(patch, 'caption') || Object.hasOwn(patch, 'channel') || Object.hasOwn(patch, 'title')) {
       const review = reviewAssetxContent({ ...current, ...patch })
@@ -1564,10 +1570,11 @@ export default function MarketingPage({ onBack }) {
       // message === '' = ผู้เรียกตั้งใจไม่ให้มีข้อความ (เช่น อนุมัติไม่ผ่านเกณฑ์ ต้องเห็นเหตุผลที่เพิ่งแจ้ง) — ไม่ทับด้วยข้อความอื่น
       const text = message === undefined ? 'สร้างร่างของเราจากตัวอย่างแล้ว' : message
       if (text) notify(withContentNo(contentNoOf(next, post.id), text))
-      return
+      return patch
     }
     save((ws) => ({ ...ws, posts: (ws.posts || []).map((post) => post.id === id ? { ...post, ...patch } : post) }))
     if (message) notify(withContentNo(current.contentNo, message))
+    return patch
   }
 
   // คะแนนต้นฉบับ/บรรณาธิการของร่าง เทียบกับโพสต์อื่นของเรา (ไม่รวมตัวเองและร่างตัวอย่าง) — คำนวณในหน้าเว็บจากผลด่านของเซิร์ฟเวอร์
@@ -1592,20 +1599,55 @@ export default function MarketingPage({ onBack }) {
   }
 
   // ผลของการอนุมัติต่อวันโพสต์ (เจ้าของ 1 ธ.ค. 2569: อนุมัติแล้วโพสต์ต้องเข้าปฏิทินเป็นชิ้นที่พร้อมโพสต์ ไม่ต้องใส่วันซ้ำ)
-  // มีวันที่คนเลือกไว้ = ใช้วันนั้น · ไม่มีวันแต่อยู่ในแผน = ใช้วันและเวลาตามแผน (เฉพาะช่องที่ยังไม่ผ่าน) · นอกแผน = ไปตั้งเวลาเอง
-  // วันในเว็บยังไม่ใช่การตั้งเวลาบน Facebook — การส่งขึ้นเพจยังเป็นปุ่มของคนในแท็บ โพสต์ เหมือนเดิม
+  // มีวันที่คนเลือกไว้ = ใช้วันนั้น · ไม่มีวันแต่อยู่ในแผน = ใช้วันและเวลาตามแผน · ช่องตามแผนผ่านไปแล้วหรือมีโพสต์อื่นแล้ว = วันว่างถัดไปที่เวลาของแผน
+  //   พร้อมจดเหตุผลไว้ที่ scheduleNote (เจ้าของ 8 ธ.ค. 2569: ชิ้นของ 2–7 ธ.ค. เลื่อนทั้งชุดเพราะอนุมัติแล้ววันว่าง ต้องตั้งเวลาเองทีหลัง) · นอกแผน = ไปตั้งเวลาเอง
+  // auto = ส่งตั้งเวลาขึ้น Facebook ให้เองหลังอนุมัติ (autoScheduleAfterApproval) เฉพาะชิ้นในแผนที่ไม่ใช่วิดีโอและไม่มีคลิป — คลิปส่งเป็น Reel จากหน้าทำวิดีโอ
   const approvalOutcome = (post) => {
-    if (post.scheduledAt) return { status: 'scheduled', patch: {}, message: 'อนุมัติแล้ว · ตั้งเวลาตามวันที่กำหนด' }
-    const slot = approvalSchedule(post, contentPlan, workspaceRef.current.posts)
-    if (slot?.usable) return { status: 'scheduled', patch: { scheduledAt: slot.scheduledAt }, message: `อนุมัติแล้ว · ลงปฏิทิน ${slot.label} ตามแผน · ยังต้องกด ตั้งเวลา Facebook ในแท็บ โพสต์` }
-    if (slot) return { status: 'approved', patch: {}, message: `อนุมัติแล้ว · วันในแผน (${slot.label}) ผ่านไปแล้ว ไปเลือกวันใหม่ในแท็บ โพสต์` }
-    return { status: 'approved', patch: {}, message: 'อนุมัติแล้ว · ไปตั้งเวลาในแท็บ โพสต์' }
+    const posts = workspaceRef.current.posts
+    const slot = planSlotMap(contentPlan, posts).get(post.id) || null
+    const auto = Boolean(slot) && slot.kind !== 'video' && !post.clip?.path
+    if (post.scheduledAt) return { status: 'scheduled', patch: {}, message: 'อนุมัติแล้ว · ตั้งเวลาตามวันที่กำหนด', auto, slot }
+    const pick = approvalSchedule(post, contentPlan, posts)
+    if (pick?.usable) return { status: 'scheduled', patch: { scheduledAt: pick.scheduledAt, scheduleSource: 'plan', scheduleNote: '' }, message: `อนุมัติแล้ว · ลงปฏิทิน ${pick.label} ตามแผน`, auto, slot }
+    if (pick?.fallback) {
+      const note = scheduleNoteFor(pick)
+      return { status: 'scheduled', patch: { scheduledAt: pick.fallback.scheduledAt, scheduleSource: 'next-open', scheduleNote: note }, message: `อนุมัติแล้ว · ${note}`, auto, slot }
+    }
+    if (pick) return { status: 'approved', patch: {}, message: `อนุมัติแล้ว · วันในแผน (${pick.label}) ผ่านไปแล้ว และไม่พบวันว่างใน 90 วัน ไปเลือกวันในแท็บ โพสต์`, auto: false, slot }
+    return { status: 'approved', patch: {}, message: 'อนุมัติแล้ว · ไปตั้งเวลาในแท็บ โพสต์', auto: false, slot: null }
+  }
+
+  // ข้อความแจ้งหลังอนุมัติ: ชิ้นที่ระบบไม่ส่งขึ้น Facebook ให้เองต้องบอกว่าทำอะไรต่อ
+  const approvalMessage = (outcome) => {
+    if (outcome.auto || outcome.status !== 'scheduled') return outcome.message
+    if (outcome.slot) return `${outcome.message} · คลิปส่งเป็น Reel จากหน้าทำวิดีโอ`
+    return `${outcome.message} · ยังต้องกด ตั้งเวลา Facebook ในแท็บ โพสต์`
+  }
+
+  // ส่งตั้งเวลาขึ้น Facebook เองหลังอนุมัติ (เจ้าของสั่ง 8 ธ.ค. 2569 — ก่อนหน้านี้ต้องกดเองต่อชิ้น แล้วพลาดจนแผนเลื่อนทั้งชุด)
+  // ทำเฉพาะ outcome.auto และเมื่อการอนุมัติบันทึกจริงเป็น scheduled · เส้นทางเดียวกับปุ่ม ตั้งเวลา Facebook: publishToFacebook ยังถามก่อน
+  // เมื่อวันไม่ตรงกับแผน (รวมวันว่างถัดไป) และยังตรวจรูป/การเชื่อมต่อเหมือนกดเอง · ยังไม่เชื่อม Facebook = บอก แล้วให้กดเองทีหลัง
+  const autoScheduleAfterApproval = async (postId, outcome, applied) => {
+    if (!outcome.auto || applied?.status !== 'scheduled') return
+    const approvedPost = draftsOf(workspaceRef.current).find((item) => item.id === postId)
+    if (!approvedPost || !/facebook/i.test(String(approvedPost.channel || ''))) return
+    if (!facebookConnectionRef.current.connected) {
+      notify(withContentNo(approvedPost.contentNo, `${outcome.message} · ยังไม่เชื่อม Facebook จึงยังไม่ได้ตั้งเวลา เชื่อมแล้วกดส่งเองในแท็บ โพสต์`), 'warn')
+      return
+    }
+    // วันที่คนใส่ไว้เองผ่านไปแล้วหรือใกล้เกิน 10 นาที: ระบบไม่ถาม "โพสต์ทันที" แทนคน ให้แก้เวลาแล้วกดส่งเอง (วันจากแผน/วันว่างถัดไปอยู่ข้างหน้าเสมอ ไม่เข้าเงื่อนไขนี้)
+    if (facebookScheduleTooSoon(approvedPost)) {
+      notify(withContentNo(approvedPost.contentNo, `${outcome.message} · เวลาที่ตั้งไว้ผ่านไปแล้วหรือใกล้เกิน 10 นาที จึงไม่ได้ส่งให้เอง แก้เวลาแล้วกดส่งในแท็บ โพสต์`), 'warn')
+      return
+    }
+    await publishToFacebook(approvedPost)
   }
 
   // อนุมัติแบบเดิม (ธงตรวจหลักฐานปิด)
-  const approveDraft = (post, media) => {
+  const approveDraft = async (post, media) => {
     const outcome = approvalOutcome(post)
-    updatePost(post.id, { status: outcome.status, ...outcome.patch, reviewStatus: 'passed', mediaAssetId: media?.id || post.mediaAssetId || null }, outcome.message)
+    const applied = updatePost(post.id, { status: outcome.status, ...outcome.patch, reviewStatus: 'passed', mediaAssetId: media?.id || post.mediaAssetId || null }, approvalMessage(outcome))
+    await autoScheduleAfterApproval(post.id, outcome, applied)
   }
 
   // อนุมัติผ่านเซิร์ฟเวอร์ (ธงเปิด): เซิร์ฟเวอร์ตรวจด่านเองและเก็บบันทึก ผู้ตรวจ · เวลา · แฮชของเนื้อหา
@@ -1635,13 +1677,15 @@ export default function MarketingPage({ onBack }) {
       setProofGates((all) => ({ ...all, [post.id]: { gate: data.gate, proof: all[post.id]?.proof || null, assessment: all[post.id]?.assessment || null, review: data.review } }))
       // ใช้ฉบับล่าสุด: วันโพสต์อาจถูกใส่ระหว่างรอเซิร์ฟเวอร์ (วันไม่อยู่ในแฮชของการอนุมัติ)
       const outcome = approvalOutcome(latest)
-      updatePost(post.id, {
+      const applied = updatePost(post.id, {
         status: outcome.status,
         ...outcome.patch,
         reviewStatus: 'passed',
         mediaAssetId: mediaAssetId || null,
         approval: { reviewId: data.review.id, reviewer: data.review.reviewer, at: data.review.created_at },
-      }, outcome.message)
+      }, approvalMessage(outcome))
+      // ส่งขึ้น Facebook ด้วยชุดข้อมูลเดียวกับที่เพิ่งอนุมัติ — เซิร์ฟเวอร์เทียบกับบันทึกการอนุมัติซ้ำ (assertApprovedForPublish)
+      await autoScheduleAfterApproval(post.id, outcome, applied)
     } catch (error) {
       const message = errorMessage(error, 'อนุมัติไม่สำเร็จ ลองใหม่อีกครั้ง')
       setProofGates((all) => ({ ...all, [post.id]: error.gate ? { gate: error.gate, proof: error.proof || null, assessment: assessDraft(post, error.gate, error.proof) } : { error: message } }))
@@ -1732,8 +1776,13 @@ export default function MarketingPage({ onBack }) {
 
   const publishToFacebook = async (post) => {
     if (blockedWhileLoading()) return
-    if (!facebookConnection.connected) {
+    if (!facebookConnectionRef.current.connected) {
       notify('ยังไม่เชื่อม Facebook', 'error')
+      return
+    }
+    // กำลังส่งชิ้นนี้อยู่ (เช่น ระบบส่งเองหลังอนุมัติ แล้วคนกดส่งซ้ำในแท็บ โพสต์ ก่อนผลกลับ) → ไม่ส่งซ้ำ ไม่งั้นได้สองโพสต์บนเพจ
+    if (publishingIdsRef.current.has(post.id)) {
+      notify(withContentNo(post.contentNo, 'กำลังส่งโพสต์นี้ขึ้น Facebook อยู่ · รอผลก่อน ไม่ส่งซ้ำ'), 'warn')
       return
     }
     // เวลาที่ตั้งไว้ผ่านไปแล้ว/ใกล้เกิน 10 นาที → Facebook ไม่รับตั้งเวลา · ถามก่อนว่าจะโพสต์ทันทีไหม (10 พ.ย. 2569 #32 กดส่งแล้วไม่มีโพสต์)
@@ -1749,14 +1798,15 @@ export default function MarketingPage({ onBack }) {
       }
       target = publishNowPost(post)
     } else {
-      // เวลาที่จะส่งไม่ตรงกับแผนคอนเทนต์ → ให้คนยืนยันก่อนส่งขึ้นเพจ
-      // (1 ธ.ค. 2569 #56: ช่องเวลาเป็น 10:59 แทน 19:00 ของแผน แล้วถูกส่งขึ้น Facebook โดยไม่มีใครทัก)
-      const slot = planSlotOf(post)
-      const chosen = String(post.scheduledAt || '').slice(0, 16)
-      const question = !slot ? ''
-        : chosen && chosen !== slot.scheduledAt ? `เวลาที่ตั้งไว้คือ ${thaiDateTime(post.scheduledAt)} ไม่ตรงกับแผน (${slot.label})\n\nกด "ตกลง" = ส่งตามเวลาที่ตั้งไว้\nกด "ยกเลิก" = ยังไม่ส่ง แล้วแก้เวลาในช่องวันเวลาของแถวนี้`
-          : !chosen && slotUsable(slot) ? `ชิ้นนี้อยู่ในแผนของ ${slot.label} แต่ยังไม่ได้ใส่วัน\n\nกด "ตกลง" = โพสต์ขึ้นหน้าเพจทันทีตอนนี้\nกด "ยกเลิก" = ยังไม่ส่ง แล้วกด ใช้วันตามแผน ก่อน`
-            : ''
+      // เวลาที่จะส่งไม่ตรงกับแผนคอนเทนต์ หรือชิ้นในแผนยังไม่มีวัน → ให้คนยืนยันก่อนส่งขึ้นเพจ (เงื่อนไขอยู่ใน sendGuard)
+      // (1 ธ.ค. 2569 #56: ช่องเวลาเป็น 10:59 แทน 19:00 ของแผน แล้วถูกส่งขึ้น Facebook โดยไม่มีใครทัก) — ห้ามเอาออก แม้ตอนระบบส่งเองหลังอนุมัติ
+      const guard = sendGuard(post, contentPlan, workspaceRef.current.posts)
+      const question = !guard ? ''
+        : guard.kind === 'mismatch' ? `เวลาที่ตั้งไว้คือ ${thaiDateTime(post.scheduledAt)} ไม่ตรงกับแผน (${guard.slot.label})\n\nกด "ตกลง" = ส่งตามเวลาที่ตั้งไว้\nกด "ยกเลิก" = ยังไม่ส่ง แล้วแก้เวลาในช่องวันเวลาของแถวนี้`
+          : guard.kind === 'fallback' ? `${post.scheduleNote || `วันในแผน (${guard.slot.label}) ใช้ไม่ได้แล้ว`}\nจะตั้งเวลา Facebook เป็น ${thaiDateTime(post.scheduledAt)}\n\nกด "ตกลง" = ตั้งเวลาตามนี้\nกด "ยกเลิก" = ยังไม่ส่ง วันยังอยู่ในปฏิทิน แก้ได้ในช่องวันเวลาของแถวนี้ในแท็บ โพสต์`
+            : guard.kind === 'noDate' ? `ชิ้นนี้อยู่ในแผนของ ${guard.slot.label} แต่ยังไม่ได้ใส่วัน\n\nกด "ตกลง" = โพสต์ขึ้นหน้าเพจทันทีตอนนี้\nกด "ยกเลิก" = ยังไม่ส่ง แล้วกด ใช้วันตามแผน ก่อน`
+              : guard.kind === 'noDateFallback' ? `ชิ้นนี้อยู่ในแผนของ ${guard.slot.label} ซึ่งผ่านไปแล้ว และยังไม่ได้ใส่วัน\n\nกด "ตกลง" = โพสต์ขึ้นหน้าเพจทันทีตอนนี้\nกด "ยกเลิก" = ยังไม่ส่ง แล้วกด ใช้วันว่างถัดไป (${guard.fallback.label}) ก่อน`
+                : `ชิ้นนี้อยู่ในแผนของ ${guard.slot.label} ซึ่งผ่านไปแล้ว ยังไม่ได้ใส่วัน และไม่พบวันว่างใน 90 วันข้างหน้า\n\nกด "ตกลง" = โพสต์ขึ้นหน้าเพจทันทีตอนนี้\nกด "ยกเลิก" = ยังไม่ส่ง แล้วใส่วันในช่องวันเวลาของแถวนี้ก่อน`
       if (question && !window.confirm(withContentNo(post.contentNo, question))) {
         notify(withContentNo(post.contentNo, 'ยังไม่ได้ส่งขึ้น Facebook · ตรวจวันและเวลาของแถวนี้ก่อน'), 'warn')
         return
@@ -1768,7 +1818,8 @@ export default function MarketingPage({ onBack }) {
       notify(withContentNo(post.contentNo, 'รูปของโพสต์นี้ยังโหลดไม่เสร็จ รอสักครู่แล้วกดอีกครั้ง'), 'warn')
       return
     }
-    setFacebookPublishingId(post.id)
+    publishingIdsRef.current.add(post.id)
+    setFacebookPublishingIds([...publishingIdsRef.current])
     try {
       const response = await fetch('/api/marketing-facebook', {
         method: 'POST',
@@ -1807,7 +1858,7 @@ export default function MarketingPage({ onBack }) {
       }
       updatePost(post.id, {
         status: data.scheduled ? 'scheduled' : 'posted',
-        ...(target !== post ? { scheduledAt: '' } : {}),
+        ...(target !== post ? { scheduledAt: '', scheduleSource: '', scheduleNote: '' } : {}),
         postedAt: data.scheduled ? '' : new Date().toISOString(),
         facebookPostId: data.facebookPostId,
         facebookMediaType: data.mediaType,
@@ -1819,7 +1870,8 @@ export default function MarketingPage({ onBack }) {
       updatePost(post.id, { publishError: message }, '')
       notify(withContentNo(post.contentNo, message), 'error')
     } finally {
-      setFacebookPublishingId(null)
+      publishingIdsRef.current.delete(post.id)
+      setFacebookPublishingIds([...publishingIdsRef.current])
     }
   }
 
@@ -2812,7 +2864,7 @@ export default function MarketingPage({ onBack }) {
             onSelect={setSelectedId}
             onUpdate={updatePost}
             onApprove={approveDraft}
-            planSlotOf={planSlotOf}
+            planPickOf={planPickOf}
             onCopy={copyText}
             onGenerateImage={(post) => { if (!blockedWhileLoading()) setArtworkBrief(post) }}
             onUploadArtwork={uploadArtwork}
@@ -2855,11 +2907,11 @@ export default function MarketingPage({ onBack }) {
             posts={approvedDrafts}
             mediaAssets={workspace.mediaAssets || []}
             facebookConnection={facebookConnection}
-            publishingId={facebookPublishingId}
+            publishingIds={facebookPublishingIds}
             checkingId={facebookCheckingId}
             onCreate={() => goTo('ideas')}
             onUpdate={updatePost}
-            planSlotOf={planSlotOf}
+            planPickOf={planPickOf}
             onPublishFacebook={publishToFacebook}
             onCheckFacebook={checkFacebookPost}
             onResendFacebook={resendFacebookPost}
@@ -3519,7 +3571,7 @@ function ApprovalsView({
   onSelect,
   onUpdate,
   onApprove,
-  planSlotOf = () => null,
+  planPickOf = () => null,
   onCopy,
   onGenerateImage,
   onUploadArtwork,
@@ -3560,7 +3612,7 @@ function ApprovalsView({
         <div className="mx-approval-feed">
           {drafts.map((post) => {
             const postMedia = findMediaForPost(mediaAssets, post)
-            const planSlot = planSlotOf(post)
+            const planPick = planPickOf(post)
             const postPosterPrompt = buildSocialPosterPrompt({
               title: post.title,
               imagePrompt: post.imagePrompt,
@@ -3710,12 +3762,16 @@ function ApprovalsView({
                       <input
                         type="datetime-local"
                         value={scheduleInputValue(post.scheduledAt)}
-                        onChange={(event) => onUpdate(post.id, { scheduledAt: event.target.value }, event.target.value ? 'บันทึกวันโพสต์แล้ว สถานะจะเปลี่ยนเมื่ออนุมัติ' : 'ล้างวันโพสต์แล้ว')}
+                        onChange={(event) => onUpdate(post.id, { scheduledAt: event.target.value, scheduleSource: event.target.value ? 'manual' : '', scheduleNote: '' }, event.target.value ? 'บันทึกวันโพสต์แล้ว สถานะจะเปลี่ยนเมื่ออนุมัติ' : 'ล้างวันโพสต์แล้ว')}
                       />
                     </label>
                     {post.scheduledAt && <span>จะโพสต์ {thaiDateTime(post.scheduledAt)}</span>}
-                    {!post.scheduledAt && planSlot && (
-                      <span>{slotUsable(planSlot) ? `ไม่ใส่ = ใช้วันตามแผน ${planSlot.label} เมื่ออนุมัติ` : `วันในแผน (${planSlot.label}) ผ่านไปแล้ว ใส่วันใหม่`}</span>
+                    {!post.scheduledAt && planPick && (
+                      <span>{planPick.usable
+                        ? `ไม่ใส่ = ใช้วันตามแผน ${planPick.label} เมื่ออนุมัติ${planPick.kind === 'video' || post.clip?.path ? ' (คลิปส่งเป็น Reel จากหน้าทำวิดีโอ)' : /facebook/i.test(String(post.channel || '')) ? ' แล้วตั้งเวลา Facebook ให้เอง' : ''}`
+                        : planPick.fallback
+                          ? `${scheduleNoteFor(planPick)} เมื่ออนุมัติ${planPick.kind === 'video' || post.clip?.path ? ' (คลิปส่งเป็น Reel จากหน้าทำวิดีโอ)' : /facebook/i.test(String(post.channel || '')) ? ' (ถามก่อนตั้งเวลา Facebook)' : ''}`
+                          : `วันในแผน (${planPick.label}) ผ่านไปแล้วและไม่พบวันว่าง ใส่วันใหม่`}</span>
                     )}
                     {postMedia && <span>{postMedia.width} × {postMedia.height} px</span>}
                   </div>
@@ -3803,7 +3859,7 @@ function ChannelsView({ posts, facebookConnection, onCreate, onQueue }) {
   )
 }
 
-function QueueView({ posts, mediaAssets = [], facebookConnection, publishingId, checkingId = null, onCreate, onUpdate, planSlotOf = () => null, onPublishFacebook, onCheckFacebook, onResendFacebook, onReturnToEdit, onRecordManual, onCopy, focusNo, loading = false }) {
+function QueueView({ posts, mediaAssets = [], facebookConnection, publishingIds = [], checkingId = null, onCreate, onUpdate, planPickOf = () => null, onPublishFacebook, onCheckFacebook, onResendFacebook, onReturnToEdit, onRecordManual, onCopy, focusNo, loading = false }) {
   const [queueFilter, setQueueFilter] = useState('action')
   const [now, setNow] = useState(() => new Date())
   useEffect(() => {
@@ -3861,15 +3917,17 @@ function QueueView({ posts, mediaAssets = [], facebookConnection, publishingId, 
         {visibleItems.length === 0 && <div className="mx-empty">ไม่มีโพสต์ในสถานะนี้</div>}
         {visibleItems.map(({ post, queueState }) => {
           const isFacebook = /facebook/i.test(String(post.channel || ''))
-          const isPublishing = String(publishingId) === String(post.id)
+          const isPublishing = publishingIds.some((id) => String(id) === String(post.id))
           const isScheduledOnFacebook = Boolean(post.facebookPostId) && post.status === 'scheduled'
           const isPosted = post.status === 'posted'
           const isDelivered = isPosted || isScheduledOnFacebook
           const scheduleTooSoon = isFacebook && facebookScheduleTooSoon(post, now)
           const postMedia = findMediaForPost(mediaAssets, post)
-          // อนุมัติไว้โดยยังไม่มีวัน แต่อยู่ในแผน → ปุ่มเดียวใส่วันและเวลาตามแผน (ช่องที่ผ่านไปแล้วไม่เสนอ)
-          const planSlot = !post.scheduledAt && !isDelivered ? planSlotOf(post) : null
-          const planSlotOpen = slotUsable(planSlot, now.getTime())
+          // อนุมัติไว้โดยยังไม่มีวัน แต่อยู่ในแผน → ปุ่มเดียวใส่วันและเวลาตามแผน · ช่องที่ผ่านไปแล้วหรือมีโพสต์อื่นแล้ว → ปุ่มใส่วันว่างถัดไป (เจ้าของ 8 ธ.ค. 2569)
+          const planPick = !post.scheduledAt && !isDelivered ? planPickOf(post, now.getTime()) : null
+          const planSlotOpen = Boolean(planPick?.usable)
+          const nextOpen = planPick && !planPick.usable ? planPick.fallback : null
+          const nextOpenNote = scheduleNoteFor(planPick)
           return (
             <article className={`mx-row-card mx-publish-row ${isFocused(post, focusNo) ? 'mx-focus' : ''}`} data-content-no={post.contentNo || undefined} key={post.id}>
               {postMedia && <ArtworkPreview className="mx-row-thumb" src={postMedia.dataUrl} alt={post.title} />}
@@ -3878,6 +3936,8 @@ function QueueView({ posts, mediaAssets = [], facebookConnection, publishingId, 
                 <span>{channelLabel(post.channel)} · {displaySource(post.source)}{isPosted ? (post.postedAt ? ` · โพสต์แล้ว ${thaiDateTime(post.postedAt)}` : '') : (post.scheduledAt ? ` · กำหนด ${thaiDateTime(post.scheduledAt)}` : '')}</span>
                 <span className={`mx-queue-state ${queueState}`}>{queueState === 'platformScheduled' && post.scheduledAt && new Date(post.scheduledAt) <= now ? 'ถึงเวลาแล้ว · ตรวจผลจริงบน Facebook' : queueStateLabels[queueState]}</span>
                 {post.publishError && <span className="mx-publish-error">{String(post.publishError).split(' — Facebook (')[0]}</span>}
+                {/* เหตุผลวันว่างถัดไปแสดงเฉพาะเมื่อวันนั้นยังอยู่ (วันถูกล้างหรือเปลี่ยนที่ Facebook = เหตุผลเดิมใช้ไม่ได้แล้ว) */}
+                {post.scheduleNote && post.scheduleSource === 'next-open' && post.scheduledAt && !isPosted && <span>{post.scheduleNote}</span>}
               </div>
               <div className="mx-row-actions">
                 <input
@@ -3885,15 +3945,23 @@ function QueueView({ posts, mediaAssets = [], facebookConnection, publishingId, 
                   value={scheduleInputValue(post.scheduledAt)}
                   disabled={isDelivered || isPublishing || loading}
                   aria-label={`วันและเวลาโพสต์ ${titleWithNo(post)}`}
-                  onChange={(event) => onUpdate(post.id, { scheduledAt: event.target.value, status: event.target.value ? 'scheduled' : 'approved', publishError: '' }, event.target.value ? 'ตั้งวันโพสต์แล้ว' : 'ล้างวันโพสต์แล้ว')}
+                  onChange={(event) => onUpdate(post.id, { scheduledAt: event.target.value, scheduleSource: event.target.value ? 'manual' : '', scheduleNote: '', status: event.target.value ? 'scheduled' : 'approved', publishError: '' }, event.target.value ? 'ตั้งวันโพสต์แล้ว' : 'ล้างวันโพสต์แล้ว')}
                 />
                 {planSlotOpen && (
                   <button
                     className="mx-secondary"
                     disabled={isPublishing || loading}
                     title="ใส่วันและเวลาตามแผนคอนเทนต์ให้โพสต์นี้ (ยังไม่ส่งขึ้น Facebook)"
-                    onClick={() => onUpdate(post.id, { scheduledAt: planSlot.scheduledAt, status: 'scheduled', publishError: '' }, `ตั้งวันโพสต์ตามแผนแล้ว · ${planSlot.label}`)}
-                  >ใช้วันตามแผน · {planSlot.label}</button>
+                    onClick={() => onUpdate(post.id, { scheduledAt: planPick.scheduledAt, scheduleSource: 'plan', scheduleNote: '', status: 'scheduled', publishError: '' }, `ตั้งวันโพสต์ตามแผนแล้ว · ${planPick.label}`)}
+                  >ใช้วันตามแผน · {planPick.label}</button>
+                )}
+                {nextOpen && (
+                  <button
+                    className="mx-secondary"
+                    disabled={isPublishing || loading}
+                    title={`${nextOpenNote} (ยังไม่ส่งขึ้น Facebook · กดส่งแล้วจะถามยืนยันวันนี้ก่อน)`}
+                    onClick={() => onUpdate(post.id, { scheduledAt: nextOpen.scheduledAt, scheduleSource: 'next-open', scheduleNote: nextOpenNote, status: 'scheduled', publishError: '' }, nextOpenNote)}
+                  >ใช้วันว่างถัดไป · {nextOpen.label}</button>
                 )}
                 {isFacebook && (
                   <button

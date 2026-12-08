@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
-import { approvalSchedule, buildCalendar, dateKey, itemState, matchPlan, mediaIdFor, planEntries, planSlotMap, postMoment, slotUsable, thaiDayLabel, KIND_LABELS, STATE_LABELS, STATE_ORDER } from './contentCalendar.js'
+import { approvalSchedule, buildCalendar, dateKey, itemState, matchPlan, mediaIdFor, nextOpenSlot, planEntries, planSlotMap, postMoment, scheduleNoteFor, sendGuard, slotUsable, takenDays, thaiDayLabel, KIND_LABELS, STATE_LABELS, STATE_ORDER } from './contentCalendar.js'
 
 const PLAN = {
   time: '19:00',
@@ -253,21 +253,138 @@ test('อนุมัติแล้วเข้าปฏิทินตาม�
   assert.equal(sent.summary.ready, 0)
 })
 
-test('research/content_plan.json: ครบทุกวันของเดือนที่วางแผน · วันไม่ซ้ำ · ชนิดถูก · ไม่มีอัตรา เงิน เบอร์ หรือคำเร่ง', () => {
+test('วันว่างถัดไป: วันแรกตั้งแต่วันนี้ที่เวลาของแผนยังอยู่ข้างหน้า ≥ 10 นาที และไม่มีโพสต์อื่นที่มีวันจริง · แถวแผนที่ยังไม่ได้ทำไม่กันวัน', () => {
+  const now = TODAY.getTime() // 4 ธ.ค. 10:00 น.
+  const posts = [post({ contentNo: 57, ideaId: 111 }), post({ contentNo: 58, ideaId: 113 })]
+  assert.equal(nextOpenSlot(PLAN, posts, now).scheduledAt, '2026-12-04T19:00', 'วันนี้ 19:00 ยังอยู่ข้างหน้า และแถวแผนของวันนี้ (#58 ยังไม่มีวัน) ไม่กันวัน')
+  assert.equal(nextOpenSlot(PLAN, posts, new Date('2026-12-04T11:55:00Z').getTime()).scheduledAt, '2026-12-05T19:00', '18:55 น. ใกล้เกิน 10 นาที → พรุ่งนี้')
+  assert.equal(nextOpenSlot(PLAN, posts, new Date('2026-12-04T13:00:00Z').getTime()).scheduledAt, '2026-12-05T19:00', 'ผ่าน 19:00 แล้ว → พรุ่งนี้')
+  // วันที่มีโพสต์อื่นที่มีวันจริง (พร้อมโพสต์ · ตั้งเวลาบน Facebook · โพสต์แล้ว) ถูกข้าม · ร่างที่คนใส่วันไว้ก่อนอนุมัติก็กันวัน · โพสต์ที่พักไว้และร่างตัวอย่างไม่กันวัน
+  const busy = [
+    ...posts,
+    post({ contentNo: 71, status: 'scheduled', scheduledAt: '2026-12-04T08:00' }),
+    post({ contentNo: 72, status: 'scheduled', scheduledAt: '2026-12-05T19:00', facebookPostId: 'fb1' }),
+    post({ contentNo: 73, status: 'posted', postedAt: '2026-12-06T02:00:00Z' }),
+    post({ contentNo: 74, status: 'archived', scheduledAt: '2026-12-07T19:00' }),
+    { ...post({ contentNo: 75, status: 'scheduled', scheduledAt: '2026-12-07T19:00' }), id: 'sample-9' },
+    post({ contentNo: 76, scheduledAt: '2026-12-08T19:00' }),
+  ]
+  assert.deepEqual([...takenDays(busy).keys()], ['2026-12-04', '2026-12-05', '2026-12-06', '2026-12-08'])
+  assert.equal(takenDays(busy).get('2026-12-04').contentNo, 71)
+  assert.equal(takenDays(busy).get('2026-12-08').contentNo, 76, 'ร่างที่ยังไม่อนุมัติแต่ใส่วันไว้ กันวันไว้ก่อน ไม่งั้นชิ้นที่อนุมัติทีหลังได้วันเดียวกัน')
+  assert.equal(nextOpenSlot(PLAN, busy, now, null, { from: '2026-12-08' }).scheduledAt, '2026-12-09T19:00')
+  assert.equal(takenDays(busy, 71).has('2026-12-04'), false, 'ไม่นับโพสต์ที่ยกเว้น (ตัวเอง)')
+  const open = nextOpenSlot(PLAN, busy, now)
+  assert.equal(open.scheduledAt, '2026-12-07T19:00')
+  assert.equal(open.label, 'จ. 7 ธ.ค. 19:00 น.')
+  assert.equal(open.ms, new Date('2026-12-07T12:00:00Z').getTime())
+  assert.equal(nextOpenSlot({ entries: PLAN.entries }, busy, now), null, 'แผนไม่มีเวลา')
+  assert.equal(nextOpenSlot(PLAN, busy, now, null, { horizonDays: 3 }), null, 'ภายในกรอบไม่มีวันว่าง')
+  assert.equal(nextOpenSlot(PLAN, busy, NaN), null)
+  // from = เริ่มหาจากวันในแผนเมื่ออยู่ข้างหน้ากว่าวันนี้ (วันในแผนถูกใช้ไป ไม่ถอยมาวันก่อนหน้า) · from ที่ผ่านไปแล้วหรือผิดรูปไม่มีผล
+  assert.equal(nextOpenSlot(PLAN, posts, now, null, { from: '2026-12-09' }).scheduledAt, '2026-12-09T19:00')
+  assert.equal(nextOpenSlot(PLAN, busy, now, null, { from: '2026-12-05' }).scheduledAt, '2026-12-07T19:00', 'เริ่มจาก 5 ธ.ค. แต่ 5–6 ถูกใช้แล้ว')
+  assert.equal(nextOpenSlot(PLAN, posts, now, null, { from: '2026-12-01' }).scheduledAt, '2026-12-04T19:00')
+  assert.equal(nextOpenSlot(PLAN, posts, now, null, { from: 'ผิดรูป' }).scheduledAt, '2026-12-04T19:00')
+})
+
+test('ช่องตามแผนอยู่ข้างหน้าแต่วันนั้นมีโพสต์อื่น: วันว่างถัดไปเริ่มนับจากวันในแผน ไม่ถอยมาก่อนวันในแผน', () => {
+  const now = new Date('2026-12-02T03:00:00Z').getTime() // 2 ธ.ค. — ช่องของ #116 (8 ธ.ค.) ยังอีกหลายวัน
+  const posts = [post({ contentNo: 80, ideaId: 116 }), post({ contentNo: 81, status: 'scheduled', scheduledAt: '2026-12-08T19:00', facebookPostId: 'fb' })]
+  const pick = approvalSchedule(posts[0], PLAN, posts, now)
+  assert.deepEqual(pick.reason, { kind: 'taken', contentNo: 81 })
+  assert.equal(pick.fallback.scheduledAt, '2026-12-09T19:00', 'ไม่ใช่ 2 ธ.ค. ซึ่งว่างแต่อยู่ก่อนวันในแผน')
+  const guard = sendGuard({ ...posts[0], status: 'approved' }, PLAN, [...posts, post({ contentNo: 82, status: 'scheduled', scheduledAt: '2026-12-09T19:00' })], new Date('2026-12-08T13:00:00Z').getTime())
+  assert.equal(guard.kind, 'noDateFallback')
+  assert.equal(guard.fallback.scheduledAt, '2026-12-10T19:00', 'ไม่มีวัน ช่องผ่านแล้ว 9 ธ.ค. ถูกใช้ → 10 ธ.ค.')
+})
+
+test('อนุมัติแล้วช่องตามแผนผ่านไปหรือมีโพสต์อื่นแล้ว: ได้วันว่างถัดไปพร้อมเหตุผล · ช่องที่ยังว่างใช้ตามแผน', () => {
+  const now = TODAY.getTime() // 4 ธ.ค. 10:00 น. — ช่องของ #57 (3 ธ.ค.) ผ่านไปแล้ว
+  const posts = [post({ contentNo: 57, ideaId: 111 }), post({ contentNo: 58, ideaId: 113 }), post({ contentNo: 71 })]
+  const late = approvalSchedule(posts[0], PLAN, posts, now)
+  assert.equal(late.usable, false)
+  assert.deepEqual(late.reason, { kind: 'passed' })
+  assert.equal(late.scheduledAt, '2026-12-03T19:00', 'ยังบอกช่องเดิมของแผน')
+  assert.equal(late.fallback.scheduledAt, '2026-12-04T19:00')
+  assert.equal(scheduleNoteFor(late), 'วันในแผน (พฤ. 3 ธ.ค. 19:00 น.) ผ่านไปแล้ว · ระบบใช้วันว่างถัดไป ศ. 4 ธ.ค. 19:00 น.')
+  // #58 ช่องของวันนี้ยังอยู่ข้างหน้า → ใช้ตามแผน ไม่มี fallback
+  const onTime = approvalSchedule(posts[1], PLAN, posts, now)
+  assert.equal(onTime.usable, true)
+  assert.equal(onTime.kind, 'video')
+  assert.equal(onTime.fallback, null)
+  assert.equal(scheduleNoteFor(onTime), '')
+  // #57 ถูกวางลงวันนี้แล้ว (ลูกโซ่) → ช่องของ #58 ถูกใช้ไปแล้ว → เลื่อนไปวันถัดไปพร้อมบอกว่าใครอยู่
+  const chained = [{ ...posts[0], status: 'scheduled', scheduledAt: late.fallback.scheduledAt, scheduleSource: 'next-open' }, posts[1], posts[2]]
+  const bumped = approvalSchedule(posts[1], PLAN, chained, now)
+  assert.equal(bumped.usable, false)
+  assert.deepEqual(bumped.reason, { kind: 'taken', contentNo: 57 })
+  assert.equal(bumped.fallback.scheduledAt, '2026-12-05T19:00')
+  assert.equal(scheduleNoteFor(bumped), 'วันในแผน (ศ. 4 ธ.ค. 19:00 น.) มี #57 อยู่แล้ว · ระบบใช้วันว่างถัดไป ส. 5 ธ.ค. 19:00 น.')
+  // โพสต์ที่กันวันไม่มีเลขคอนเทนต์ → บอกว่า "โพสต์อื่น"
+  const anon = approvalSchedule(posts[1], PLAN, [posts[1], { id: 'x9', status: 'scheduled', scheduledAt: '2026-12-04T07:00', caption: 'a' }], now)
+  assert.equal(anon.reason.contentNo, null)
+  assert.match(scheduleNoteFor(anon), /มีโพสต์อื่นอยู่แล้ว/)
+  assert.equal(approvalSchedule(posts[2], PLAN, posts, now), null, 'นอกแผนยังคืน null')
+  assert.equal(scheduleNoteFor(null), '')
+  // ไม่พบวันว่างเลย = fallback null (กรอบ 90 วันถูกจองหมด) — ตรวจผ่าน nextOpenSlot เพราะ approvalSchedule ใช้กรอบตั้งต้น
+  const packed = Array.from({ length: 90 }, (_, i) => post({ contentNo: 100 + i, status: 'scheduled', scheduledAt: `${new Date(Date.UTC(2026, 11, 4 + i)).toISOString().slice(0, 10)}T19:00` }))
+  assert.equal(nextOpenSlot(PLAN, packed, now), null)
+})
+
+test('ด่านก่อนส่งขึ้น Facebook (sendGuard): ตรงแผนไม่ถาม · ไม่ตรงถาม · วันว่างถัดไปถามแบบของมัน · ไม่มีวันถามก่อนโพสต์ทันที', () => {
+  const now = TODAY.getTime()
+  const base = post({ contentNo: 58, ideaId: 113, status: 'scheduled' })
+  const posts = [base, post({ contentNo: 71, status: 'scheduled', scheduledAt: '2026-12-09T09:00' })]
+  assert.equal(sendGuard({ ...base, scheduledAt: '2026-12-04T19:00' }, PLAN, posts, now), null, 'ตรงแผน')
+  const mismatch = sendGuard({ ...base, scheduledAt: '2026-12-04T10:59' }, PLAN, posts, now)
+  assert.equal(mismatch.kind, 'mismatch')
+  assert.equal(mismatch.slot.label, 'ศ. 4 ธ.ค. 19:00 น.')
+  assert.equal(mismatch.chosen, '2026-12-04T10:59')
+  assert.equal(sendGuard({ ...base, scheduledAt: '2026-12-05T19:00', scheduleSource: 'manual' }, PLAN, posts, now).kind, 'mismatch', 'พิมพ์วันเอง = ไม่ตรงแผน แม้เป็นเวลาของแผน')
+  const fallback = sendGuard({ ...base, scheduledAt: '2026-12-05T19:00', scheduleSource: 'next-open' }, PLAN, posts, now)
+  assert.equal(fallback.kind, 'fallback')
+  assert.equal(fallback.slot.scheduledAt, '2026-12-04T19:00')
+  assert.equal(sendGuard({ ...base, scheduledAt: '' }, PLAN, posts, now).kind, 'noDate', 'ช่องตามแผนยังใช้ได้แต่ไม่มีวัน')
+  const lateNoDate = sendGuard({ ...base, scheduledAt: '' }, PLAN, posts, new Date('2026-12-04T13:00:00Z').getTime())
+  assert.equal(lateNoDate.kind, 'noDateFallback')
+  assert.equal(lateNoDate.fallback.scheduledAt, '2026-12-05T19:00')
+  // ไม่มีวัน ช่องผ่านแล้ว และ 90 วันข้างหน้าถูกจองหมด → ยังต้องถาม (กดส่ง = โพสต์ทันที) ไม่ใช่ปล่อยผ่านเป็น null
+  const packed = Array.from({ length: 90 }, (_, i) => post({ contentNo: 100 + i, status: 'scheduled', scheduledAt: `${new Date(Date.UTC(2026, 11, 4 + i)).toISOString().slice(0, 10)}T19:00` }))
+  const noSlot = sendGuard({ ...base, scheduledAt: '' }, PLAN, [base, ...packed], new Date('2026-12-04T13:00:00Z').getTime())
+  assert.equal(noSlot.kind, 'noDateNoSlot')
+  assert.equal(noSlot.slot.scheduledAt, '2026-12-04T19:00')
+  assert.equal(noSlot.fallback, undefined)
+  assert.equal(sendGuard(posts[1], PLAN, posts, now), null, 'นอกแผนไม่ถาม')
+  assert.equal(sendGuard(null, PLAN, posts, now), null)
+})
+
+test('research/content_plan.json: เวลา 09:00 · วันไม่ซ้ำ · ตั้งแต่ 7 ธ.ค. 2569 ต่อเนื่องทุกวันถึงท้ายแผน · ชนิดถูก · ไม่มีอัตรา เงิน เบอร์ หรือคำเร่ง', () => {
   const plan = JSON.parse(fs.readFileSync(new URL('../../research/content_plan.json', import.meta.url), 'utf8'))
   const rows = planEntries(plan)
   assert.equal(rows.length, plan.entries.length, 'ทุกแถวมีวันที่และหัวข้อ')
-  assert.match(plan.time, /^\d{2}:\d{2}$/)
+  assert.equal(plan.time, '09:00', 'เจ้าของสั่ง 8 ธ.ค. 2569: โพสต์ 09:00 ทั้งเดือน')
   const dates = rows.map((r) => r.date)
   assert.equal(new Set(dates).size, dates.length, 'หนึ่งวันหนึ่งชิ้น')
-  const december = dates.filter((d) => d.startsWith('2026-12'))
-  assert.equal(december.length, 30, '2–31 ธ.ค. 2569')
+  // แผนถูกเลื่อนทั้งชุด 8 ธ.ค. 2569: 3–6 ธ.ค. ไม่มีแถว (ชิ้นเหล่านั้นถูกโพสต์วันอื่นแล้ว) · ตั้งแต่ 7 ธ.ค. ต้องมีทุกวันไม่เว้นจนถึงท้ายแผน
+  assert.deepEqual(dates.filter((d) => d < '2026-12-07'), ['2026-12-02'])
+  const tail = dates.filter((d) => d >= '2026-12-07')
+  assert.equal(tail[0], '2026-12-07')
+  for (let i = 1; i < tail.length; i += 1) {
+    const [y, m, d] = tail[i - 1].split('-').map(Number)
+    assert.equal(tail[i], new Date(Date.UTC(y, m - 1, d + 1)).toISOString().slice(0, 10), `วันถัดจาก ${tail[i - 1]} ต้องมีแถว`)
+  }
+  assert.ok(tail.at(-1) >= '2027-01-04', 'แผนไหลไปถึง 4 ม.ค. 2570 เป็นอย่างน้อย')
+  assert.ok(rows.length >= 30, 'ยังครบ 30 ชิ้นของแผนเดิม')
   for (const row of plan.entries) {
     assert.ok(KIND_LABELS[row.kind], `${row.date}: kind ต้องเป็น poster video หรือ offer`)
     assert.ok(row.hook && row.audience, `${row.date}: ต้องมี hook และกลุ่มลูกค้า`)
     const text = JSON.stringify(row)
     assert.doesNotMatch(text, /\d+(\.\d+)?\s*%|ต่อเดือน|บาท|0\d{1,2}-?\d{3}-?\d{4}|line\.me|อนุมัติ(ไว|เร็ว|ทันที)|ได้เงิน(ไว|เร็ว|ทันที)|ด่วน|วันสุดท้าย|!/, `${row.date}: ห้ามอัตรา เงิน เบอร์ หรือคำเร่ง`)
   }
+  // คู่เลขคอนเทนต์ ↔ เลขไอเดียของชิ้นที่ทำแล้ว (ปฏิทินจับคู่ด้วย contentNo ก่อน ผิดคู่ = ชี้ผิดชิ้น) · ชิ้นใหม่เพิ่มคู่ที่นี่เมื่อใส่ contentNo ในแผน
+  const pairs = Object.fromEntries(plan.entries.filter((r) => r.contentNo).map((r) => [r.contentNo, r.ideaId]))
+  for (const [no, ideaId] of Object.entries({ 56: 112, 57: 111, 58: 113, 59: 73, 60: 126, 61: 114 })) assert.equal(pairs[no], ideaId, `#${no} ต้องคู่กับไอเดีย ${ideaId}`)
   const numbered = plan.entries.filter((r) => r.contentNo).map((r) => r.contentNo)
   assert.equal(new Set(numbered).size, numbered.length, 'เลขคอนเทนต์ไม่ซ้ำ')
 })
