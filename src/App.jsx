@@ -50,6 +50,7 @@ import { InstallmentBalance } from "./components/InstallmentBalance.jsx";
 import { CustomerExtraInfoSection } from "./components/CustomerExtraInfoSection.jsx";
 import { CustomerSheetEditModal } from "./components/CustomerSheetEditModal.jsx";
 import { CustomerLineIdSection } from "./components/CustomerLineIdSection.jsx";
+import { ContractDocsPanel } from "./components/ContractDocsPanel.jsx";
 import { DeedAssessmentEditor } from "./components/DeedAssessmentEditor.jsx";
 import { PostponeModal } from "./components/PostponeModal.jsx";
 import { DisbursementModal } from "./components/DisbursementModal.jsx";
@@ -2123,6 +2124,9 @@ export default function App({ initialView = "main", onLogout }) {
                                 savedUserIds={savedUserIds}
                                 onUpdate={updateCustomerLineId}
                               />
+
+                              {/* ── เอกสารของสัญญา (ไฟล์สแกนใน bucket ปิด · 10 ธ.ค. 2569) ── */}
+                              <ContractDocsPanel customer={c} />
 
                               {c.disbursement?.advanceTreatment === 'before_schedule' && c.disbursement.advanceMonths > 0 && !c.disbursement.netDisbursement && (
                                 <div style={{ marginBottom: 12, padding: '9px 12px', border: '1px solid rgba(245,158,11,.25)', borderRadius: 7, color: BRAND.gold, fontSize: 11 }}>

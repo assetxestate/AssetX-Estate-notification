@@ -16,6 +16,7 @@
     { "source": "/api/brokers", "destination": "/api/marketing?feature=brokers" },
     { "source": "/api/land-docs", "destination": "/api/marketing?feature=land-docs" },
     { "source": "/api/valuation-policy", "destination": "/api/marketing?feature=valuation-policy" },
+    { "source": "/api/contract-files", "destination": "/api/marketing?feature=contract-files" },
     { "source": "/api/chat", "destination": "/api/chat" },
     { "source": "/api/line-webhook", "destination": "/api/line-webhook" },
     { "source": "/api/marketing-image", "destination": "/api/marketing?feature=image" },

@@ -18,6 +18,7 @@ import mediaHandler from '../server/marketing-media.js'
 import clipHandler from '../server/marketing-clip.js'
 import landDocsHandler from '../server/land-docs.js'
 import valuationPolicyHandler from '../server/valuation-policy.js'
+import contractFilesHandler from '../server/contract-files.js'
 
 const handlers = {
   notices: noticesHandler,
@@ -53,6 +54,8 @@ const handlers = {
   'land-docs': landDocsHandler,
   // ตัวเลขนโยบายของหน้าประเมินแบบมีรุ่น (ตาราง valuation_policy_versions จาก supabase_valuation_policy.sql · 7 ธ.ค. 2569) — เพิ่มอย่างเดียว ดูได้เฉพาะผู้ล็อกอิน
   'valuation-policy': valuationPolicyHandler,
+  // เอกสารของสัญญา: สารบัญในตาราง customer_documents (supabase_customer_documents.sql) + ไฟล์ใน bucket ปิด contract-files (10 ธ.ค. 2569) — ข้อมูลส่วนบุคคล ดูได้เฉพาะผู้ล็อกอิน
+  'contract-files': contractFilesHandler,
 }
 
 function inferFeature(req) {
@@ -81,6 +84,7 @@ function inferFeature(req) {
   if (path.endsWith('/marketing-clip')) return 'clip'
   if (path.endsWith('/land-docs')) return 'land-docs'
   if (path.endsWith('/valuation-policy')) return 'valuation-policy'
+  if (path.endsWith('/contract-files')) return 'contract-files'
   return ''
 }
 
