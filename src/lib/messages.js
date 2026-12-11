@@ -21,7 +21,7 @@ const PAYMENT_CLOSING = `📩 เพื่อรักษาสถานะส�
 และกรุณาแจ้งหลักฐานการโอนเงินเพื่อยืนยันรายการครับ
 
 ขอบคุณครับ🙏
-บริษัท แอสเสทเอ็กซ์ เอสเตท จำกัด 🏠`;
+บริษัท แอสเสท เอ็กซ์ เอสเตท จำกัด 🏠`;
 
 // ── Google Calendar Link ─────────────────────────────────────────
 export function gcalPayment(c, p, isReminder) {
@@ -79,7 +79,7 @@ export function msgPayment(c, p, type) {
   if (type === "early") {
     // จำนวนวันจริงก่อนครบ (ปุ่มนี้ขึ้นตั้งแต่ 1–7 วันก่อน) · ไม่รู้จำนวนวันใช้ 7 ตามเดิม
     const days = Number(p.diff) > 0 ? Number(p.diff) : 7;
-    return `📢 แจ้งเตือนล่วงหน้า ${days} วัน\n\nเรียน คุณ${c.name},\n\nบริษัท แอสเสทเอ็กซ์ เอสเตท จำกัด ขอแจ้งให้ทราบว่า\nครบกำหนดชำระ${label}งวดที่ ${p.installment} ในอีก ${days} วันข้างหน้า\n\n📌 รายละเอียด:\n• ประเภท: ${c.type}\n• ยอดชำระ: ${amt} บาท${paidLine}\n• งวดที่: ${p.installment}\n• กำหนดชำระ: ${dt}\n\n${bankInfo}\n\n${PAYMENT_CLOSING}`;
+    return `📢 แจ้งเตือนล่วงหน้า ${days} วัน\n\nเรียน คุณ${c.name},\n\nบริษัท แอสเสท เอ็กซ์ เอสเตท จำกัด ขอแจ้งให้ทราบว่า\nครบกำหนดชำระ${label}งวดที่ ${p.installment} ในอีก ${days} วันข้างหน้า\n\n📌 รายละเอียด:\n• ประเภท: ${c.type}\n• ยอดชำระ: ${amt} บาท${paidLine}\n• งวดที่: ${p.installment}\n• กำหนดชำระ: ${dt}\n\n${bankInfo}\n\n${PAYMENT_CLOSING}`;
   }
   return `⚠️ วันนี้ครบกำหนดชำระ\n\nเรียน คุณ${c.name},\n\nวันนี้ (${dt}) ครบกำหนดชำระ${label}งวดที่ ${p.installment}\n\n📌 รายละเอียด:\n• ประเภท: ${c.type}\n• ยอดชำระ: ${amt} บาท${paidLine}\n\n${bankInfo}\n\n${PAYMENT_CLOSING}`;
 }
@@ -99,7 +99,7 @@ export function msgCombinedPayment(c, mainOrMains, topupEntries, type, diff) {
     type === "early" ? "📢 แจ้งเตือนชำระเงินล่วงหน้า" : type === "overdue" ? "⚠️ แจ้งเตือนเกินกำหนดชำระ" : "⚠️ แจ้งเตือนครบกำหนดชำระ",
     `เรียน คุณ${c.name}`,
     type === "early"
-      ? `บริษัท แอสเสทเอ็กซ์ เอสเตท จำกัด ขอแจ้งให้ทราบว่า\nครบกำหนดชำระ${subject} ในอีก ${days} วันข้างหน้า`
+      ? `บริษัท แอสเสท เอ็กซ์ เอสเตท จำกัด ขอแจ้งให้ทราบว่า\nครบกำหนดชำระ${subject} ในอีก ${days} วันข้างหน้า`
       : type === "overdue"
         ? `${subject} เกินกำหนดชำระ ${Math.abs(dayDiff || 0)} วัน`
         : `วันนี้ครบกำหนดชำระ${subject}`,
@@ -149,7 +149,7 @@ export function msgTopupPayment(c, topup, p, type) {
     return [
       `📢 แจ้งเตือนล่วงหน้า ${days} วัน`,
       `เรียน คุณ${c.name},`,
-      `บริษัท แอสเสทเอ็กซ์ เอสเตท จำกัด ขอแจ้งให้ทราบว่า\nดอกเบี้ยวงเงินเพิ่มงวดที่ ${p.installment} จะครบกำหนดในอีก ${days} วัน`,
+      `บริษัท แอสเสท เอ็กซ์ เอสเตท จำกัด ขอแจ้งให้ทราบว่า\nดอกเบี้ยวงเงินเพิ่มงวดที่ ${p.installment} จะครบกำหนดในอีก ${days} วัน`,
       details,
       bankInfo,
       PAYMENT_CLOSING,
@@ -167,5 +167,5 @@ export function msgTopupPayment(c, topup, p, type) {
 
 export function msgContract(c, diff) {
   const mo = Math.max(0, Math.floor(diff / 30));
-  return `📜 แจ้งเตือนครบกำหนดสัญญา\n\nเรียน คุณ${c.name},\n\nสัญญา${c.type}จะครบกำหนดในอีก ${mo} เดือน\n\n📌 รายละเอียด:\n• เงินต้น: ${formatMoney(c.principal)} บาท\n• วันครบกำหนด: ${formatThaiLong(c.contractEndDate)}\n\n🔔 กรุณาดำเนินการก่อนวันครบกำหนด\n\nบริษัท แอสเสทเอ็กซ์ เอสเตท จำกัด 🏠`;
+  return `📜 แจ้งเตือนครบกำหนดสัญญา\n\nเรียน คุณ${c.name},\n\nสัญญา${c.type}จะครบกำหนดในอีก ${mo} เดือน\n\n📌 รายละเอียด:\n• เงินต้น: ${formatMoney(c.principal)} บาท\n• วันครบกำหนด: ${formatThaiLong(c.contractEndDate)}\n\n🔔 กรุณาดำเนินการก่อนวันครบกำหนด\n\nบริษัท แอสเสท เอ็กซ์ เอสเตท จำกัด 🏠`;
 }

@@ -23,5 +23,5 @@ test('combines only unpaid topups due on the same date', () => {
   assert.equal(boldAmount(32400), '𝟑𝟐,𝟒𝟎𝟎');
   assert.doesNotMatch(message, /1,200 บาท|600 บาท/);
   const earlyMessage = msgCombinedPayment(customer, main, entries, 'early');
-  assert.match(earlyMessage, /บริษัท แอสเสทเอ็กซ์ เอสเตท จำกัด ขอแจ้งให้ทราบว่า\nครบกำหนดชำระดอกจำนองงวดที่ 4 ในอีก 4 วันข้างหน้า/);
+  assert.match(earlyMessage, /บริษัท แอสเสท เอ็กซ์ เอสเตท จำกัด ขอแจ้งให้ทราบว่า\nครบกำหนดชำระดอกจำนองงวดที่ 4 ในอีก 4 วันข้างหน้า/);
 });

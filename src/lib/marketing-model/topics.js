@@ -94,7 +94,7 @@ export function buildTopicContent(input, resolved) {
   const key = resolveTopic(topic)
   if (!key) return null
   const spec = TOPICS[key]
-  const cta = 'สอบถามข้อมูลเบื้องต้นกับ บริษัท แอสเสทเอ็กซ์ เอสเตท จำกัด ทางแชตได้'
+  const cta = 'สอบถามข้อมูลเบื้องต้นกับ บริษัท แอสเสท เอ็กซ์ เอสเตท จำกัด ทางแชตได้'
   const caveat = 'ข้อมูลนี้เป็นความรู้ทั่วไป ต้องตรวจเอกสารและข้อเท็จจริงของแต่ละกรณีก่อนตัดสินใจ'
   const headline = spec?.headline || 'หัวข้อนี้ต้องตรวจข้อมูลเพิ่มเติม'
   const paragraphs = spec ? [
