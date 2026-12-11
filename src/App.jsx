@@ -77,7 +77,6 @@ const MapView = lazyPage(() => import("./MapView.jsx"));
 const InvestorPage = lazyPage(() => import("./InvestorPage.jsx"));
 const DashboardPage = lazyPage(() => import("./DashboardPage.jsx"));
 const MarketingPage = lazyPage(() => import("./MarketingPage.jsx"));
-const CaseWorkflowPage = lazyPage(() => import("./CaseWorkflowPage.jsx"));
 const LandDocsPage = lazyPage(() => import("./LandDocsPage.jsx"));
 const TaxPage = lazyPage(() => import("./TaxPage.jsx"));
 const LegalPage = lazyPage(() => import("./LegalPage.jsx"));
@@ -149,7 +148,7 @@ export default function App({ initialView = "main", onLogout }) {
   );
   const openView = (view) => {
     setCurrentView(view);
-    const nextPath = view === "marketing" ? "/marketing" : view === "cases" ? "/cases" : view === "landdocs" ? "/land-docs" : "/";
+    const nextPath = view === "marketing" ? "/marketing" : view === "landdocs" ? "/land-docs" : "/";
     if (window.location.pathname !== nextPath) window.history.pushState({}, "", nextPath);
   };
 
@@ -882,21 +881,6 @@ export default function App({ initialView = "main", onLogout }) {
                 🏠 ประเมิน
               </button>
               <button
-                onClick={() => openView(currentView === "cases" ? "main" : "cases")}
-                style={{
-                  background: currentView === "cases" ? "rgba(45,212,191,0.15)" : "rgba(59,130,246,0.12)",
-                  border: `1px solid ${currentView === "cases" ? BRAND.teal : "var(--ax-c-3b82f6)"}`,
-                  padding: "6px 14px",
-                  borderRadius: 8,
-                  color: currentView === "cases" ? BRAND.teal : "var(--ax-c-93c5fd)",
-                  fontSize: 12,
-                  fontWeight: 700,
-                  cursor: "pointer",
-                }}
-              >
-                เคสงาน
-              </button>
-              <button
                 onClick={() => openView(currentView === "landdocs" ? "main" : "landdocs")}
                 title="เตรียมสัญญาขายฝาก ท.ด.21 ใบสรุปยอด และรายการเอกสารก่อนไปสำนักงานที่ดิน"
                 style={{
@@ -957,10 +941,6 @@ export default function App({ initialView = "main", onLogout }) {
             editId={valuationEditId}
             onEditDone={() => setValuationEditId(null)}
           />
-        )}
-
-        {currentView === "cases" && (
-          <CaseWorkflowPage onBack={() => openView("main")} />
         )}
 
         {currentView === "landdocs" && (
