@@ -19,6 +19,7 @@ import clipHandler from '../server/marketing-clip.js'
 import landDocsHandler from '../server/land-docs.js'
 import valuationPolicyHandler from '../server/valuation-policy.js'
 import contractFilesHandler from '../server/contract-files.js'
+import financeHandler from '../server/finance.js'
 
 const handlers = {
   notices: noticesHandler,
@@ -56,6 +57,8 @@ const handlers = {
   'valuation-policy': valuationPolicyHandler,
   // เอกสารของสัญญา: สารบัญในตาราง customer_documents (supabase_customer_documents.sql) + ไฟล์ใน bucket ปิด contract-files (10 ธ.ค. 2569) — ข้อมูลส่วนบุคคล ดูได้เฉพาะผู้ล็อกอิน
   'contract-files': contractFilesHandler,
+  // สรุปรายได้สุทธิ (หน้า /finance): อ่านสำเนาข้อมูล FlowAccount จาก bucket ปิด finance-snapshots ที่ Claude ซิงก์ไว้ (12 ธ.ค. 2569) — อ่านอย่างเดียว ดูได้เฉพาะผู้ล็อกอิน
+  finance: financeHandler,
 }
 
 function inferFeature(req) {

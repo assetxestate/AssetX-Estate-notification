@@ -1,0 +1,415 @@
+// สรุปรายได้สุทธิของบริษัท (หน้า /finance) — ตรรกะล้วน ไม่แตะ React/DOM
+// โจทย์ (ผู้จัดการมอบหมายเจ้าของ 12 ธ.ค. 2569): รายได้ทุกสัญญา ยกเว้นสัญญาจำนองที่ใช้เงินทุนของบริษัท 2 ฉบับ
+// รวมยอดแอดวานซ์ แล้วหักค่าใช้จ่ายบริษัทจาก FlowAccount = รายได้สุทธิ
+//
+// แหล่งข้อมูลสองทาง:
+// - FlowAccount (สำเนาที่ Claude ซิงก์ไว้ใน bucket ปิด finance-snapshots): ใบเสร็จรับเงิน (RE) = รายได้ที่บริษัทบันทึกจริง
+//   (ค่าบริการนายหน้าและประสานงาน ออกหนึ่งใบต่อสัญญาวันทำสัญญา) · เอกสารค่าใช้จ่าย (EXP) · งบกำไรขาดทุนรายปี
+// - ระบบนี้ (ตาราง customers / payment_records / payment_additions / contract_topups): ดอกเบี้ยที่หักล่วงหน้าวันทำสัญญา
+//   และดอกเบี้ยรายงวดตามสลิป — ให้เลือกนับเพิ่มได้ เพราะคำว่า "แอดวานซ์" ของเจ้าของอาจหมายถึงส่วนนี้
+//
+// กติกา: ไม่แต่งตัวเลข ทุกยอดมาจากเอกสาร/สลิปจริง · ใบเสร็จที่ยกเลิก (void) ไม่นับ · สัญญาที่ไม่นับยังแสดงพร้อมเหตุผล
+// เงินเป็นบาท (ทศนิยม 2 ตำแหน่งตาม FlowAccount) · ปัดเศษเฉพาะตอนแสดง
+
+import { isAdvanceDeductionRecord } from './advanceDeduction.js'
+
+export const ADVANCE_RATE = 0.02 // "Advance 2%" ค่านายหน้าที่จ่ายล่วงหน้าเข้าบริษัท ของสัญญาประเภทรับค่าคอมมิชชั่น (ตามการ์ด Dashboard)
+
+// ส่วนประกอบรายได้ที่เลือกนับได้ — ค่าเริ่มต้นนับเฉพาะใบเสร็จ FlowAccount (รายได้บริษัทตามที่เจ้าของบอก)
+export const INCOME_PARTS = Object.freeze([
+  {
+    key: 'fee',
+    label: 'ค่าบริการตามใบเสร็จ FlowAccount',
+    source: 'FlowAccount',
+    note: 'ใบเสร็จรับเงินที่บริษัทออกให้ลูกค้าวันทำสัญญา (ค่าบริการนายหน้าและประสานงาน) · สัญญาประเภทรับค่าคอมมิชชั่นแยกส่วน Advance 2% ของวงเงินให้ดูโดยประมาณ',
+    defaultOn: true,
+  },
+  {
+    key: 'upfront',
+    label: 'ดอกเบี้ย/ค่าตอบแทนที่หักล่วงหน้าวันทำสัญญา',
+    source: 'ระบบ',
+    note: 'งวดที่ติดธงหักล่วงหน้าในตารางชำระ และยอดหักล่วงหน้าที่บันทึกในใบเบิกจ่าย · เงินส่วนนี้โดยปกติเป็นของนายทุน ติ๊กเมื่อผู้จัดการให้นับ',
+    defaultOn: false,
+  },
+  {
+    key: 'interest',
+    label: 'ดอกเบี้ยรายงวดตามสลิป (รวมชำระเพิ่มและวงเงินเพิ่ม)',
+    source: 'ระบบ',
+    note: 'ยอดที่ลูกค้าโอนจริงตามสลิป ไม่รวมงวดหักล่วงหน้า · เงินส่วนนี้โดยปกติเป็นของนายทุน',
+    defaultOn: false,
+  },
+])
+
+export const DEFAULT_PREFS = Object.freeze({
+  preset: 'all',          // all | year | custom
+  year: null,             // ใช้กับ preset year (ค.ศ.)
+  from: '',               // YYYY-MM ใช้กับ preset custom
+  to: '',                 // YYYY-MM
+  parts: Object.freeze({ fee: true, upfront: false, interest: false }),
+  include: Object.freeze({}),   // { [contractId]: true|false } ทับค่าเริ่มต้นรายสัญญา
+  includeUnmatched: true,       // ใบเสร็จที่ไม่ตรงกับสัญญาในระบบ ยังนับเป็นรายได้บริษัท
+})
+
+const TITLE_RE = /^(นางสาว|นาง|นาย|น\.ส\.|คุณ|ดร\.|ด\.ช\.|ด\.ญ\.|ว่าที่\s*ร\.?ต\.?|พ\.ต\.ท\.|ร\.ต\.อ\.)\s*/u
+
+// เทียบชื่อคนโดยตัดคำนำหน้าและช่องว่างทั้งหมด ("นางสาว บังอร แสงรื่น" = "บังอร  แสงรื่น")
+export function normalizeName(name) {
+  let s = String(name || '').trim()
+  for (let i = 0; i < 3; i += 1) {
+    const next = s.replace(TITLE_RE, '')
+    if (next === s) break
+    s = next
+  }
+  return s.replace(/\s+/g, '')
+}
+
+export function isoDay(value) {
+  const s = String(value || '')
+  return /^\d{4}-\d{2}-\d{2}/.test(s) ? s.slice(0, 10) : ''
+}
+
+export function monthEnd(ym) {
+  const m = /^(\d{4})-(\d{2})$/.exec(String(ym || ''))
+  if (!m) return ''
+  const y = Number(m[1])
+  const mo = Number(m[2])
+  if (mo < 1 || mo > 12) return ''
+  const last = new Date(Date.UTC(y, mo, 0)).getUTCDate()
+  return `${m[1]}-${m[2]}-${String(last).padStart(2, '0')}`
+}
+
+// ช่วงเวลาที่ใช้กรอง: null = ทั้งหมด · {from, to} เป็นวัน ISO (รวมปลายทั้งสองข้าง)
+export function resolvePeriod(prefs = {}) {
+  const preset = prefs.preset || 'all'
+  if (preset === 'year') {
+    const y = Number(prefs.year)
+    if (!Number.isInteger(y) || y < 2000 || y > 2100) return null
+    return { from: `${y}-01-01`, to: `${y}-12-31`, label: `ปี ${y + 543}` }
+  }
+  if (preset === 'custom') {
+    const from = /^\d{4}-\d{2}$/.test(prefs.from || '') ? `${prefs.from}-01` : ''
+    const to = monthEnd(prefs.to)
+    if (!from && !to) return null
+    return {
+      from: from || '0000-01-01',
+      to: to || '9999-12-31',
+      label: `${from ? thaiMonth(prefs.from) : 'ต้น'} – ${to ? thaiMonth(prefs.to) : 'ปัจจุบัน'}`,
+    }
+  }
+  return null
+}
+
+export function inPeriod(dateValue, period) {
+  if (!period) return true
+  const d = isoDay(dateValue)
+  if (!d) return false
+  return d >= period.from && d <= period.to
+}
+
+const TH_MON = ['ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.', 'พ.ค.', 'มิ.ย.', 'ก.ค.', 'ส.ค.', 'ก.ย.', 'ต.ค.', 'พ.ย.', 'ธ.ค.']
+
+// "2026-03" → "มี.ค. 69" · "2026-03-06" → "6 มี.ค. 69"
+export function thaiMonth(ym) {
+  const m = /^(\d{4})-(\d{2})/.exec(String(ym || ''))
+  if (!m) return String(ym || '')
+  return `${TH_MON[Number(m[2]) - 1] || m[2]} ${String(Number(m[1]) + 543).slice(-2)}`
+}
+
+export function thaiDate(iso) {
+  const d = isoDay(iso)
+  if (!d) return ''
+  return `${Number(d.slice(8, 10))} ${thaiMonth(d)}`
+}
+
+export function round2(n) {
+  return Math.round((Number(n) || 0) * 100) / 100
+}
+
+function daysBetween(aIso, bIso) {
+  const a = Date.parse(`${isoDay(aIso)}T00:00:00Z`)
+  const b = Date.parse(`${isoDay(bIso)}T00:00:00Z`)
+  if (!Number.isFinite(a) || !Number.isFinite(b)) return null
+  return Math.round((b - a) / 86400000)
+}
+
+export const STATUS_LABEL = Object.freeze({
+  active: 'ยังมีผล',
+  closed: 'ปิดแล้ว',
+  voided: 'ยกเลิก',
+  hidden: 'ยกเลิก/ซ่อนในระบบ',
+})
+
+export const INCOME_TYPE_LABEL = Object.freeze({
+  commission: 'รับค่าคอมมิชชั่น (มี Advance 2%)',
+  interest: 'รับดอกเบี้ยแทน (ไม่มี Advance)',
+  company: 'เงินทุนของบริษัท',
+})
+
+// แปลงแถวลูกค้าจาก getCustomers() + สถานะสัญญา เป็น "สัญญา" ที่หน้านี้ใช้ (รวมแถวที่ยกเลิก/ซ่อน ไว้จับคู่ใบเสร็จ)
+export function buildContracts({ customers = [], statuses = {} } = {}) {
+  return customers.map((c) => {
+    const id = String(c.id)
+    const st = statuses?.[id]?.status || statuses?.[c.id]?.status || ''
+    const isCancelled = Boolean(c.isCancelled ?? c.is_cancelled)
+    let status = 'active'
+    if (st === 'ปิดแล้ว') status = 'closed'
+    else if (st === 'ยกเลิก') status = 'voided'
+    else if (isCancelled && !st) status = 'hidden'
+    const dues = (c.payments || []).map((p) => isoDay(p.dateStr || p.date_str)).filter(Boolean).sort()
+    return {
+      id,
+      name: String(c.name || '').trim(),
+      label: String(c.fullLabel || c.full_label || '').trim(),
+      type: String(c.type || ''),
+      incomeType: c.incomeType || c.income_type || 'commission',
+      principal: Number(c.principal) || 0,
+      amount: Number(c.amount) || 0,
+      freq: String(c.freq || ''),
+      status,
+      statusLabel: STATUS_LABEL[status],
+      firstDue: dues[0] || isoDay(c.created_at || c.createdAt) || '',
+      endDate: isoDay(c.contractEndDate || c.contract_end_date),
+      disbursement: c.disbursement && typeof c.disbursement === 'object' ? c.disbursement : {},
+    }
+  })
+}
+
+// จับคู่ใบเสร็จกับสัญญาด้วยชื่อ (ตัดคำนำหน้า) — ชื่อซ้ำหลายสัญญาเลือกจากวันที่: ใบเสร็จออกวันทำสัญญา
+// งวดแรกจึงอยู่หลังใบเสร็จไม่กี่สัปดาห์ · เลือกสัญญาที่งวดแรกอยู่หลังวันใบเสร็จ 0–120 วันและใกล้ที่สุด
+// ไม่มีสัญญาเข้าเงื่อนไข → เลือกที่ห่างน้อยที่สุด · ใบเสร็จไม่ตรงชื่อใครเลย → contractId null
+export function matchReceipts(receipts = [], contracts = []) {
+  const byName = new Map()
+  for (const c of contracts) {
+    const key = normalizeName(c.name)
+    if (!key) continue
+    if (!byName.has(key)) byName.set(key, [])
+    byName.get(key).push(c)
+  }
+  return receipts.map((r) => {
+    const candidates = byName.get(normalizeName(r.contact)) || []
+    if (candidates.length === 0) return { ...r, contractId: null, matchMethod: 'none' }
+    if (candidates.length === 1) return { ...r, contractId: candidates[0].id, matchMethod: 'name' }
+    let best = null
+    let bestScore = Infinity
+    let bestInWindow = false
+    for (const c of candidates) {
+      const gap = c.firstDue ? daysBetween(r.date, c.firstDue) : null
+      if (gap === null) continue
+      const inWindow = gap >= 0 && gap <= 120
+      const score = inWindow ? gap : 100000 + Math.abs(gap)
+      if (inWindow && !bestInWindow) { best = c; bestScore = score; bestInWindow = true; continue }
+      if (inWindow === bestInWindow && score < bestScore) { best = c; bestScore = score }
+    }
+    if (!best) best = candidates[0]
+    return { ...r, contractId: best.id, matchMethod: bestInWindow ? 'name+date' : 'name+nearest' }
+  })
+}
+
+function isVoid(doc) {
+  const s = String(doc?.status || '').toLowerCase()
+  return s === 'void' || s === 'voided' || s === 'cancelled'
+}
+
+// เหตุผลที่ไม่นับเป็นค่าเริ่มต้น (ว่าง = นับ)
+export function defaultExcludeReason(contract) {
+  if (contract.incomeType === 'company') return 'เงินทุนของบริษัท — ผู้จัดการให้ไม่นับ'
+  if (contract.status === 'voided') return 'สัญญายกเลิก'
+  return ''
+}
+
+// สรุปทั้งหน้าในครั้งเดียว
+// input: { customers, statuses, paymentRecords, paymentAdditions, topups, snapshot }
+// prefs: ดู DEFAULT_PREFS
+export function buildFinanceSummary(input = {}, prefs = DEFAULT_PREFS) {
+  const period = resolvePeriod(prefs)
+  const parts = { ...DEFAULT_PREFS.parts, ...(prefs.parts || {}) }
+  const include = prefs.include || {}
+  const includeUnmatched = prefs.includeUnmatched !== false
+  const snapshot = input.snapshot || null
+  const contracts = buildContracts({ customers: input.customers, statuses: input.statuses })
+  const receipts = matchReceipts((snapshot?.receipts || []).filter((r) => !isVoid(r)), contracts)
+  const records = input.paymentRecords || {}
+  const additions = Array.isArray(input.paymentAdditions) ? input.paymentAdditions : []
+  const topups = Array.isArray(input.topups) ? input.topups : []
+
+  const receiptsByContract = new Map()
+  const unmatchedReceipts = []
+  for (const r of receipts) {
+    if (!inPeriod(r.date, period)) continue
+    if (!r.contractId) { unmatchedReceipts.push(r); continue }
+    if (!receiptsByContract.has(r.contractId)) receiptsByContract.set(r.contractId, [])
+    receiptsByContract.get(r.contractId).push(r)
+  }
+
+  const rows = []
+  for (const c of contracts) {
+    const feeDocs = receiptsByContract.get(c.id) || []
+    const fee = round2(feeDocs.reduce((s, r) => s + (Number(r.total) || 0), 0))
+
+    let upfront = 0
+    let interest = 0
+    const recs = records[c.id] || {}
+    for (const rec of Object.values(recs)) {
+      const paid = Number(rec?.amountPaid) || 0
+      if (paid <= 0) continue
+      if (!inPeriod(rec.paidAt || rec.paidDate, period)) continue
+      if (isAdvanceDeductionRecord(rec)) upfront += paid
+      else interest += paid
+    }
+    const d = c.disbursement
+    if (d.advanceTreatment === 'before_schedule' && Number(d.advanceTotal) > 0 && Number(d.advanceMonths) > 0) {
+      if (inPeriod(d.advanceDeductedAt, period)) upfront += Number(d.advanceTotal)
+    }
+    const myTopups = topups.filter((t) => String(t.customerId) === c.id)
+    const topupPrincipal = myTopups.reduce((s, t) => s + (Number(t.topupAmount) || 0), 0)
+    for (const t of myTopups) {
+      for (const rec of Object.values(t.records || {})) {
+        const paid = Number(rec?.amountPaid) || 0
+        if (paid > 0 && inPeriod(rec.paidDate || rec.paidAt, period)) interest += paid
+      }
+    }
+    for (const a of additions) {
+      if (String(a.customerId) !== c.id || a.voidedAt || a.kind === 'waiver') continue
+      const amt = Number(a.amount) || 0
+      if (amt > 0 && inPeriod(a.paidAt, period)) interest += amt
+    }
+    upfront = round2(upfront)
+    interest = round2(interest)
+
+    const hasMoney = fee > 0 || upfront > 0 || interest > 0
+    if ((c.status === 'hidden' || c.status === 'voided') && !hasMoney) continue
+
+    const advanceEstimate = c.incomeType === 'commission' && fee > 0
+      ? Math.min(fee, round2((c.principal + topupPrincipal) * ADVANCE_RATE))
+      : 0
+    let excludeReason = defaultExcludeReason(c)
+    let note = ''
+    if (c.status === 'hidden') note = 'สัญญาถูกยกเลิก/ซ่อนในระบบ แต่ FlowAccount มีใบเสร็จ — ตรวจว่าควรนับหรือไม่'
+    const defaultIncluded = !excludeReason
+    const included = typeof include[c.id] === 'boolean' ? include[c.id] : defaultIncluded
+    if (included && excludeReason) { note = note || `${excludeReason} (เจ้าของสั่งนับเอง)`; excludeReason = '' }
+    if (!included && !excludeReason) excludeReason = 'เจ้าของไม่นับ'
+
+    const counted = included
+      ? round2((parts.fee ? fee : 0) + (parts.upfront ? upfront : 0) + (parts.interest ? interest : 0))
+      : 0
+
+    rows.push({
+      ...c,
+      principalWithTopups: c.principal + topupPrincipal,
+      feeDocs,
+      fee,
+      advanceEstimate,
+      serviceEstimate: round2(fee - advanceEstimate),
+      upfront,
+      interest,
+      included,
+      defaultIncluded,
+      excludeReason,
+      note,
+      counted,
+    })
+  }
+
+  // เรียง: ที่นับก่อน · ยังมีผลก่อนปิดแล้ว · วงเงินมากก่อน
+  const order = { active: 0, closed: 1, hidden: 2, voided: 3 }
+  rows.sort((a, b) => (Number(b.included) - Number(a.included)) || (order[a.status] - order[b.status]) || (b.principal - a.principal))
+
+  const unmatchedTotal = round2(unmatchedReceipts.reduce((s, r) => s + (Number(r.total) || 0), 0))
+  const sumRows = (key) => round2(rows.filter((r) => r.included).reduce((s, r) => s + r[key], 0))
+  const feeTotal = sumRows('fee')
+  const upfrontTotal = sumRows('upfront')
+  const interestTotal = sumRows('interest')
+  const unmatchedCounted = parts.fee && includeUnmatched ? unmatchedTotal : 0
+  const income = round2(
+    (parts.fee ? feeTotal : 0) + (parts.upfront ? upfrontTotal : 0) + (parts.interest ? interestTotal : 0) + unmatchedCounted,
+  )
+
+  const expenses = (snapshot?.expenses || []).filter((e) => !isVoid(e) && inPeriod(e.date, period))
+  const expenseTotal = round2(expenses.reduce((s, e) => s + (Number(e.total) || 0), 0))
+  const byMonthMap = new Map()
+  const byVendorMap = new Map()
+  for (const e of expenses) {
+    const ym = isoDay(e.date).slice(0, 7)
+    const m = byMonthMap.get(ym) || { month: ym, total: 0, count: 0 }
+    m.total = round2(m.total + (Number(e.total) || 0))
+    m.count += 1
+    byMonthMap.set(ym, m)
+    const vendor = String(e.contact || '').replace(/\s+/g, ' ').trim() || '(ไม่ระบุ)'
+    const v = byVendorMap.get(vendor) || { vendor, total: 0, count: 0 }
+    v.total = round2(v.total + (Number(e.total) || 0))
+    v.count += 1
+    byVendorMap.set(vendor, v)
+  }
+  const expensesByMonth = [...byMonthMap.values()].sort((a, b) => a.month.localeCompare(b.month))
+  const expensesByVendor = [...byVendorMap.values()].sort((a, b) => b.total - a.total)
+
+  const pnl = (snapshot?.pnl || []).filter((p) => {
+    if (!period) return true
+    const y = String(p.period || '').slice(0, 4)
+    return y >= period.from.slice(0, 4) && y <= period.to.slice(0, 4)
+  })
+
+  return {
+    period,
+    parts,
+    includeUnmatched,
+    snapshotAt: snapshot?.fetched_at || null,
+    hasSnapshot: Boolean(snapshot),
+    rows,
+    unmatchedReceipts,
+    unmatchedTotal,
+    totals: {
+      fee: feeTotal,
+      advanceEstimate: sumRows('advanceEstimate'),
+      upfront: upfrontTotal,
+      interest: interestTotal,
+      unmatched: unmatchedCounted,
+      income,
+      expenses: expenseTotal,
+      net: round2(income - expenseTotal),
+    },
+    counts: {
+      contracts: rows.length,
+      included: rows.filter((r) => r.included).length,
+      receipts: rows.reduce((s, r) => s + (r.included ? r.feeDocs.length : 0), 0) + (includeUnmatched ? unmatchedReceipts.length : 0),
+      expenses: expenses.length,
+    },
+    expenses: expenses.slice().sort((a, b) => String(a.date).localeCompare(String(b.date))),
+    expensesByMonth,
+    expensesByVendor,
+    pnl,
+  }
+}
+
+// ข้อความสูตรสั้น ๆ ไว้แสดงใต้ตัวเลขสุทธิ (คนอ่านรู้ว่านับอะไร)
+export function describeFormula(summary) {
+  const parts = []
+  if (summary.parts.fee) parts.push('ค่าบริการตามใบเสร็จ FlowAccount')
+  if (summary.parts.upfront) parts.push('ดอกเบี้ยหักล่วงหน้า')
+  if (summary.parts.interest) parts.push('ดอกเบี้ยรายงวดตามสลิป')
+  const income = parts.length ? parts.join(' + ') : '(ยังไม่เลือกส่วนประกอบรายได้)'
+  return `รายได้สุทธิ = ${income} − ค่าใช้จ่ายตามเอกสาร EXP ใน FlowAccount`
+}
+
+// ตรวจสำเนา FlowAccount ก่อนใช้ (ทั้งสคริปต์ซิงก์และหน้าเว็บ) — คืนรายการข้อผิดพลาด ว่าง = ใช้ได้
+export function validateSnapshot(snapshot) {
+  const errors = []
+  if (!snapshot || typeof snapshot !== 'object') return ['ไม่มีข้อมูล']
+  if (snapshot.version !== 1) errors.push('version ต้องเป็น 1')
+  if (!isoDay(snapshot.fetched_at)) errors.push('fetched_at ต้องเป็นวันเวลา ISO')
+  for (const key of ['receipts', 'expenses']) {
+    const list = snapshot[key]
+    if (!Array.isArray(list)) { errors.push(`${key} ต้องเป็นรายการ`); continue }
+    const seen = new Set()
+    list.forEach((d, i) => {
+      if (!d || typeof d.serial !== 'string' || !d.serial) errors.push(`${key}[${i}] ไม่มีเลขที่เอกสาร`)
+      else if (seen.has(d.serial)) errors.push(`${key}: เลขที่ ${d.serial} ซ้ำ`)
+      else seen.add(d.serial)
+      if (!isoDay(d?.date)) errors.push(`${key}[${i}] วันที่ไม่ถูกต้อง`)
+      if (!Number.isFinite(Number(d?.total))) errors.push(`${key}[${i}] ยอดไม่ถูกต้อง`)
+    })
+  }
+  if (snapshot.pnl !== undefined && !Array.isArray(snapshot.pnl)) errors.push('pnl ต้องเป็นรายการ')
+  return errors
+}

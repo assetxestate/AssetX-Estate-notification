@@ -78,6 +78,7 @@ const InvestorPage = lazyPage(() => import("./InvestorPage.jsx"));
 const DashboardPage = lazyPage(() => import("./DashboardPage.jsx"));
 const MarketingPage = lazyPage(() => import("./MarketingPage.jsx"));
 const LandDocsPage = lazyPage(() => import("./LandDocsPage.jsx"));
+const FinancePage = lazyPage(() => import("./FinancePage.jsx"));
 const TaxPage = lazyPage(() => import("./TaxPage.jsx"));
 const LegalPage = lazyPage(() => import("./LegalPage.jsx"));
 const ReservationPage = lazyPage(() => import("./ReservationPage.jsx"));
@@ -148,7 +149,7 @@ export default function App({ initialView = "main", onLogout }) {
   );
   const openView = (view) => {
     setCurrentView(view);
-    const nextPath = view === "marketing" ? "/marketing" : view === "landdocs" ? "/land-docs" : "/";
+    const nextPath = view === "marketing" ? "/marketing" : view === "landdocs" ? "/land-docs" : view === "finance" ? "/finance" : "/";
     if (window.location.pathname !== nextPath) window.history.pushState({}, "", nextPath);
   };
 
@@ -897,6 +898,22 @@ export default function App({ initialView = "main", onLogout }) {
                 เอกสารที่ดิน
               </button>
               <button
+                onClick={() => openView(currentView === "finance" ? "main" : "finance")}
+                title="สรุปรายได้สุทธิ: ค่าบริการตามใบเสร็จ FlowAccount − ค่าใช้จ่ายบริษัท เลือกช่วงเวลาและสัญญาที่นับได้"
+                style={{
+                  background: currentView === "finance" ? withAlpha(BRAND.teal, "26") : withAlpha(BRAND.gold, "1F"),
+                  border: `1px solid ${currentView === "finance" ? BRAND.teal : BRAND.gold}`,
+                  padding: "6px 14px",
+                  borderRadius: 8,
+                  color: currentView === "finance" ? BRAND.teal : BRAND.gold,
+                  fontSize: 12,
+                  fontWeight: 700,
+                  cursor: "pointer",
+                }}
+              >
+                รายได้สุทธิ
+              </button>
+              <button
                 onClick={() => openView(currentView === "marketing" ? "main" : "marketing")}
                 style={{
                   background: currentView === "marketing" ? "rgba(45,212,191,0.15)" : "rgba(124,58,237,0.12)",
@@ -945,6 +962,10 @@ export default function App({ initialView = "main", onLogout }) {
 
         {currentView === "landdocs" && (
           <LandDocsPage onBack={() => openView("main")} />
+        )}
+
+        {currentView === "finance" && (
+          <FinancePage onBack={() => openView("main")} />
         )}
 
         {currentView === "marketing" && (
