@@ -1,6 +1,7 @@
 // เทสต์สรุปรายได้สุทธิ (หน้า /finance) — ข้อมูลสมมติทั้งหมด ไม่ใช้ชื่อ/ยอดของลูกค้าจริง
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { expenseDocTags, hasExpenseItems } from './financeSummary.js'
 import {
   ADVANCE_RATE, DEFAULT_PREFS, EXPENSE_BASES, buildContracts, buildFinanceSummary, describeFormula, inPeriod, matchReceipts,
   monthEnd, monthRange, normalizeName, pnlExpensesForPeriod, resolvePeriod, thaiDate, thaiMonth, validateSnapshot,
@@ -78,8 +79,9 @@ const snapshot = {
   ],
   expenses: [
     { serial: 'EXP1', date: '2025-12-06', contact: 'ค่าเช่า', total: 30000, status: 'paid' },
-    { serial: 'EXP2', date: '2026-01-08', contact: 'ค่าเช่า', total: 30000, status: 'paid' },
-    { serial: 'EXP3', date: '2026-01-30', contact: 'ค่าโทรศัพท์', total: 1603.93, status: 'paid' },
+    // สองใบนี้มีรายการในใบ (รูปแบบสำเนาตั้งแต่ 12 ธ.ค. 2569) · EXP1 ไม่มี = สำเนาแบบเก่า
+    { serial: 'EXP2', date: '2026-01-08', contact: 'ค่าเช่า', total: 30000, status: 'paid', items: [{ desc: 'ค่าเช่าอาคารสำนักงาน เดือน มกราคม', qty: 1, unit: 'เดือน', total: 30000, category: 'ค่าเช่าออฟฟิศ', account: '53032.02' }], vat: 0, wht: true, payment: 'transfer' },
+    { serial: 'EXP3', date: '2026-01-30', contact: 'ค่าโทรศัพท์', total: 1603.93, status: 'paid', items: [{ desc: 'รอบค่าใช้บริการเดือน มกราคม', qty: 1, unit: '', total: 1499, category: 'ค่าใช้จ่ายทั่วไป', account: '59910' }], vat: 104.93, wht: true, payment: 'cash', reference: 'INV-X1', note: 'กรรมการสำรองจ่าย' },
     { serial: 'EXP4', date: '2026-02-03', contact: 'ค่าเช่า', total: 30000, status: 'void' },
   ],
   // งบกำไรขาดทุนสมมติ: รายปี 2 ปี + รายเดือน 4 เดือน (ผลรวมรายเดือนของแต่ละปีเท่ากับรายปี เหมือนไฟล์จริง)
@@ -242,6 +244,42 @@ test('validateSnapshot: ไฟล์ดีผ่าน · เลขที่ซ�
   assert.ok(badPnl.some((e) => e.includes('งวด 2026 ซ้ำ')))
   assert.ok(badPnl.some((e) => e.includes('ค่าใช้จ่ายรวมไม่ถูกต้อง')))
   assert.deepEqual(validateSnapshot({ ...snapshot, pnl: undefined }), [], 'ไม่มีงบก็ยังใช้ได้')
+  // รายการในใบเป็นช่องเสริม: ไม่มีผ่าน · มีแต่ไม่ใช่รายการ หรือยอดในรายการไม่ใช่ตัวเลข = ไม่ผ่าน
+  const badItems = validateSnapshot({ ...snapshot, expenses: [...snapshot.expenses,
+    { serial: 'EXP9', date: '2026-03-01', total: 1, items: 'x' },
+    { serial: 'EXP10', date: '2026-03-02', total: 1, items: [{ desc: 'a', total: 'nan' }, 7] },
+  ] })
+  assert.ok(badItems.some((e) => e.includes('expenses[4] items ต้องเป็นรายการ')))
+  assert.ok(badItems.some((e) => e.includes('expenses[5].items[0] ยอดไม่ถูกต้อง')))
+  assert.ok(badItems.some((e) => e.includes('expenses[5].items[1] ไม่ใช่รายการ')))
+  assert.deepEqual(validateSnapshot({ ...snapshot, expenses: [{ serial: 'EXP8', date: '2026-03-01', total: 1, items: [] }] }), [], 'รายการว่างก็ผ่าน')
+})
+
+test('กดดูรายการในใบ: เดือน/ผู้รับเงินถือเอกสารของตัวเอง (docs) เรียงตามวัน · รายการตามสำเนาไม่คำนวณเพิ่ม · ป้ายใบ · สำเนาเก่าไม่มีรายการ', () => {
+  const s = buildFinanceSummary(input)
+  const jan = s.expensesByMonth.find((m) => m.month === '2026-01')
+  assert.deepEqual(jan.docs.map((d) => d.serial), ['EXP2', 'EXP3'])
+  assert.equal(jan.count, jan.docs.length)
+  assert.equal(jan.total, 31603.93, 'ยอดเดือนยังเป็นผลบวกของยอดใบ ไม่ใช่ผลบวกของรายการ (VAT อยู่นอกรายการ)')
+  assert.equal(jan.docs[1].items[0].total, 1499)
+  assert.equal(jan.docs[1].vat, 104.93)
+  const rent = s.expensesByVendor.find((v) => v.vendor === 'ค่าเช่า')
+  assert.deepEqual(rent.docs.map((d) => d.serial), ['EXP1', 'EXP2'], 'ใบที่ยกเลิก (EXP4) ไม่อยู่ในผู้รับเงิน')
+  assert.equal(s.counts.expensesWithItems, 2)
+  assert.deepEqual(s.expenses.map((e) => e.serial), ['EXP1', 'EXP2', 'EXP3'])
+  assert.equal(hasExpenseItems(jan.docs[0]), true)
+  assert.equal(hasExpenseItems(s.expenses[0]), false, 'EXP1 เป็นสำเนาเก่า ไม่มีรายการ')
+  assert.equal(hasExpenseItems(null), false)
+  assert.deepEqual(expenseDocTags(jan.docs[1]), ['VAT 104.93', 'หัก ณ ที่จ่าย', 'เงินสด', 'อ้างอิง INV-X1'])
+  assert.deepEqual(expenseDocTags(jan.docs[0]), ['หัก ณ ที่จ่าย', 'โอนเงิน'])
+  assert.deepEqual(expenseDocTags({ payment: 'somethingNew', vat: 70000 }), ['VAT 70,000.00', 'somethingNew'], 'ช่องทางที่ไม่รู้จักแสดงตามเดิม')
+  assert.deepEqual(expenseDocTags(s.expenses[0]), [])
+  assert.deepEqual(expenseDocTags(null), [])
+  // สำเนาที่ไม่มีรายการเลย: นับได้ 0 ให้หน้าเว็บบอกให้ซิงก์ใหม่ · ยอดและจำนวนใบไม่เปลี่ยน
+  const old = buildFinanceSummary({ ...input, snapshot: { ...snapshot, expenses: snapshot.expenses.map(({ items, vat, wht, payment, reference, note, ...rest }) => rest) } })
+  assert.equal(old.counts.expensesWithItems, 0)
+  assert.equal(old.counts.expenses, s.counts.expenses)
+  assert.equal(old.totals.expenseDocs, s.totals.expenseDocs)
 })
 
 test('หักตามงบกำไรขาดทุน: ทั้งหมด/ปีเต็มใช้งบรายปี · กำหนดเองใช้งบรายเดือน · สูตรบอกว่าหักตามงบ', () => {

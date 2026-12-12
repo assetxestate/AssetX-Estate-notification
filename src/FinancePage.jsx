@@ -3,12 +3,12 @@
 // ข้อมูลสองทาง: ระบบนี้ (สัญญา สลิป ชำระเพิ่ม วงเงินเพิ่ม) + สำเนา FlowAccount จาก /api/finance (Claude ซิงก์ด้วย scripts/finance-sync.mjs)
 // ตรรกะทั้งหมดอยู่ใน src/lib/financeSummary.js — หน้านี้แค่โหลด แสดง และจำตัวเลือกของเครื่องนี้ใน localStorage
 // ไม่มีการเขียนกลับระบบใด ๆ · ตัวเลขทุกตัวมาจากเอกสาร/สลิปจริง ไม่ประมาณการ (ยกเว้นส่วนแยก Advance 2% ที่กำกับว่าโดยประมาณ)
-import React, { useEffect, useMemo, useState } from 'react'
+import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { BRAND } from './lib/config.js'
 import { withAlpha } from './lib/theme.js'
 import { getAllTopups, getContractStatuses, getCustomers, getPaymentAdditions, getPaymentRecords } from './lib/api.js'
 import {
-  DEFAULT_PREFS, EXPENSE_BASES, INCOME_PARTS, INCOME_TYPE_LABEL, buildFinanceSummary, describeFormula, isoDay, thaiDate, thaiMonth, validateSnapshot,
+  DEFAULT_PREFS, EXPENSE_BASES, INCOME_PARTS, INCOME_TYPE_LABEL, buildFinanceSummary, describeFormula, expenseDocTags, hasExpenseItems, isoDay, thaiDate, thaiMonth, validateSnapshot,
 } from './lib/financeSummary.js'
 
 const PREFS_KEY = 'assetx_finance_prefs_v1'
@@ -76,6 +76,137 @@ function Notice({ tone = 'info', children }) {
   )
 }
 
+// รายการในใบค่าใช้จ่ายหนึ่งใบ — ทุกตัวเลขตามสำเนา FlowAccount ไม่คำนวณเพิ่ม (ยอดรายการ + VAT อาจไม่เท่ายอดใบ ก็แสดงตามเอกสาร)
+// ใบที่สำเนายังไม่มีรายการ (ซิงก์ก่อน 12 ธ.ค. 2569) บอกตรง ๆ ไม่เดา
+function ExpenseDocDetail({ doc }) {
+  const tags = expenseDocTags(doc)
+  return (
+    <div style={{ padding: '4px 0 8px 22px' }}>
+      {hasExpenseItems(doc) ? (
+        <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+          <thead>
+            <tr>
+              <th style={{ ...thStyle, padding: '4px 8px' }}>รายการในใบ</th>
+              <th style={{ ...thStyle, padding: '4px 8px', textAlign: 'right' }}>จำนวน</th>
+              <th style={{ ...thStyle, padding: '4px 8px', textAlign: 'right' }}>ยอด</th>
+              <th style={{ ...thStyle, padding: '4px 8px' }}>หมวด · บัญชี</th>
+            </tr>
+          </thead>
+          <tbody>
+            {doc.items.map((it, i) => (
+              <tr key={i}>
+                <td style={{ ...tdStyle, padding: '4px 8px', fontSize: 12 }}>{it.desc || '—'}</td>
+                <td style={{ ...numStyle, padding: '4px 8px', fontSize: 12, color: BRAND.textSec }}>{it.qty ?? ''}{it.unit ? ` ${it.unit}` : ''}</td>
+                <td style={{ ...numStyle, padding: '4px 8px', fontSize: 12 }}>{baht(it.total)}</td>
+                <td style={{ ...tdStyle, padding: '4px 8px', fontSize: 11, color: BRAND.textMut }}>{[it.category, it.account].filter(Boolean).join(' · ') || '—'}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      ) : (
+        <div style={{ fontSize: 11, color: BRAND.textMut }}>สำเนายังไม่มีรายการในใบนี้ — บอก Claude ว่า "ซิงก์ FlowAccount" เพื่อดึงรายการในใบ</div>
+      )}
+      {(tags.length > 0 || doc.note) && (
+        <div style={{ fontSize: 11, color: BRAND.textMut, marginTop: 6, lineHeight: 1.6 }}>
+          {tags.length > 0 && <div>{tags.join(' · ')}</div>}
+          {doc.note && <div>หมายเหตุในใบ: {doc.note}</div>}
+        </div>
+      )}
+    </div>
+  )
+}
+
+// เอกสารทุกใบของเดือนหรือผู้รับเงินที่กดเลือก พร้อมรายการในใบ — ตารางเต็มความกว้างใต้ตารางสรุป (กดครั้งเดียวเห็นครบ — เจ้าของขอ 12 ธ.ค. 2569)
+// ไม่กางในคอลัมน์สรุปเพราะกว้างแค่ ~260px รายการถูกบีบจนอ่านไม่ออก · หนึ่งใบ = แถวหัวใบ (เลขที่ วันที่ ผู้รับเงิน ยอดใบ) ครอบแถวรายการด้วย rowSpan
+function ExpenseDocSheet({ title, docs, onClose }) {
+  const ref = useRef(null)
+  useEffect(() => { ref.current?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' }) }, [])
+  const cell = { ...tdStyle, padding: '5px 8px', fontSize: 12 }
+  const num = { ...numStyle, padding: '5px 8px', fontSize: 12 }
+  const docEdge = { borderBottom: `1px solid ${BRAND.border}` }
+  return (
+    <div ref={ref} style={{ border: `1px solid ${BRAND.border}`, borderRadius: 10, padding: '10px 12px', overflowX: 'auto' }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 6 }}>
+        <div style={{ fontSize: 12, fontWeight: 800, color: BRAND.textPri }}>{title}</div>
+        <div style={{ flex: 1 }} />
+        <button type="button" className="fin-no-print" style={btn(false)} onClick={onClose}>ปิด</button>
+      </div>
+      <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+        <thead>
+          <tr>
+            <th style={thStyle}>เลขที่</th>
+            <th style={thStyle}>วันที่</th>
+            <th style={thStyle}>ผู้รับเงิน</th>
+            <th style={thStyle}>รายการในใบ</th>
+            <th style={{ ...thStyle, textAlign: 'right' }}>จำนวน</th>
+            <th style={{ ...thStyle, textAlign: 'right' }}>ยอดรายการ</th>
+            <th style={thStyle}>หมวด · บัญชี</th>
+            <th style={{ ...thStyle, textAlign: 'right' }}>ยอดใบ</th>
+          </tr>
+        </thead>
+        <tbody>
+          {docs.map((e) => {
+            const tags = expenseDocTags(e)
+            const rows = hasExpenseItems(e) ? e.items : [null]
+            const hasFoot = tags.length > 0 || Boolean(e.note)
+            const span = rows.length + (hasFoot ? 1 : 0)
+            return (
+              <React.Fragment key={e.serial}>
+                {rows.map((it, i) => {
+                  const last = !hasFoot && i === rows.length - 1
+                  return (
+                    <tr key={i}>
+                      {i === 0 && (
+                        <>
+                          <td rowSpan={span} style={{ ...cell, ...docEdge, fontWeight: 700, whiteSpace: 'nowrap' }}>{e.serial}</td>
+                          <td rowSpan={span} style={{ ...cell, ...docEdge, whiteSpace: 'nowrap' }}>{thaiDate(e.date)}</td>
+                          <td rowSpan={span} style={{ ...cell, ...docEdge }}>{e.contact}</td>
+                        </>
+                      )}
+                      {it ? (
+                        <>
+                          <td style={{ ...cell, ...(last ? docEdge : {}) }}>{it.desc || '—'}</td>
+                          <td style={{ ...num, ...(last ? docEdge : {}), color: BRAND.textSec }}>{it.qty ?? ''}{it.unit ? ` ${it.unit}` : ''}</td>
+                          <td style={{ ...num, ...(last ? docEdge : {}) }}>{baht(it.total)}</td>
+                          <td style={{ ...cell, ...(last ? docEdge : {}), fontSize: 11, color: BRAND.textMut, whiteSpace: 'nowrap' }}>{[it.category, it.account].filter(Boolean).join(' · ') || '—'}</td>
+                        </>
+                      ) : (
+                        <td colSpan={4} style={{ ...cell, ...(last ? docEdge : {}), fontSize: 11, color: BRAND.textMut }}>สำเนายังไม่มีรายการในใบนี้ — บอก Claude ว่า "ซิงก์ FlowAccount" เพื่อดึงรายการในใบ</td>
+                      )}
+                      {i === 0 && <td rowSpan={span} style={{ ...num, ...docEdge, fontWeight: 700 }}>{baht(e.total)}</td>}
+                    </tr>
+                  )
+                })}
+                {hasFoot && (
+                  <tr>
+                    <td colSpan={4} style={{ ...cell, ...docEdge, fontSize: 11, color: BRAND.textMut, lineHeight: 1.6 }}>
+                      {tags.join(' · ')}{e.note ? `${tags.length ? ' · ' : ''}หมายเหตุในใบ: ${e.note}` : ''}
+                    </td>
+                  </tr>
+                )}
+              </React.Fragment>
+            )
+          })}
+        </tbody>
+      </table>
+    </div>
+  )
+}
+
+// แถวที่กดกางได้ (เดือน · ผู้รับเงิน · ใบ) — ใช้ปุ่มคีย์บอร์ดได้ด้วย
+function toggleRowProps(open, onToggle, title) {
+  return {
+    role: 'button',
+    tabIndex: 0,
+    'aria-expanded': open,
+    title,
+    onClick: onToggle,
+    onKeyDown: (ev) => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); onToggle() } },
+    style: { cursor: 'pointer', background: open ? withAlpha(BRAND.teal, '0d') : 'transparent' },
+  }
+}
+const chevron = (open) => <span aria-hidden="true" style={{ color: BRAND.textMut, display: 'inline-block', width: 14 }}>{open ? '▾' : '▸'}</span>
+
 // รายชื่อเดือนที่มีข้อมูล (จากใบเสร็จ ค่าใช้จ่าย และสลิป) สำหรับช่วงกำหนดเอง — ปีเป็น พ.ศ. ตามกติกาของแอป
 function monthOptions(snapshot, paymentRecords) {
   const set = new Set()
@@ -114,6 +245,14 @@ export default function FinancePage({ onBack }) {
   const [errors, setErrors] = useState([])
   const [showExpenses, setShowExpenses] = useState(false)
   const [showAllExpenses, setShowAllExpenses] = useState(false)
+  // แถวที่กางอยู่ในการ์ดค่าใช้จ่าย (เดือน · ผู้รับเงิน · ใบ) — จำแค่ในหน้า ไม่ลง localStorage
+  const [openMonths, setOpenMonths] = useState({})
+  const [openVendors, setOpenVendors] = useState({})
+  const [openDocs, setOpenDocs] = useState({})
+  const toggleIn = (setter) => (key) => setter((o) => ({ ...o, [key]: !o[key] }))
+  const toggleMonth = toggleIn(setOpenMonths)
+  const toggleVendor = toggleIn(setOpenVendors)
+  const toggleDoc = toggleIn(setOpenDocs)
 
   useEffect(() => { savePrefs(prefs) }, [prefs])
 
@@ -416,6 +555,11 @@ export default function FinancePage({ onBack }) {
                 <Notice tone="warn">คิดค่าใช้จ่ายตามงบในช่วงนี้ไม่ได้ จึงไม่แสดงตัวเลข (ไม่ใช่ศูนย์): {summary.expenseReason}</Notice>
               </div>
             )}
+            {!pnlMode && summary.counts.expenses > 0 && summary.counts.expensesWithItems === 0 && (
+              <div className="fin-no-print" style={{ marginTop: 10 }}>
+                <Notice tone="warn">สำเนา FlowAccount ชุดนี้ยังไม่มีรายการในใบ (ซิงก์ก่อนที่ระบบเริ่มเก็บรายการ) — บอก Claude ว่า "ซิงก์ FlowAccount" แล้วกดที่เดือนจะเห็นว่าแต่ละใบมีรายการอะไร</Notice>
+              </div>
+            )}
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: 14, marginTop: 12 }}>
               {pnlMode ? (
                 <>
@@ -458,15 +602,19 @@ export default function FinancePage({ onBack }) {
               ) : (
                 <>
                   <div>
-                    <div style={{ fontSize: 11, fontWeight: 700, color: BRAND.textSec, marginBottom: 6 }}>รายเดือน</div>
+                    <div style={{ fontSize: 11, fontWeight: 700, color: BRAND.textSec, marginBottom: 6 }}>
+                      รายเดือน <span className="fin-no-print" style={{ fontWeight: 400, color: BRAND.textMut }}>· กดที่เดือนเพื่อดูว่าแต่ละใบมีรายการอะไร</span>
+                    </div>
                     <table style={{ width: '100%', borderCollapse: 'collapse' }}>
                       <tbody>
                         {summary.expensesByMonth.map((m) => (
-                          <tr key={m.month}>
-                            <td style={{ ...tdStyle, padding: '5px 8px', fontSize: 12 }}>{thaiMonth(m.month)}</td>
-                            <td style={{ ...tdStyle, padding: '5px 8px', fontSize: 11, color: BRAND.textMut }}>{m.count} ใบ</td>
-                            <td style={{ ...numStyle, padding: '5px 8px', fontSize: 12 }}>{baht(m.total)}</td>
-                          </tr>
+                          <React.Fragment key={m.month}>
+                            <tr {...toggleRowProps(Boolean(openMonths[m.month]), () => toggleMonth(m.month), 'กดเพื่อดูเอกสารและรายการในใบของเดือนนี้')}>
+                              <td style={{ ...tdStyle, padding: '5px 8px', fontSize: 12 }}>{chevron(Boolean(openMonths[m.month]))}{thaiMonth(m.month)}</td>
+                              <td style={{ ...tdStyle, padding: '5px 8px', fontSize: 11, color: BRAND.textMut }}>{m.count} ใบ</td>
+                              <td style={{ ...numStyle, padding: '5px 8px', fontSize: 12 }}>{baht(m.total)}</td>
+                            </tr>
+                          </React.Fragment>
                         ))}
                         {summary.expensesByMonth.length === 0 && <tr><td style={{ ...tdStyle, color: BRAND.textMut, fontSize: 12 }}>ไม่มีเอกสารค่าใช้จ่ายในช่วงนี้</td></tr>}
                       </tbody>
@@ -479,15 +627,19 @@ export default function FinancePage({ onBack }) {
                     </table>
                   </div>
                   <div>
-                    <div style={{ fontSize: 11, fontWeight: 700, color: BRAND.textSec, marginBottom: 6 }}>ผู้รับเงินที่จ่ายมากสุด</div>
+                    <div style={{ fontSize: 11, fontWeight: 700, color: BRAND.textSec, marginBottom: 6 }}>
+                      ผู้รับเงินที่จ่ายมากสุด <span className="fin-no-print" style={{ fontWeight: 400, color: BRAND.textMut }}>· กดที่ชื่อเพื่อดูใบและรายการ</span>
+                    </div>
                     <table style={{ width: '100%', borderCollapse: 'collapse' }}>
                       <tbody>
                         {summary.expensesByVendor.slice(0, showExpenses ? 50 : 8).map((v) => (
-                          <tr key={v.vendor}>
-                            <td style={{ ...tdStyle, padding: '5px 8px', fontSize: 12 }}>{v.vendor}</td>
-                            <td style={{ ...tdStyle, padding: '5px 8px', fontSize: 11, color: BRAND.textMut, whiteSpace: 'nowrap' }}>{v.count} ใบ</td>
-                            <td style={{ ...numStyle, padding: '5px 8px', fontSize: 12 }}>{baht(v.total)}</td>
-                          </tr>
+                          <React.Fragment key={v.vendor}>
+                            <tr {...toggleRowProps(Boolean(openVendors[v.vendor]), () => toggleVendor(v.vendor), 'กดเพื่อดูเอกสารและรายการในใบของผู้รับเงินรายนี้')}>
+                              <td style={{ ...tdStyle, padding: '5px 8px', fontSize: 12 }}>{chevron(Boolean(openVendors[v.vendor]))}{v.vendor}</td>
+                              <td style={{ ...tdStyle, padding: '5px 8px', fontSize: 11, color: BRAND.textMut, whiteSpace: 'nowrap' }}>{v.count} ใบ</td>
+                              <td style={{ ...numStyle, padding: '5px 8px', fontSize: 12 }}>{baht(v.total)}</td>
+                            </tr>
+                          </React.Fragment>
                         ))}
                       </tbody>
                     </table>
@@ -514,21 +666,41 @@ export default function FinancePage({ onBack }) {
                 </div>
               )}
             </div>
+            {!pnlMode && (summary.expensesByMonth.some((m) => openMonths[m.month]) || summary.expensesByVendor.some((v) => openVendors[v.vendor])) && (
+              <div style={{ marginTop: 14, display: 'grid', gap: 12 }}>
+                {summary.expensesByMonth.filter((m) => openMonths[m.month]).map((m) => (
+                  <ExpenseDocSheet key={`m-${m.month}`} title={`${thaiMonth(m.month)} · ${m.count} ใบ · ฿${baht(m.total)}`} docs={m.docs} onClose={() => toggleMonth(m.month)} />
+                ))}
+                {summary.expensesByVendor.filter((v) => openVendors[v.vendor]).map((v) => (
+                  <ExpenseDocSheet key={`v-${v.vendor}`} title={`${v.vendor} · ${v.count} ใบ · ฿${baht(v.total)}`} docs={v.docs} onClose={() => toggleVendor(v.vendor)} />
+                ))}
+              </div>
+            )}
             {showExpenses && (
               <div style={{ marginTop: 14, overflowX: 'auto' }}>
-                <div style={{ fontSize: 11, fontWeight: 700, color: BRAND.textSec, marginBottom: 6 }}>เอกสารค่าใช้จ่ายทุกใบในช่วงที่เลือก</div>
+                <div style={{ fontSize: 11, fontWeight: 700, color: BRAND.textSec, marginBottom: 6 }}>
+                  เอกสารค่าใช้จ่ายทุกใบในช่วงที่เลือก <span className="fin-no-print" style={{ fontWeight: 400, color: BRAND.textMut }}>· กดที่ใบเพื่อดูรายการ</span>
+                </div>
                 <table style={{ width: '100%', borderCollapse: 'collapse' }}>
                   <thead>
-                    <tr><th style={thStyle}>เลขที่</th><th style={thStyle}>วันที่</th><th style={thStyle}>ผู้รับเงิน</th><th style={{ ...thStyle, textAlign: 'right' }}>ยอด</th></tr>
+                    <tr><th style={thStyle}>เลขที่</th><th style={thStyle}>วันที่</th><th style={thStyle}>ผู้รับเงิน</th><th style={thStyle}>รายการ</th><th style={{ ...thStyle, textAlign: 'right' }}>ยอด</th></tr>
                   </thead>
                   <tbody>
                     {(showAllExpenses ? summary.expenses : summary.expenses.slice(-40)).map((e) => (
-                      <tr key={e.serial}>
-                        <td style={{ ...tdStyle, padding: '5px 8px', fontSize: 12 }}>{e.serial}</td>
-                        <td style={{ ...tdStyle, padding: '5px 8px', fontSize: 12, whiteSpace: 'nowrap' }}>{thaiDate(e.date)}</td>
-                        <td style={{ ...tdStyle, padding: '5px 8px', fontSize: 12 }}>{e.contact}</td>
-                        <td style={{ ...numStyle, padding: '5px 8px', fontSize: 12 }}>{baht(e.total)}</td>
-                      </tr>
+                      <React.Fragment key={e.serial}>
+                        <tr {...toggleRowProps(Boolean(openDocs[e.serial]), () => toggleDoc(e.serial), 'กดเพื่อดูรายการในใบ')}>
+                          <td style={{ ...tdStyle, padding: '5px 8px', fontSize: 12, whiteSpace: 'nowrap' }}>{chevron(Boolean(openDocs[e.serial]))}{e.serial}</td>
+                          <td style={{ ...tdStyle, padding: '5px 8px', fontSize: 12, whiteSpace: 'nowrap' }}>{thaiDate(e.date)}</td>
+                          <td style={{ ...tdStyle, padding: '5px 8px', fontSize: 12 }}>{e.contact}</td>
+                          <td style={{ ...tdStyle, padding: '5px 8px', fontSize: 11, color: BRAND.textMut, whiteSpace: 'nowrap' }}>{hasExpenseItems(e) ? `${e.items.length} รายการ` : '—'}</td>
+                          <td style={{ ...numStyle, padding: '5px 8px', fontSize: 12 }}>{baht(e.total)}</td>
+                        </tr>
+                        {openDocs[e.serial] && (
+                          <tr>
+                            <td colSpan={5} style={{ padding: 0, borderBottom: `1px solid ${BRAND.borderLt}` }}><ExpenseDocDetail doc={e} /></td>
+                          </tr>
+                        )}
+                      </React.Fragment>
                     ))}
                   </tbody>
                 </table>

@@ -5,8 +5,10 @@
 //   node scripts/finance-sync.mjs check <ไฟล์.json>  ตรวจไฟล์อย่างเดียว ไม่อัปโหลด
 // ไฟล์ JSON (version 1) ได้มาจากการที่ Claude ดึง FlowAccount ผ่านตัวเชื่อม claude.ai แล้วเขียนลง .local/finance/ (นอก git):
 //   { version: 1, fetched_at, source, receipts: [{serial,date,contact,total,status,note?}], invoices: [...],
-//     expenses: [{serial,date,contact,total,status}], pnl: [{period,totalRevenue,totalExpenses,netProfit,revenue:[],expenses:[]}],
+//     expenses: [{serial,date,contact,total,status, items?:[{desc,qty,unit,total,category,account}], vat?, wht?, payment?, reference?, note?}],
+//     pnl: [{period,totalRevenue,totalExpenses,netProfit,revenue:[],expenses:[]}],
 //     reported: { receipts_total, expenses_total } }   ← ยอดรวมที่ FlowAccount รายงานเอง ใช้เทียบกับผลบวกของแถว
+//   items ฯลฯ = รายการในใบค่าใช้จ่าย (ตั้งแต่ 12 ธ.ค. 2569 · ดู docs/finance-summary.md) ยอดรายการ+VAT ไม่จำเป็นต้องเท่ายอดใบ ไม่ใช่เงื่อนไขตรวจ
 // กติกา: ไม่เขียนทับไฟล์เดิม (ชื่อไฟล์ = เวลา) · ไม่ลบ · ใช้ service key จาก .env.local เท่านั้น · ห้ามเอาไฟล์สำเนาเข้า git
 import fs from 'node:fs'
 import path from 'node:path'

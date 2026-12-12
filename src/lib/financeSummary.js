@@ -228,6 +228,29 @@ function isVoid(doc) {
   return s === 'void' || s === 'voided' || s === 'cancelled'
 }
 
+// ช่องทางจ่ายของเอกสารค่าใช้จ่าย (methodPayment ของ FlowAccount) → คำไทย · ค่าที่ไม่รู้จักแสดงตามเดิม
+export const PAYMENT_LABEL = Object.freeze({
+  transfer: 'โอนเงิน',
+  cash: 'เงินสด',
+  cheque: 'เช็ค',
+  creditCard: 'บัตรเครดิต',
+  multiplePaymentChannel: 'หลายช่องทาง',
+})
+
+// ใบนี้มีรายการในใบมากับสำเนาไหม (สำเนาที่ซิงก์ก่อน 12 ธ.ค. 2569 ไม่มี)
+export const hasExpenseItems = (doc) => Array.isArray(doc?.items) && doc.items.length > 0
+
+// ป้ายสั้น ๆ ของเอกสารค่าใช้จ่ายหนึ่งใบ (VAT · หัก ณ ที่จ่าย · ช่องทางจ่าย · เลขอ้างอิง) — ทุกค่ามาจากสำเนา ไม่คำนวณเพิ่ม
+export function expenseDocTags(doc) {
+  const tags = []
+  if (!doc || typeof doc !== 'object') return tags
+  if (Number(doc.vat) > 0) tags.push(`VAT ${round2(doc.vat).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`)
+  if (doc.wht === true) tags.push('หัก ณ ที่จ่าย')
+  if (doc.payment) tags.push(PAYMENT_LABEL[doc.payment] || String(doc.payment))
+  if (doc.reference) tags.push(`อ้างอิง ${doc.reference}`)
+  return tags
+}
+
 // เหตุผลที่ไม่นับเป็นค่าเริ่มต้น (ว่าง = นับ)
 // แถวที่ซ่อนในระบบ (is_cancelled ไม่มีสถานะ) = ไม่ใช่สัญญาที่มีผล — เจ้าของยืนยัน 12 ธ.ค. 2569 ว่ารายการแบบนี้คือดีลที่ไม่ได้ทำจริง
 // แม้ FlowAccount ยังมีใบเสร็จก็ไม่นับ (เอกสารนั้นต้องไปยกเลิกใน FlowAccount)
@@ -425,18 +448,23 @@ export function buildFinanceSummary(input = {}, prefs = DEFAULT_PREFS) {
 
   const expenses = (snapshot?.expenses || []).filter((e) => !isVoid(e) && inPeriod(e.date, period))
   const expenseTotal = round2(expenses.reduce((s, e) => s + (Number(e.total) || 0), 0))
+  // เรียงตามวันแล้วเลขที่ — แถวของเดือน/ผู้รับเงินถือเอกสารของตัวเอง (docs) ให้หน้าเว็บกดกางดูได้ว่าแต่ละใบมีรายการอะไร (เจ้าของขอ 12 ธ.ค. 2569)
+  // รายการในใบ (items · vat · wht · payment · reference · note) มากับสำเนาตามที่ FlowAccount ให้ ไม่คำนวณเพิ่ม · สำเนาเก่าไม่มี = docs ยังอยู่แต่ไม่มีรายการ
+  const expensesSorted = expenses.slice().sort((a, b) => String(a.date).localeCompare(String(b.date)) || String(a.serial).localeCompare(String(b.serial)))
   const byMonthMap = new Map()
   const byVendorMap = new Map()
-  for (const e of expenses) {
+  for (const e of expensesSorted) {
     const ym = isoDay(e.date).slice(0, 7)
-    const m = byMonthMap.get(ym) || { month: ym, total: 0, count: 0 }
+    const m = byMonthMap.get(ym) || { month: ym, total: 0, count: 0, docs: [] }
     m.total = round2(m.total + (Number(e.total) || 0))
     m.count += 1
+    m.docs.push(e)
     byMonthMap.set(ym, m)
     const vendor = String(e.contact || '').replace(/\s+/g, ' ').trim() || '(ไม่ระบุ)'
-    const v = byVendorMap.get(vendor) || { vendor, total: 0, count: 0 }
+    const v = byVendorMap.get(vendor) || { vendor, total: 0, count: 0, docs: [] }
     v.total = round2(v.total + (Number(e.total) || 0))
     v.count += 1
+    v.docs.push(e)
     byVendorMap.set(vendor, v)
   }
   const expensesByMonth = [...byMonthMap.values()].sort((a, b) => a.month.localeCompare(b.month))
@@ -485,8 +513,9 @@ export function buildFinanceSummary(input = {}, prefs = DEFAULT_PREFS) {
       included: rows.filter((r) => r.included).length,
       receipts: rows.reduce((s, r) => s + (r.included ? r.feeDocs.length : 0), 0) + (includeUnmatched ? unmatchedReceipts.length : 0),
       expenses: expenses.length,
+      expensesWithItems: expenses.filter(hasExpenseItems).length,   // 0 ทั้งที่มีใบ = สำเนาเก่าที่ยังไม่ได้ดึงรายการในใบ
     },
-    expenses: expenses.slice().sort((a, b) => String(a.date).localeCompare(String(b.date))),
+    expenses: expensesSorted,
     expensesByMonth,
     expensesByVendor,
     pnl,
@@ -522,6 +551,14 @@ export function validateSnapshot(snapshot) {
       else seen.add(d.serial)
       if (!isoDay(d?.date)) errors.push(`${key}[${i}] วันที่ไม่ถูกต้อง`)
       if (!Number.isFinite(Number(d?.total))) errors.push(`${key}[${i}] ยอดไม่ถูกต้อง`)
+      // รายการในใบเป็นช่องเสริม (สำเนาเก่าไม่มี) — มีแล้วต้องเป็นรายการของวัตถุที่มียอดเป็นตัวเลข ส่วนคำบรรยาย/หมวดไม่บังคับ
+      if (key === 'expenses' && d?.items !== undefined) {
+        if (!Array.isArray(d.items)) errors.push(`${key}[${i}] items ต้องเป็นรายการ`)
+        else d.items.forEach((it, j) => {
+          if (!it || typeof it !== 'object') errors.push(`${key}[${i}].items[${j}] ไม่ใช่รายการ`)
+          else if (!Number.isFinite(Number(it.total))) errors.push(`${key}[${i}].items[${j}] ยอดไม่ถูกต้อง`)
+        })
+      }
     })
   }
   if (snapshot.pnl !== undefined) {
