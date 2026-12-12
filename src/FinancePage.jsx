@@ -314,7 +314,7 @@ export default function FinancePage({ onBack }) {
           <div style={{ ...card, padding: 0, overflow: 'hidden', marginBottom: 12 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '14px 18px 8px' }}>
               <div style={{ fontSize: 13, fontWeight: 800, color: BRAND.textPri }}>รายสัญญา</div>
-              <div style={{ fontSize: 11, color: BRAND.textMut }}>ติ๊กซ้ายสุดเพื่อนับ/ไม่นับ · ค่าเริ่มต้นไม่นับสัญญาที่ใช้เงินทุนของบริษัทและสัญญาที่ยกเลิก</div>
+              <div style={{ fontSize: 11, color: BRAND.textMut }}>ติ๊กซ้ายสุดเพื่อนับ/ไม่นับ · ค่าเริ่มต้นไม่นับสัญญาที่ใช้เงินทุนของบริษัท สัญญาที่ยกเลิก และรายการที่ซ่อนในระบบ</div>
               <div style={{ flex: 1 }} />
               {Object.keys(prefs.include).length > 0 && <button className="fin-no-print" style={btn(false)} onClick={resetIncludes}>คืนค่าเริ่มต้น</button>}
             </div>
@@ -358,7 +358,7 @@ export default function FinancePage({ onBack }) {
                       <td style={numStyle}>{baht(r.upfront)}</td>
                       <td style={numStyle}>{baht(r.interest)}</td>
                       <td style={{ ...numStyle, fontWeight: 800, color: r.included ? BRAND.gold : BRAND.textMut }}>{r.included ? baht(r.counted) : '—'}</td>
-                      <td style={{ ...tdStyle, fontSize: 11, color: BRAND.textSec, maxWidth: 260 }}>{r.excludeReason || r.note}</td>
+                      <td style={{ ...tdStyle, fontSize: 11, color: BRAND.textSec, maxWidth: 260 }}>{[r.excludeReason, r.note].filter(Boolean).join(' · ')}</td>
                     </tr>
                   ))}
                   {summary.unmatchedReceipts.map((r) => (

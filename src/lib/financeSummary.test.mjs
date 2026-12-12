@@ -122,7 +122,7 @@ test('matchReceipts: ชื่อซ้ำสองสัญญาเลือ�
   assert.equal(late[0].matchMethod, 'name+nearest')
 })
 
-test('สรุปค่าเริ่มต้น: นับใบเสร็จ FlowAccount ยกเว้นสัญญาเงินทุนบริษัท · ใบเสร็จยกเลิกไม่นับ · แถวซ่อนที่มีใบเสร็จยังแสดง', () => {
+test('สรุปค่าเริ่มต้น: นับใบเสร็จ FlowAccount ยกเว้นสัญญาเงินทุนบริษัท · ใบเสร็จยกเลิกไม่นับ · แถวซ่อนที่มีใบเสร็จแสดงแต่ไม่นับ', () => {
   const s = buildFinanceSummary(input, DEFAULT_PREFS)
   const byId = Object.fromEntries(s.rows.map((r) => [r.id, r]))
   assert.equal(s.hasSnapshot, true)
@@ -139,19 +139,23 @@ test('สรุปค่าเริ่มต้น: นับใบเสร็
   assert.equal(byId.A2.advanceEstimate, 0, 'ประเภทรับดอกเบี้ยแทน ไม่มี Advance')
   assert.equal(byId.A.upfront, 150000)
   assert.equal(byId.A.interest, 75000 + 50000 + 25000 + 8400 + 2400, 'สลิปปกติ + ชำระเพิ่ม (ไม่นับยกเว้น/ยกเลิก) + วงเงินเพิ่ม')
-  assert.equal(byId.D.included, true)
-  assert.match(byId.D.note, /ซ่อนในระบบ/)
+  // แถวที่ซ่อนในระบบ = ดีลที่ไม่ได้ทำจริง (เจ้าของยืนยัน 12 ธ.ค. 2569): ไม่นับเป็นค่าเริ่มต้น แต่ยังแสดงพร้อมเตือนว่า FlowAccount มีใบเสร็จค้าง
+  assert.equal(byId.D.included, false)
+  assert.match(byId.D.excludeReason, /ซ่อน\/ยกเลิกในระบบ/)
+  assert.match(byId.D.note, /FlowAccount ยังมีใบเสร็จ/)
+  assert.equal(byId.D.fee, 1187500, 'ยอดใบเสร็จของแถวที่ไม่นับยังแสดง')
+  assert.equal(byId.V.note, '', 'สัญญายกเลิกที่ไม่มีใบเสร็จไม่ต้องเตือน')
   assert.equal(s.unmatchedReceipts.length, 1)
-  assert.equal(s.totals.fee, 300000 + 300000 + 1187500)
+  assert.equal(s.totals.fee, 300000 + 300000)
   assert.equal(s.totals.unmatched, 5000)
-  assert.equal(s.totals.income, 1787500 + 5000)
+  assert.equal(s.totals.income, 600000 + 5000)
   assert.equal(s.totals.expenses, 61603.93)
-  assert.equal(s.totals.net, 1730896.07)
+  assert.equal(s.totals.net, 543396.07)
   assert.equal(s.expenseBasis, 'docs', 'ค่าเริ่มต้นหักตามเอกสาร EXP')
   assert.equal(s.totals.expenseDocs, 61603.93)
   assert.equal(s.totals.expensePnl, 100000, 'ยอดตามงบคำนวณไว้ให้ดูแม้ไม่ได้เลือก')
-  assert.equal(s.counts.included, 3)
-  assert.equal(s.counts.receipts, 4)
+  assert.equal(s.counts.included, 2)
+  assert.equal(s.counts.receipts, 3)
   assert.deepEqual(s.expensesByMonth.map((m) => [m.month, m.total, m.count]), [['2025-12', 30000, 1], ['2026-01', 31603.93, 2]])
   assert.equal(s.expensesByVendor[0].vendor, 'ค่าเช่า')
   assert.equal(s.expensesByVendor[0].total, 60000)
@@ -165,7 +169,7 @@ test('ติ๊กนับเพิ่ม: หักล่วงหน้า + 
   const prefs = {
     ...DEFAULT_PREFS,
     parts: { fee: true, upfront: true, interest: true },
-    include: { B: true, D: false },
+    include: { B: true, D: true, A2: false },
     includeUnmatched: false,
   }
   const s = buildFinanceSummary(input, prefs)
@@ -173,10 +177,13 @@ test('ติ๊กนับเพิ่ม: หักล่วงหน้า + 
   assert.equal(byId.B.included, true)
   assert.equal(byId.B.excludeReason, '')
   assert.match(byId.B.note, /เจ้าของสั่งนับเอง/)
-  assert.equal(byId.D.included, false)
-  assert.equal(byId.D.excludeReason, 'เจ้าของไม่นับ')
+  assert.equal(byId.D.included, true, 'แถวซ่อนสั่งนับเองได้')
+  assert.equal(byId.D.excludeReason, '')
+  assert.match(byId.D.note, /เจ้าของสั่งนับเอง.*FlowAccount ยังมีใบเสร็จ/, 'เหตุผลและคำเตือนอยู่ครบ')
+  assert.equal(byId.A2.included, false)
+  assert.equal(byId.A2.excludeReason, 'เจ้าของไม่นับ')
   assert.equal(s.totals.unmatched, 0)
-  const fee = 300000 + 300000 + 350000
+  const fee = 300000 + 350000 + 1187500
   const upfront = 150000 + 70000
   const interest = 160800 + 280000
   assert.equal(s.totals.fee, fee)
@@ -198,7 +205,8 @@ test('กรองช่วงเวลา: ปี 2569 ตัดใบเสร
   const q = buildFinanceSummary(input, { ...DEFAULT_PREFS, preset: 'custom', from: '2026-05', to: '2026-06' })
   const qa = q.rows.find((r) => r.id === 'A')
   assert.equal(qa.fee, 0)
-  assert.equal(q.totals.fee, 1187500)
+  assert.equal(q.rows.find((r) => r.id === 'D').fee, 1187500, 'ใบเสร็จของแถวซ่อนอยู่ในช่วง แสดงแต่ไม่นับ')
+  assert.equal(q.totals.fee, 0)
   assert.equal(q.totals.unmatched, 5000)
 })
 
@@ -243,7 +251,7 @@ test('หักตามงบกำไรขาดทุน: ทั้งหม
   assert.equal(all.expenseReason, '')
   assert.equal(all.totals.expenses, 100000, 'งบรายปี 2025 + 2026')
   assert.equal(all.totals.expenseDocs, 61603.93, 'ยอดเอกสาร EXP ยังคำนวณไว้ให้เทียบ')
-  assert.equal(all.totals.net, 1792500 - 100000)
+  assert.equal(all.totals.net, 605000 - 100000)
   assert.equal(all.pnlBasis.basis, 'annual')
   assert.deepEqual(all.pnlBasis.entries.map((p) => p.period), ['2025', '2026'])
   assert.deepEqual(all.pnlBasis.groups.map((g) => [g.code, g.value]), [['53030', 85000], ['59900', 15000]], 'กลุ่มบัญชีรวมข้ามปี เรียงมากไปน้อย')

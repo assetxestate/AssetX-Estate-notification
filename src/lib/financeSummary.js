@@ -229,9 +229,12 @@ function isVoid(doc) {
 }
 
 // เหตุผลที่ไม่นับเป็นค่าเริ่มต้น (ว่าง = นับ)
+// แถวที่ซ่อนในระบบ (is_cancelled ไม่มีสถานะ) = ไม่ใช่สัญญาที่มีผล — เจ้าของยืนยัน 12 ธ.ค. 2569 ว่ารายการแบบนี้คือดีลที่ไม่ได้ทำจริง
+// แม้ FlowAccount ยังมีใบเสร็จก็ไม่นับ (เอกสารนั้นต้องไปยกเลิกใน FlowAccount)
 export function defaultExcludeReason(contract) {
   if (contract.incomeType === 'company') return 'เงินทุนของบริษัท — ผู้จัดการให้ไม่นับ'
   if (contract.status === 'voided') return 'สัญญายกเลิก'
+  if (contract.status === 'hidden') return 'ซ่อน/ยกเลิกในระบบ — ไม่ใช่สัญญาที่มีผล'
   return ''
 }
 
@@ -376,11 +379,13 @@ export function buildFinanceSummary(input = {}, prefs = DEFAULT_PREFS) {
       ? Math.min(fee, round2((c.principal + topupPrincipal) * ADVANCE_RATE))
       : 0
     let excludeReason = defaultExcludeReason(c)
-    let note = ''
-    if (c.status === 'hidden') note = 'สัญญาถูกยกเลิก/ซ่อนในระบบ แต่ FlowAccount มีใบเสร็จ — ตรวจว่าควรนับหรือไม่'
+    // แถวซ่อน/ยกเลิกที่ FlowAccount ยังมีใบเสร็จ: แสดงไว้ให้เห็นจนกว่าเอกสารฝั่ง FlowAccount จะถูกยกเลิก (ซิงก์ใหม่แล้วแถวจะหายเอง)
+    let note = (c.status === 'hidden' || c.status === 'voided') && fee > 0
+      ? 'FlowAccount ยังมีใบเสร็จของรายการนี้ — ยกเลิกใบเสร็จ/ใบแจ้งหนี้ใน FlowAccount แล้วซิงก์ใหม่ แถวนี้จะหายไป'
+      : ''
     const defaultIncluded = !excludeReason
     const included = typeof include[c.id] === 'boolean' ? include[c.id] : defaultIncluded
-    if (included && excludeReason) { note = note || `${excludeReason} (เจ้าของสั่งนับเอง)`; excludeReason = '' }
+    if (included && excludeReason) { note = [`${excludeReason} (เจ้าของสั่งนับเอง)`, note].filter(Boolean).join(' · '); excludeReason = '' }
     if (!included && !excludeReason) excludeReason = 'เจ้าของไม่นับ'
 
     const counted = included
