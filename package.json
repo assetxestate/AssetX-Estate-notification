@@ -29,7 +29,7 @@
     "test:deed-types": "node --test src/lib/deedTypes.test.mjs",
     "test:land-docs": "node --test src/lib/thaiDocText.test.mjs src/lib/landDocs.test.mjs src/lib/landDocsPrint.test.mjs src/lib/landDocsDraft.test.mjs src/lib/placePicker.test.mjs server/land-docs.test.mjs",
     "test:contract-files": "node --test src/lib/contractFiles.test.mjs server/contract-files.test.mjs",
-    "test:finance": "node --test src/lib/financeSummary.test.mjs server/finance.test.mjs",
+    "test:finance": "node --test src/lib/financeSummary.test.mjs src/lib/financeReport.test.mjs server/finance.test.mjs",
     "test:lead-source": "node --test src/lib/leadSource.test.mjs api/_assess-knowledge.test.mjs server/leadFiles.test.mjs src/lib/valuationWorkflow.test.mjs src/lib/landsmapsPaste.test.mjs src/lib/marketSurvey.test.mjs server/market-survey.test.mjs src/lib/brokers.test.mjs server/brokers.test.mjs src/lib/assessFormInputs.test.mjs server/photoReview.test.mjs src/lib/buildingCost.test.mjs src/lib/collateralSummary.test.mjs src/lib/underwritingPolicy.test.mjs src/lib/deedTypes.test.mjs src/lib/valuationPolicy.test.mjs server/valuation-policy.test.mjs src/lib/valuationSoftDelete.test.mjs",
     "test:diary": "node --test server/diary.test.mjs tests/telegram-diary.test.mjs",
     "test:accounting": "node --test server/accounting-inbox.test.mjs server/accounting-reminders.test.mjs",

@@ -1,0 +1,338 @@
+// หน้าสรุปสั้นสำหรับผู้จัดการ (ปุ่ม พิมพ์ / PDF ของหน้า /finance) — เจ้าของขอ 12 ธ.ค. 2569:
+// "กดพิมพ์เป็น PDF แล้วสรุปแบบเข้าใจง่าย ๆ บอกรายละเอียดเฉพาะส่วนที่สำคัญ"
+// ตรรกะล้วน ไม่ใช้ React: buildManagerReport(summary) → ก้อนข้อมูลของรายงาน · renderManagerReportHtml(model) → HTML หน้าเดียวสำหรับหน้าต่างพิมพ์
+// กติกา: ตัวเลขทุกตัวมาจาก summary ของ financeSummary.js เท่านั้น ไม่คำนวณใหม่ ไม่ประมาณ · ค่า null (คิดตามงบไม่ได้) แสดง — ห้ามแสดงเป็น 0 ·
+// แสดงเฉพาะส่วนประกอบรายได้ที่ติ๊กนับ สัญญาที่นับ (สัญญาที่ไม่นับบอกแค่ชื่อกับเหตุผล) ยอดค่าใช้จ่ายรายเดือนและผู้รับเงินรายใหญ่ — ไม่มีตารางรายใบ ไม่มีรายการในใบ
+// หน้าต่างพิมพ์ไม่มีตัวแปร CSS ของธีม จึงใช้รหัสสีจริงและสีกลาง (ตามกติกาหน้าพิมพ์ใน CLAUDE.md) · ลิงก์ฟอนต์ไม่บล็อกหน้า
+import { EXPENSE_BASES, INCOME_PARTS, INCOME_TYPE_LABEL, describeFormula, thaiDate, thaiMonth } from './financeSummary.js'
+
+// ค่าเดียวกับ BRAND_HEX ใน config.js — ไม่ import config.js เพราะใช้ import.meta.env ทำให้เทสต์บน Node ล้ม (แบบเดียวกับ landDocsPrint.js)
+const BRAND_HEX = Object.freeze({ tealDk: '#0E7490', gold: '#F59E0B', orange: '#F97316', pink: '#EC4899' })
+
+export const COMPANY_NAME = 'บริษัท แอสเสท เอ็กซ์ เอสเตท จำกัด'
+export const REPORT_TITLE = 'สรุปรายได้สุทธิของบริษัท'
+export const TOP_VENDORS = 5
+export const MONTH_ROWS_PER_COLUMN = 6   // ตารางรายเดือนแบ่งคอลัมน์ละ 6 เดือน (ปีเต็ม = 2 คอลัมน์) ให้ส่วนค่าใช้จ่ายเตี้ยพอจบในหน้าแรก
+
+export const formatBaht = (n) => {
+  if (n === null || n === undefined || !Number.isFinite(Number(n))) return '—'
+  return Number(n).toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 2 })
+}
+
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]))
+
+// "12 ธ.ค. 69 14:05" ตามเวลาเครื่องที่กดพิมพ์
+export function formatGeneratedAt(date) {
+  const d = date instanceof Date ? date : new Date(date)
+  if (Number.isNaN(d.getTime())) return ''
+  const iso = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+  return `${thaiDate(iso)} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
+}
+
+// ชื่อสัญญา + บรรทัดย่อย (ประเภท/ชื่อเต็ม · ประเภทรายได้) — ชื่อเต็มที่มีประเภทอยู่แล้วไม่พิมพ์ประเภทซ้ำ · สัญญาที่ไม่นับไม่ใส่ประเภทรายได้ เพราะเหตุผลที่ไม่นับบอกอยู่แล้ว
+function contractDisplay(r, { withIncomeType = true } = {}) {
+  const name = r.name || r.label || r.id
+  const label = r.label && r.label !== r.name ? r.label : ''
+  const kind = label ? (r.type && label.includes(r.type) ? label : [r.type, label].filter(Boolean).join(' ')) : r.type
+  const sub = [kind, withIncomeType ? (INCOME_TYPE_LABEL[r.incomeType] || r.incomeType) : ''].filter(Boolean).join(' · ')
+  return { name, sub }
+}
+
+// ก้อนข้อมูลของรายงาน — ทุกค่าอ้างกลับไปที่ summary ได้ (เทสต์เทียบตรง ๆ)
+export function buildManagerReport(summary, { now = new Date(), companyName = COMPANY_NAME } = {}) {
+  if (!summary || typeof summary !== 'object') throw new Error('ยังไม่มีข้อมูลสรุปให้พิมพ์')
+  const parts = summary.parts || {}
+  const totals = summary.totals || {}
+  const counts = summary.counts || {}
+  const pnlMode = summary.expenseBasis === 'pnl'
+  const basis = EXPENSE_BASES.find((b) => b.key === (summary.expenseBasis || 'docs')) || EXPENSE_BASES[0]
+
+  // ส่วนประกอบรายได้: เฉพาะที่ติ๊กนับ · ที่ไม่ติ๊กบอกแค่ชื่อ (ให้ผู้จัดการรู้ว่ายังไม่รวมอะไร)
+  const incomeParts = INCOME_PARTS.filter((p) => parts[p.key]).map((p) => ({ key: p.key, label: p.label, amount: Number(totals[p.key]) || 0 }))
+  const unmatched = Array.isArray(summary.unmatchedReceipts) ? summary.unmatchedReceipts : []
+  const unmatchedCounted = Boolean(parts.fee && summary.includeUnmatched && unmatched.length)
+  if (unmatchedCounted) incomeParts.push({ key: 'unmatched', label: `ใบเสร็จ FlowAccount ที่ไม่ตรงกับสัญญาในระบบ (${unmatched.length} ใบ)`, amount: Number(totals.unmatched) || 0 })
+  const notCounted = INCOME_PARTS.filter((p) => !parts[p.key]).map((p) => p.label)
+
+  const rows = Array.isArray(summary.rows) ? summary.rows : []
+  const included = rows.filter((r) => r.included).map((r) => ({
+    ...contractDisplay(r),
+    principal: Number(r.principalWithTopups ?? r.principal) || 0,
+    receipts: (r.feeDocs || []).map((d) => ({ serial: d.serial, date: d.date, total: Number(d.total) || 0 })),
+    fee: Number(r.fee) || 0,
+    upfront: Number(r.upfront) || 0,
+    interest: Number(r.interest) || 0,
+    counted: Number(r.counted) || 0,
+    note: r.note || '',
+  }))
+  const excluded = rows.filter((r) => !r.included).map((r) => ({ ...contractDisplay(r, { withIncomeType: false }), reason: r.excludeReason || 'ไม่นับ' }))
+  const reasonMap = new Map()
+  for (const e of excluded) reasonMap.set(e.reason, (reasonMap.get(e.reason) || 0) + 1)
+  const excludedByReason = [...reasonMap.entries()].map(([reason, count]) => ({ reason, count }))
+
+  const columns = [
+    { key: 'contract', label: 'สัญญา' },
+    { key: 'principal', label: 'วงเงิน', num: true },
+    ...(parts.fee ? [{ key: 'fee', label: 'ใบเสร็จ FlowAccount', num: true }] : []),
+    ...(parts.upfront ? [{ key: 'upfront', label: 'หักล่วงหน้าวันทำสัญญา', num: true }] : []),
+    ...(parts.interest ? [{ key: 'interest', label: 'ดอกเบี้ยตามสลิป', num: true }] : []),
+    { key: 'counted', label: 'นับเป็นรายได้', num: true },
+  ]
+
+  // ค่าใช้จ่าย: รายเดือนตามวิธีที่เลือก · แบบเอกสารมีผู้รับเงินรายใหญ่ · แบบงบมีกลุ่มบัญชี
+  const months = pnlMode
+    ? (summary.pnlMonthly || []).map((p) => ({ month: p.period, total: Number(p.totalExpenses) || 0, count: null }))
+    : (summary.expensesByMonth || []).map((m) => ({ month: m.month, total: Number(m.total) || 0, count: m.count }))
+  const expenseDocsTotal = Number(totals.expenseDocs) || 0
+  const topVendors = pnlMode ? [] : (summary.expensesByVendor || []).slice(0, TOP_VENDORS).map((v) => ({
+    vendor: v.vendor,
+    total: Number(v.total) || 0,
+    count: v.count,
+    share: expenseDocsTotal > 0 ? Math.round((Number(v.total) / expenseDocsTotal) * 1000) / 10 : null,
+  }))
+  const pnlGroups = pnlMode ? (summary.pnlBasis?.groups || []).map((g) => ({ code: g.code, name: g.name, value: Number(g.value) || 0 })) : []
+  const pnlEntries = pnlMode ? (summary.pnlBasis?.entries || []) : []
+  const pnlEntriesLabel = !pnlEntries.length ? ''
+    : summary.pnlBasis.basis === 'annual'
+      ? `งบรายปี ${pnlEntries.map((p) => `ปี ${Number(p.period) + 543}`).join(', ')}`
+      : `งบรายเดือน ${pnlEntries.length} เดือน (${thaiMonth(pnlEntries[0].period)} – ${thaiMonth(pnlEntries[pnlEntries.length - 1].period)})`
+
+  const expenses = totals.expenses === null || totals.expenses === undefined ? null : Number(totals.expenses)
+  const net = totals.net === null || totals.net === undefined ? null : Number(totals.net)
+  const income = Number(totals.income) || 0
+  const advanceEstimate = Number(totals.advanceEstimate) || 0
+
+  const notes = []
+  if (!summary.hasSnapshot) notes.push('ยังไม่มีสำเนาข้อมูล FlowAccount ในระบบ — ค่าบริการตามใบเสร็จและค่าใช้จ่ายในรายงานนี้จึงเป็นศูนย์ ต้องซิงก์ก่อนส่งผู้จัดการ')
+  if (parts.fee) {
+    notes.push(`รายได้นับจากใบเสร็จรับเงินที่บริษัทออกใน FlowAccount (ค่าบริการนายหน้าและประสานงาน) ของสัญญาที่นับ ${counts.included ?? included.length} สัญญา รวม ${counts.receipts ?? 0} ใบ${advanceEstimate > 0 ? ` · ในนี้เป็น Advance 2% ของวงเงินโดยประมาณ ${formatBaht(advanceEstimate)} บาท` : ''}`)
+  }
+  if (notCounted.length) notes.push(`ยังไม่รวม: ${notCounted.join(' · ')} (เงินส่วนนี้โดยปกติเป็นของนายทุน — นับเพิ่มได้เมื่อผู้จัดการให้นับ)`)
+  if (excluded.length) notes.push(`ไม่นับ ${excluded.length} สัญญา: ${excludedByReason.map((x) => `${x.reason} ${x.count}`).join(' · ')}`)
+  notes.push(`ค่าใช้จ่ายหักแบบ ${basis.label}: ${basis.note}${pnlMode ? (pnlEntriesLabel ? ` · ${pnlEntriesLabel}` : '') : ` · ${counts.expenses ?? 0} ใบ`}`)
+  if (expenses === null) notes.push(`คิดค่าใช้จ่ายตามงบในช่วงนี้ไม่ได้ จึงไม่แสดงตัวเลข (ไม่ใช่ศูนย์): ${summary.expenseReason || ''}`.trim())
+  if (!pnlMode && summary.pnl?.length) {
+    for (const p of summary.pnl) notes.push(`เทียบงบกำไรขาดทุนใน FlowAccount ปี ${Number(p.period) + 543}: ค่าใช้จ่ายตามงบ ${formatBaht(p.totalExpenses)} บาท (ต่างจากเอกสารได้ เพราะงบคิดทรัพย์สินเป็นค่าเสื่อม)`)
+  }
+  notes.push(`ที่มา: สำเนา FlowAccount${summary.snapshotAt ? ` ดึงเมื่อ ${thaiDate(summary.snapshotAt)}` : ''} และสลิป/สัญญาในระบบ AssetX · ตัวเลขทุกตัวมาจากเอกสารและสลิปจริง ไม่มีการประมาณ${advanceEstimate > 0 ? ' (ยกเว้นส่วนแยก Advance 2% ที่กำกับว่าโดยประมาณ)' : ''}`)
+
+  return {
+    companyName,
+    title: REPORT_TITLE,
+    periodLabel: summary.period?.label || 'ทั้งหมดตั้งแต่เริ่มบันทึก',
+    generatedAt: formatGeneratedAt(now),
+    snapshotAt: summary.snapshotAt ? thaiDate(summary.snapshotAt) : '',
+    hasSnapshot: Boolean(summary.hasSnapshot),
+    formula: describeFormula(summary),
+    expenseBasis: summary.expenseBasis === 'pnl' ? 'pnl' : 'docs',
+    expenseBasisLabel: basis.label,
+    expenseReason: summary.expenseReason || '',
+    pnlEntriesLabel,
+    totals: { income, expenses, net, advanceEstimate, expenseDocs: expenseDocsTotal },
+    counts: { contracts: counts.contracts ?? rows.length, included: counts.included ?? included.length, receipts: counts.receipts ?? 0, expenses: counts.expenses ?? 0 },
+    incomeParts,
+    notCounted,
+    columns,
+    included,
+    unmatchedRows: unmatchedCounted ? unmatched.map((r) => ({ contact: r.contact, serial: r.serial, date: r.date, total: Number(r.total) || 0 })) : [],
+    excluded,
+    excludedByReason,
+    months,
+    topVendors,
+    pnlGroups,
+    notes,
+  }
+}
+
+const chunk = (arr, size) => {
+  const out = []
+  for (let i = 0; i < arr.length; i += size) out.push(arr.slice(i, i + size))
+  return out
+}
+
+const CSS = `
+  @page { size: A4 portrait; margin: 12mm 14mm; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; background: #fff; }
+  body { font-family: 'Sarabun', 'Leelawadee UI', Tahoma, sans-serif; color: #111; font-size: 11pt; line-height: 1.5; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  .toolbar { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 12px; padding: 8px 14px; background: #f4f6f9; border-bottom: 1px solid #d9dee5; font-size: 10pt; color: #333; }
+  .toolbar button { padding: 6px 14px; border-radius: 6px; border: 1px solid ${BRAND_HEX.tealDk}; background: ${BRAND_HEX.tealDk}; color: #fff; font: inherit; font-weight: 700; cursor: pointer; }
+  .toolbar .hint { color: #666; }
+  .page { max-width: 186mm; margin: 0 auto; padding: 10mm 0 16mm; }
+  .head { display: flex; justify-content: space-between; align-items: flex-end; gap: 16px; border-bottom: 3px solid ${BRAND_HEX.tealDk}; padding-bottom: 8px; margin-bottom: 12px; }
+  .head .company { font-size: 10pt; color: #555; }
+  .head h1 { font-size: 18pt; margin: 2px 0 0; line-height: 1.25; }
+  .head .period { font-size: 12pt; font-weight: 700; color: ${BRAND_HEX.tealDk}; }
+  .head .meta { text-align: right; font-size: 9pt; color: #555; line-height: 1.6; white-space: nowrap; }
+  .kpis { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+  .kpi { border: 1px solid #d9dee5; border-top-width: 4px; border-radius: 6px; padding: 8px 12px 10px; }
+  .kpi .label { font-size: 9pt; color: #555; }
+  .kpi .value { font-size: 17pt; font-weight: 800; font-variant-numeric: tabular-nums; margin-top: 2px; line-height: 1.2; }
+  .kpi .sub { font-size: 8.5pt; color: #666; margin-top: 3px; }
+  .formula { font-size: 9.5pt; color: #444; margin: 8px 0 0; }
+  h2 { font-size: 12pt; margin: 16px 0 6px; padding-bottom: 3px; border-bottom: 1px solid #d9dee5; color: ${BRAND_HEX.tealDk}; break-after: avoid; }
+  table { width: 100%; border-collapse: collapse; font-size: 10pt; }
+  th { text-align: left; font-size: 8.5pt; color: #555; font-weight: 700; border-bottom: 1px solid #b7bec8; padding: 4px 6px; white-space: nowrap; }
+  td { padding: 4px 6px; border-bottom: 1px solid #e6e9ee; vertical-align: top; }
+  .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  tr { break-inside: avoid; }
+  tr.total td { font-weight: 800; border-top: 1px solid #b7bec8; border-bottom: none; }
+  .muted { color: #666; font-size: 8.5pt; }
+  .parts { display: grid; grid-template-columns: repeat(auto-fit, minmax(60mm, 1fr)); gap: 8px; margin-bottom: 8px; }
+  .part { border: 1px solid #d9dee5; border-radius: 6px; padding: 6px 10px; display: flex; justify-content: space-between; gap: 10px; font-size: 10pt; }
+  .part b { font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .two { display: grid; grid-template-columns: 3fr 2fr; gap: 16px; align-items: start; }
+  .two td { font-size: 9.5pt; padding: 3px 5px; }
+  .wide { display: grid; gap: 12px; }
+  .cols { display: grid; gap: 12px; align-items: start; }
+  .cols td { white-space: nowrap; padding: 3px 5px; font-size: 9.5pt; }
+  .keep { break-inside: avoid; }
+  .excluded { font-size: 9pt; color: #444; margin-top: 8px; }
+  .excluded li { margin: 1px 0; }
+  ul { margin: 4px 0 0; padding-left: 18px; }
+  .notes li { font-size: 9.5pt; color: #333; margin: 3px 0; }
+  .warn { border: 1px solid ${BRAND_HEX.gold}; background: #fff8e6; border-radius: 6px; padding: 6px 10px; font-size: 9.5pt; margin-bottom: 10px; }
+  .foot { margin-top: 14px; padding-top: 6px; border-top: 1px solid #d9dee5; font-size: 8.5pt; color: #777; display: flex; justify-content: space-between; }
+  @media print { .no-print { display: none !important; } .page { max-width: none; padding: 0; } }
+`
+
+export function renderManagerReportHtml(model) {
+  const m = model
+  const netColor = m.totals.net === null ? '#777' : m.totals.net < 0 ? BRAND_HEX.pink : BRAND_HEX.tealDk
+  // ติดลบพิมพ์ −฿1,234 (เครื่องหมายลบหน้าสกุลเงิน) · null = — ไม่ใช่ศูนย์
+  const money = (n) => (n === null ? '—' : n < 0 ? `−฿${formatBaht(Math.abs(n))}` : `฿${formatBaht(n)}`)
+
+  const partsHtml = m.incomeParts.length
+    ? `<div class="parts">${m.incomeParts.map((p) => `<div class="part"><span>${esc(p.label)}</span><b>฿${esc(formatBaht(p.amount))}</b></div>`).join('')}</div>`
+    : '<div class="warn">ยังไม่เลือกส่วนประกอบรายได้ รายได้ที่นับจึงเป็นศูนย์</div>'
+
+  const cell = (r, c) => {
+    if (c.key === 'contract') return `<td><div>${esc(r.name)}</div>${r.sub ? `<div class="muted">${esc(r.sub)}</div>` : ''}</td>`
+    if (c.key === 'fee') {
+      const docs = r.receipts.map((d) => `<div class="muted">${esc(d.serial)} · ${esc(thaiDate(d.date))}</div>`).join('')
+      return `<td class="num"><div>${esc(formatBaht(r.fee))}</div>${docs}</td>`
+    }
+    if (c.key === 'counted') return `<td class="num"><b>${esc(formatBaht(r.counted))}</b></td>`
+    return `<td class="num">${esc(formatBaht(r[c.key]))}</td>`
+  }
+  const totalCell = (c) => {
+    if (c.key === 'contract') return `<td>รวมที่นับ (${m.counts.included} สัญญา)</td>`
+    if (c.key === 'principal') return '<td></td>'
+    if (c.key === 'counted') return `<td class="num">฿${esc(formatBaht(m.totals.income))}</td>`
+    const sum = m.included.reduce((s, r) => s + (Number(r[c.key]) || 0), 0) + (c.key === 'fee' ? m.unmatchedRows.reduce((s, r) => s + r.total, 0) : 0)
+    return `<td class="num">${esc(formatBaht(sum))}</td>`
+  }
+  const unmatchedHtml = m.unmatchedRows.map((r) => `<tr>${m.columns.map((c) => {
+    if (c.key === 'contract') return `<td><div>${esc(r.contact)}</div><div class="muted">ใบเสร็จ FlowAccount ที่ไม่ตรงกับสัญญาในระบบ</div></td>`
+    if (c.key === 'fee') return `<td class="num"><div>${esc(formatBaht(r.total))}</div><div class="muted">${esc(r.serial)} · ${esc(thaiDate(r.date))}</div></td>`
+    if (c.key === 'counted') return `<td class="num"><b>${esc(formatBaht(r.total))}</b></td>`
+    return '<td class="num">—</td>'
+  }).join('')}</tr>`).join('')
+  const contractsHtml = m.included.length || m.unmatchedRows.length
+    ? `<table>
+      <thead><tr>${m.columns.map((c) => `<th${c.num ? ' class="num"' : ''}>${esc(c.label)}</th>`).join('')}</tr></thead>
+      <tbody>${m.included.map((r) => `<tr>${m.columns.map((c) => cell(r, c)).join('')}</tr>`).join('')}${unmatchedHtml}</tbody>
+      <tfoot><tr class="total">${m.columns.map(totalCell).join('')}</tr></tfoot>
+    </table>`
+    : '<div class="muted">ไม่มีสัญญาที่นับในช่วงที่เลือก</div>'
+  const excludedHtml = m.excluded.length
+    ? `<div class="excluded"><b>ไม่นับ ${m.excluded.length} สัญญา</b> (${m.excludedByReason.map((x) => `${esc(x.reason)} ${x.count}`).join(' · ')})
+      <ul>${m.excluded.map((e) => `<li>${esc(e.name)}${e.sub ? ` <span class="muted">${esc(e.sub)}</span>` : ''} — ${esc(e.reason)}</li>`).join('')}</ul></div>`
+    : ''
+
+  // รายเดือน: คอลัมน์ละ 6 เดือน ไม่เกิน 4 คอลัมน์ (ช่วงยาวมากก็เพิ่มแถวต่อคอลัมน์แทน) · ≤ 2 คอลัมน์วางคู่กับผู้รับเงินรายใหญ่ · มากกว่านั้นกินเต็มความกว้างแล้วผู้รับเงินต่อด้านล่าง
+  const rowsPerColumn = Math.max(MONTH_ROWS_PER_COLUMN, Math.ceil(m.months.length / 4))
+  const monthChunks = chunk(m.months, rowsPerColumn)
+  const wideMonths = monthChunks.length > 2
+  const monthTable = (rows) => `<table><tbody>${rows.map((r) => `<tr><td>${esc(thaiMonth(r.month))}</td>${r.count === null ? '' : `<td class="muted">${r.count} ใบ</td>`}<td class="num">${esc(formatBaht(r.total))}</td></tr>`).join('')}</tbody></table>`
+  const monthsHtml = m.months.length
+    ? `<div class="cols" style="grid-template-columns: repeat(${monthChunks.length}, 1fr)">${monthChunks.map(monthTable).join('')}</div>
+       <table><tfoot><tr class="total"><td>รวมค่าใช้จ่าย${m.expenseBasis === 'pnl' ? 'ตามงบ' : ''}${m.pnlEntriesLabel ? ` (${esc(m.pnlEntriesLabel)})` : ''}</td><td class="num">${money(m.totals.expenses)}</td></tr></tfoot></table>`
+    : `<div class="muted">${m.expenseBasis === 'pnl' ? 'สำเนาไม่มีงบรายเดือนในช่วงนี้' : 'ไม่มีเอกสารค่าใช้จ่ายในช่วงที่เลือก'}</div>`
+  const breakdownHtml = m.expenseBasis === 'pnl'
+    ? (m.pnlGroups.length ? `<div class="muted" style="margin-bottom:4px">ตามงบ แยกกลุ่มบัญชี</div><table><tbody>${m.pnlGroups.map((g) => `<tr><td>${esc(g.name)} <span class="muted">${esc(g.code)}</span></td><td class="num">${esc(formatBaht(g.value))}</td></tr>`).join('')}</tbody></table>` : '')
+    : (m.topVendors.length ? `<div class="muted" style="margin-bottom:4px">ผู้รับเงินที่จ่ายมากสุด ${m.topVendors.length} ราย</div><table><tbody>${m.topVendors.map((v) => `<tr><td>${esc(v.vendor)} <span class="muted">${v.count} ใบ${v.share === null ? '' : ` · ${v.share}%`}</span></td><td class="num">${esc(formatBaht(v.total))}</td></tr>`).join('')}</tbody></table>` : '')
+
+  return `<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${esc(m.title)} · ${esc(m.periodLabel)}</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Sarabun:wght@400;700;800&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
+<style>${CSS}</style>
+</head>
+<body>
+<div class="toolbar no-print">
+  <button type="button" onclick="window.print()">พิมพ์ / บันทึกเป็น PDF</button>
+  <span class="hint">หน้าสรุปสั้นสำหรับผู้จัดการ · กระดาษ A4 แนวตั้ง · ตัวเลขตามตัวเลือกที่ตั้งไว้ในหน้า รายได้สุทธิ ตอนกดพิมพ์</span>
+</div>
+<div class="page">
+  <div class="head">
+    <div>
+      <div class="company">${esc(m.companyName)}</div>
+      <h1>${esc(m.title)}</h1>
+      <div class="period">ช่วงเวลา: ${esc(m.periodLabel)}</div>
+    </div>
+    <div class="meta">จัดทำ ${esc(m.generatedAt)}<br>${m.snapshotAt ? `ข้อมูล FlowAccount ณ ${esc(m.snapshotAt)}` : 'ยังไม่มีสำเนา FlowAccount'}</div>
+  </div>
+  ${m.hasSnapshot ? '' : '<div class="warn">ยังไม่มีสำเนาข้อมูล FlowAccount — ตัวเลขค่าบริการและค่าใช้จ่ายในหน้านี้เป็นศูนย์ ไม่ควรส่งผู้จัดการจนกว่าจะซิงก์</div>'}
+  <div class="kpis">
+    <div class="kpi" style="border-top-color:${BRAND_HEX.gold}"><div class="label">รายได้ที่นับ</div><div class="value">${money(m.totals.income)}</div><div class="sub">${m.counts.included} สัญญา · ใบเสร็จ ${m.counts.receipts} ใบ</div></div>
+    <div class="kpi" style="border-top-color:${BRAND_HEX.orange}"><div class="label">ค่าใช้จ่ายบริษัท</div><div class="value">${money(m.totals.expenses)}</div><div class="sub">${esc(m.totals.expenses === null ? 'คิดตามงบในช่วงนี้ไม่ได้' : m.expenseBasis === 'pnl' ? (m.pnlEntriesLabel || 'ตามงบกำไรขาดทุน') : `เอกสารค่าใช้จ่าย ${m.counts.expenses} ใบ`)}</div></div>
+    <div class="kpi" style="border-top-color:${netColor}"><div class="label">รายได้สุทธิ</div><div class="value" style="color:${netColor}">${money(m.totals.net)}</div><div class="sub">${esc(m.totals.net === null ? 'คิดไม่ได้: ค่าใช้จ่ายตามงบในช่วงนี้ไม่ครบ' : m.totals.net < 0 ? 'ติดลบ: ค่าใช้จ่ายมากกว่ารายได้ที่นับ' : 'รายได้ที่นับ − ค่าใช้จ่าย')}</div></div>
+  </div>
+  <div class="formula">${esc(m.formula)}</div>
+
+  <h2>รายได้ที่นับ</h2>
+  ${partsHtml}
+  ${contractsHtml}
+  ${excludedHtml}
+
+  <div class="keep">
+    <h2>ค่าใช้จ่ายบริษัท · ${esc(m.expenseBasisLabel)}</h2>
+    ${m.totals.expenses === null ? `<div class="warn">คิดค่าใช้จ่ายตามงบในช่วงนี้ไม่ได้ จึงไม่แสดงตัวเลข (ไม่ใช่ศูนย์): ${esc(m.expenseReason)}</div>` : ''}
+    <div class="${wideMonths ? 'wide' : 'two'}">
+      <div>${monthsHtml}</div>
+      <div>${breakdownHtml}</div>
+    </div>
+  </div>
+
+  <h2>หมายเหตุ</h2>
+  <ul class="notes">${m.notes.map((n) => `<li>${esc(n)}</li>`).join('')}</ul>
+
+  <div class="foot"><span>${esc(m.companyName)} · ${esc(m.title)} · ${esc(m.periodLabel)}</span><span>จัดทำจากระบบ AssetX ${esc(m.generatedAt)}</span></div>
+</div>
+<script>
+// สั่งพิมพ์เองครั้งเดียวเมื่อหน้าพร้อม: รอฟอนต์ไม่เกิน 1.5 วินาทีหลัง load · ถ้า load ไม่มา (เช่น ลิงก์ฟอนต์ค้าง) พิมพ์เองที่ 3 วินาที — หน้าต้องไม่ค้างเพราะเน็ต
+(function () {
+  var done = false
+  var armed = false
+  function go() { if (done) return; done = true; window.print() }
+  function arm() {
+    if (armed) return
+    armed = true
+    var fallback = setTimeout(go, 1500)
+    if (document.fonts && document.fonts.ready) document.fonts.ready.then(function () { clearTimeout(fallback); setTimeout(go, 250) })
+  }
+  if (document.readyState === 'complete') arm()
+  else window.addEventListener('load', arm)
+  setTimeout(arm, 3000)
+})()
+</script>
+</body>
+</html>`
+}
+
+// เปิดหน้าต่างใหม่แล้วเขียนรายงานลงไป (ฝั่งเบราว์เซอร์เท่านั้น) — หน้าต่างสั่งพิมพ์เองเมื่อโหลดเสร็จ และยังเปิดค้างให้ดูก่อนส่ง
+export function openManagerReport(summary, opts = {}) {
+  const html = renderManagerReportHtml(buildManagerReport(summary, opts))
+  const win = window.open('', '_blank')
+  if (!win) throw new Error('เบราว์เซอร์บล็อกหน้าต่างใหม่ — อนุญาต pop-up ของเว็บนี้แล้วกดอีกครั้ง')
+  win.document.open()
+  win.document.write(html)
+  win.document.close()
+  return win
+}

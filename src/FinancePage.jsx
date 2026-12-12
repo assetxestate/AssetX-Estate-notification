@@ -10,6 +10,7 @@ import { getAllTopups, getContractStatuses, getCustomers, getPaymentAdditions, g
 import {
   DEFAULT_PREFS, EXPENSE_BASES, INCOME_PARTS, INCOME_TYPE_LABEL, buildFinanceSummary, describeFormula, expenseDocTags, hasExpenseItems, isoDay, thaiDate, thaiMonth, validateSnapshot,
 } from './lib/financeSummary.js'
+import { openManagerReport } from './lib/financeReport.js'
 
 const PREFS_KEY = 'assetx_finance_prefs_v1'
 const FLOWACCOUNT_URL = 'https://flowaccount.com'
@@ -249,6 +250,7 @@ export default function FinancePage({ onBack }) {
   const [openMonths, setOpenMonths] = useState({})
   const [openVendors, setOpenVendors] = useState({})
   const [openDocs, setOpenDocs] = useState({})
+  const [printError, setPrintError] = useState('')
   const toggleIn = (setter) => (key) => setter((o) => ({ ...o, [key]: !o[key] }))
   const toggleMonth = toggleIn(setOpenMonths)
   const toggleVendor = toggleIn(setOpenVendors)
@@ -299,6 +301,14 @@ export default function FinancePage({ onBack }) {
   }, [])
 
   const summary = useMemo(() => (data ? buildFinanceSummary(data, prefs) : null), [data, prefs])
+
+  // ปุ่ม พิมพ์ / PDF = หน้าสรุปสั้นสำหรับผู้จัดการ (เจ้าของขอ 12 ธ.ค. 2569: เข้าใจง่าย เฉพาะส่วนที่สำคัญ) เปิดในหน้าต่างใหม่แล้วสั่งพิมพ์เอง
+  // ตัวเลขตามตัวเลือกที่ตั้งอยู่ในหน้านี้ตอนกด · หน้าเต็มตามที่เห็นยังพิมพ์ได้จากปุ่ม พิมพ์หน้าเต็ม
+  const handlePrintSummary = () => {
+    if (!summary) return
+    setPrintError('')
+    try { openManagerReport(summary) } catch (err) { setPrintError(err?.message || String(err)) }
+  }
   const months = useMemo(() => (data ? monthOptions(data.snapshot, data.paymentRecords) : []), [data])
   const years = useMemo(() => {
     const set = new Set(months.map((m) => Number(m.slice(0, 4))))
@@ -341,8 +351,14 @@ export default function FinancePage({ onBack }) {
       <div className="fin-no-print" style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 14, flexWrap: 'wrap' }}>
         <button onClick={onBack} style={btn(false)}>← กลับหน้าหลัก</button>
         <div style={{ flex: 1 }} />
-        <button onClick={() => window.print()} style={btn(false)} title="พิมพ์หรือบันทึกเป็น PDF เพื่อส่งผู้จัดการ">🖨 พิมพ์ / PDF</button>
+        <button onClick={handlePrintSummary} disabled={!summary} style={{ ...btn(Boolean(summary)), opacity: summary ? 1 : 0.5 }} title="หน้าสรุปสั้นสำหรับผู้จัดการ: ตัวเลขหลัก สัญญาที่นับ ค่าใช้จ่ายรายเดือน · เปิดหน้าต่างใหม่แล้วพิมพ์หรือบันทึกเป็น PDF">🖨 พิมพ์ / PDF</button>
+        <button onClick={() => window.print()} style={{ ...btn(false), fontWeight: 400 }} title="พิมพ์หน้านี้ทั้งหน้าตามที่เห็น (ตารางเต็ม รวมส่วนที่กางอยู่)">พิมพ์หน้าเต็ม</button>
       </div>
+      {printError && (
+        <div className="fin-no-print" style={{ marginBottom: 12 }}>
+          <Notice tone="warn">{printError}</Notice>
+        </div>
+      )}
 
       <div style={{ marginBottom: 16 }}>
         <h1 style={{ fontSize: 22, fontWeight: 800, color: BRAND.textPri, margin: 0 }}>สรุปรายได้สุทธิของบริษัท</h1>
