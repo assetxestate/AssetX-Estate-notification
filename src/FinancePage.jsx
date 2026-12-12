@@ -8,7 +8,7 @@ import { BRAND } from './lib/config.js'
 import { withAlpha } from './lib/theme.js'
 import { getAllTopups, getContractStatuses, getCustomers, getPaymentAdditions, getPaymentRecords } from './lib/api.js'
 import {
-  DEFAULT_PREFS, INCOME_PARTS, INCOME_TYPE_LABEL, buildFinanceSummary, describeFormula, isoDay, thaiDate, thaiMonth, validateSnapshot,
+  DEFAULT_PREFS, EXPENSE_BASES, INCOME_PARTS, INCOME_TYPE_LABEL, buildFinanceSummary, describeFormula, isoDay, thaiDate, thaiMonth, validateSnapshot,
 } from './lib/financeSummary.js'
 
 const PREFS_KEY = 'assetx_finance_prefs_v1'
@@ -183,6 +183,18 @@ export default function FinancePage({ onBack }) {
     return `เอกสาร EXP ของปีนี้ในช่วงที่เลือกรวม ${baht(docTotal)} บาท ต่างจากงบ ${baht(Math.abs(diff))} บาท — งบบัญชีตัดรายการที่จัดเป็นทรัพย์สิน/ค่าเสื่อม หรือลงคนละงวด`
   }
 
+  // วิธีหักค่าใช้จ่ายที่เลือก (docs = เอกสาร EXP · pnl = งบกำไรขาดทุน) — ยอดตามงบเป็น null เมื่องบในช่วงไม่ครบ ห้ามแสดงเป็น 0
+  const pnlMode = summary?.expenseBasis === 'pnl'
+  const expenseUsed = summary ? summary.totals.expenses : 0
+  const net = summary ? summary.totals.net : 0
+  const basisInfo = EXPENSE_BASES.find((b) => b.key === (summary?.expenseBasis || 'docs')) || EXPENSE_BASES[0]
+  const pnlEntriesLabel = (() => {
+    const b = summary?.pnlBasis
+    if (!b || !b.entries.length) return ''
+    if (b.basis === 'annual') return `งบรายปี ${b.entries.map((p) => `ปี ${Number(p.period) + 543}`).join(', ')}`
+    return `งบรายเดือน ${b.entries.length} เดือน (${thaiMonth(b.entries[0].period)} – ${thaiMonth(b.entries[b.entries.length - 1].period)})`
+  })()
+
   return (
     <div style={{ maxWidth: 1180, margin: '0 auto', padding: '20px 16px 60px' }}>
       <style>{`@media print { .fin-no-print { display: none !important } }`}</style>
@@ -196,7 +208,7 @@ export default function FinancePage({ onBack }) {
       <div style={{ marginBottom: 16 }}>
         <h1 style={{ fontSize: 22, fontWeight: 800, color: BRAND.textPri, margin: 0 }}>สรุปรายได้สุทธิของบริษัท</h1>
         <div style={{ fontSize: 12, color: BRAND.textSec, marginTop: 4 }}>
-          รายได้ตามใบเสร็จที่บริษัทออกใน FlowAccount (ค่าบริการนายหน้าและประสานงาน) ทุกสัญญา ยกเว้นสัญญาที่ใช้เงินทุนของบริษัท · หักค่าใช้จ่ายบริษัทตามเอกสาร EXP ใน FlowAccount
+          รายได้ตามใบเสร็จที่บริษัทออกใน FlowAccount (ค่าบริการนายหน้าและประสานงาน) ทุกสัญญา ยกเว้นสัญญาที่ใช้เงินทุนของบริษัท · หักค่าใช้จ่ายบริษัทจาก FlowAccount ตามเอกสาร EXP หรือตามงบกำไรขาดทุน (เลือกในการ์ดค่าใช้จ่าย)
         </div>
       </div>
 
@@ -248,8 +260,18 @@ export default function FinancePage({ onBack }) {
           {/* ตัวเลขหลัก */}
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 12, marginBottom: 12 }}>
             <Kpi label={`รายได้ที่นับ${summary.period ? ` · ${summary.period.label}` : ' · ทั้งหมด'}`} value={`฿${baht(summary.totals.income)}`} sub={`${summary.counts.included} สัญญา · ใบเสร็จ ${summary.counts.receipts} ใบ`} color={BRAND.gold} />
-            <Kpi label="ค่าใช้จ่ายบริษัท (เอกสาร EXP)" value={`฿${baht(summary.totals.expenses)}`} sub={`${summary.counts.expenses} ใบ จาก FlowAccount`} color={BRAND.orange} />
-            <Kpi label="รายได้สุทธิ" value={`฿${baht(summary.totals.net)}`} sub={summary.totals.net < 0 ? 'ติดลบ: ค่าใช้จ่ายมากกว่ารายได้ที่นับ' : 'รายได้ที่นับ − ค่าใช้จ่าย'} color={summary.totals.net < 0 ? BRAND.pink : BRAND.teal} />
+            <Kpi
+              label={`ค่าใช้จ่ายบริษัท (${pnlMode ? 'งบกำไรขาดทุน' : 'เอกสาร EXP'})`}
+              value={expenseUsed === null ? '—' : `฿${baht(expenseUsed)}`}
+              sub={expenseUsed === null ? summary.expenseReason : pnlMode ? pnlEntriesLabel : `${summary.counts.expenses} ใบ จาก FlowAccount`}
+              color={BRAND.orange}
+            />
+            <Kpi
+              label="รายได้สุทธิ"
+              value={net === null ? '—' : `฿${baht(net)}`}
+              sub={net === null ? 'คิดไม่ได้: ค่าใช้จ่ายตามงบในช่วงนี้ไม่ครบ (ดูการ์ดค่าใช้จ่าย)' : net < 0 ? 'ติดลบ: ค่าใช้จ่ายมากกว่ารายได้ที่นับ' : 'รายได้ที่นับ − ค่าใช้จ่าย'}
+              color={net === null ? BRAND.textSec : net < 0 ? BRAND.pink : BRAND.teal}
+            />
             <Kpi label="สัญญาที่ไม่นับ" value={`${summary.counts.contracts - summary.counts.included}`} sub="เงินทุนของบริษัท / ยกเลิก / เจ้าของไม่นับ" color={BRAND.textSec} />
           </div>
 
@@ -377,46 +399,101 @@ export default function FinancePage({ onBack }) {
           <div style={{ ...card, marginBottom: 12 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
               <div style={{ fontSize: 13, fontWeight: 800, color: BRAND.textPri }}>ค่าใช้จ่ายบริษัท (FlowAccount)</div>
-              <div style={{ fontSize: 11, color: BRAND.textMut }}>เอกสารค่าใช้จ่าย EXP ทุกใบที่ไม่ถูกยกเลิก ในช่วงที่เลือก · รวมรายการที่บัญชีอาจจัดเป็นทรัพย์สิน</div>
+              <div className="fin-no-print" style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                <span style={{ fontSize: 11, color: BRAND.textSec, fontWeight: 700 }}>หักแบบ</span>
+                {EXPENSE_BASES.map((b) => (
+                  <button key={b.key} style={btn(summary.expenseBasis === b.key)} title={b.note} onClick={() => setPrefs((p) => ({ ...p, expenseBasis: b.key }))}>{b.label}</button>
+                ))}
+              </div>
               <div style={{ flex: 1 }} />
               <button className="fin-no-print" style={btn(showExpenses)} onClick={() => setShowExpenses((v) => !v)}>{showExpenses ? 'ซ่อนรายละเอียด' : 'ดูรายละเอียด'}</button>
             </div>
+            <div style={{ fontSize: 11, color: BRAND.textMut, marginTop: 6 }}>
+              หักแบบ <b style={{ color: BRAND.textSec }}>{basisInfo.label}</b> · {basisInfo.note} · ในช่วงที่เลือก
+            </div>
+            {pnlMode && expenseUsed === null && (
+              <div style={{ marginTop: 10 }}>
+                <Notice tone="warn">คิดค่าใช้จ่ายตามงบในช่วงนี้ไม่ได้ จึงไม่แสดงตัวเลข (ไม่ใช่ศูนย์): {summary.expenseReason}</Notice>
+              </div>
+            )}
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: 14, marginTop: 12 }}>
-              <div>
-                <div style={{ fontSize: 11, fontWeight: 700, color: BRAND.textSec, marginBottom: 6 }}>รายเดือน</div>
-                <table style={{ width: '100%', borderCollapse: 'collapse' }}>
-                  <tbody>
-                    {summary.expensesByMonth.map((m) => (
-                      <tr key={m.month}>
-                        <td style={{ ...tdStyle, padding: '5px 8px', fontSize: 12 }}>{thaiMonth(m.month)}</td>
-                        <td style={{ ...tdStyle, padding: '5px 8px', fontSize: 11, color: BRAND.textMut }}>{m.count} ใบ</td>
-                        <td style={{ ...numStyle, padding: '5px 8px', fontSize: 12 }}>{baht(m.total)}</td>
-                      </tr>
-                    ))}
-                    {summary.expensesByMonth.length === 0 && <tr><td style={{ ...tdStyle, color: BRAND.textMut, fontSize: 12 }}>ไม่มีเอกสารค่าใช้จ่ายในช่วงนี้</td></tr>}
-                  </tbody>
-                  <tfoot>
-                    <tr>
-                      <td style={{ ...tdStyle, padding: '6px 8px', fontWeight: 800, fontSize: 12 }} colSpan={2}>รวม</td>
-                      <td style={{ ...numStyle, padding: '6px 8px', fontWeight: 800, fontSize: 12, color: BRAND.orange }}>{baht(summary.totals.expenses)}</td>
-                    </tr>
-                  </tfoot>
-                </table>
-              </div>
-              <div>
-                <div style={{ fontSize: 11, fontWeight: 700, color: BRAND.textSec, marginBottom: 6 }}>ผู้รับเงินที่จ่ายมากสุด</div>
-                <table style={{ width: '100%', borderCollapse: 'collapse' }}>
-                  <tbody>
-                    {summary.expensesByVendor.slice(0, showExpenses ? 50 : 8).map((v) => (
-                      <tr key={v.vendor}>
-                        <td style={{ ...tdStyle, padding: '5px 8px', fontSize: 12 }}>{v.vendor}</td>
-                        <td style={{ ...tdStyle, padding: '5px 8px', fontSize: 11, color: BRAND.textMut, whiteSpace: 'nowrap' }}>{v.count} ใบ</td>
-                        <td style={{ ...numStyle, padding: '5px 8px', fontSize: 12 }}>{baht(v.total)}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+              {pnlMode ? (
+                <>
+                  <div>
+                    <div style={{ fontSize: 11, fontWeight: 700, color: BRAND.textSec, marginBottom: 6 }}>ค่าใช้จ่ายตามงบ รายเดือน</div>
+                    <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+                      <tbody>
+                        {summary.pnlMonthly.map((p) => (
+                          <tr key={p.period}>
+                            <td style={{ ...tdStyle, padding: '5px 8px', fontSize: 12 }}>{thaiMonth(p.period)}</td>
+                            <td style={{ ...numStyle, padding: '5px 8px', fontSize: 12 }}>{baht(p.totalExpenses)}</td>
+                          </tr>
+                        ))}
+                        {summary.pnlMonthly.length === 0 && <tr><td style={{ ...tdStyle, color: BRAND.textMut, fontSize: 12 }}>สำเนาไม่มีงบรายเดือนในช่วงนี้</td></tr>}
+                      </tbody>
+                      <tfoot>
+                        <tr>
+                          <td style={{ ...tdStyle, padding: '6px 8px', fontWeight: 800, fontSize: 12 }}>รวมที่หัก{pnlEntriesLabel ? ` (${pnlEntriesLabel})` : ''}</td>
+                          <td style={{ ...numStyle, padding: '6px 8px', fontWeight: 800, fontSize: 12, color: BRAND.orange }}>{expenseUsed === null ? '—' : baht(expenseUsed)}</td>
+                        </tr>
+                      </tfoot>
+                    </table>
+                  </div>
+                  <div>
+                    <div style={{ fontSize: 11, fontWeight: 700, color: BRAND.textSec, marginBottom: 6 }}>ตามงบ แยกกลุ่มบัญชี</div>
+                    <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+                      <tbody>
+                        {summary.pnlBasis.groups.map((g) => (
+                          <tr key={g.code}>
+                            <td style={{ ...tdStyle, padding: '5px 8px', fontSize: 12 }}>{g.name}</td>
+                            <td style={{ ...tdStyle, padding: '5px 8px', fontSize: 11, color: BRAND.textMut, whiteSpace: 'nowrap' }}>{g.code}</td>
+                            <td style={{ ...numStyle, padding: '5px 8px', fontSize: 12 }}>{baht(g.value)}</td>
+                          </tr>
+                        ))}
+                        {summary.pnlBasis.groups.length === 0 && <tr><td style={{ ...tdStyle, color: BRAND.textMut, fontSize: 12 }}>—</td></tr>}
+                      </tbody>
+                    </table>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div>
+                    <div style={{ fontSize: 11, fontWeight: 700, color: BRAND.textSec, marginBottom: 6 }}>รายเดือน</div>
+                    <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+                      <tbody>
+                        {summary.expensesByMonth.map((m) => (
+                          <tr key={m.month}>
+                            <td style={{ ...tdStyle, padding: '5px 8px', fontSize: 12 }}>{thaiMonth(m.month)}</td>
+                            <td style={{ ...tdStyle, padding: '5px 8px', fontSize: 11, color: BRAND.textMut }}>{m.count} ใบ</td>
+                            <td style={{ ...numStyle, padding: '5px 8px', fontSize: 12 }}>{baht(m.total)}</td>
+                          </tr>
+                        ))}
+                        {summary.expensesByMonth.length === 0 && <tr><td style={{ ...tdStyle, color: BRAND.textMut, fontSize: 12 }}>ไม่มีเอกสารค่าใช้จ่ายในช่วงนี้</td></tr>}
+                      </tbody>
+                      <tfoot>
+                        <tr>
+                          <td style={{ ...tdStyle, padding: '6px 8px', fontWeight: 800, fontSize: 12 }} colSpan={2}>รวม</td>
+                          <td style={{ ...numStyle, padding: '6px 8px', fontWeight: 800, fontSize: 12, color: BRAND.orange }}>{baht(summary.totals.expenseDocs)}</td>
+                        </tr>
+                      </tfoot>
+                    </table>
+                  </div>
+                  <div>
+                    <div style={{ fontSize: 11, fontWeight: 700, color: BRAND.textSec, marginBottom: 6 }}>ผู้รับเงินที่จ่ายมากสุด</div>
+                    <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+                      <tbody>
+                        {summary.expensesByVendor.slice(0, showExpenses ? 50 : 8).map((v) => (
+                          <tr key={v.vendor}>
+                            <td style={{ ...tdStyle, padding: '5px 8px', fontSize: 12 }}>{v.vendor}</td>
+                            <td style={{ ...tdStyle, padding: '5px 8px', fontSize: 11, color: BRAND.textMut, whiteSpace: 'nowrap' }}>{v.count} ใบ</td>
+                            <td style={{ ...numStyle, padding: '5px 8px', fontSize: 12 }}>{baht(v.total)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </>
+              )}
               {summary.pnl.length > 0 && (
                 <div>
                   <div style={{ fontSize: 11, fontWeight: 700, color: BRAND.textSec, marginBottom: 6 }}>งบกำไรขาดทุนใน FlowAccount (เทียบ)</div>
@@ -428,6 +505,12 @@ export default function FinancePage({ onBack }) {
                     </div>
                   ))}
                   <div style={{ fontSize: 11, color: BRAND.textMut, marginTop: 6 }}>รายได้ตามงบรวมดอกเบี้ยของสัญญาเงินทุนบริษัทด้วย จึงสูงกว่ารายได้ที่นับในหน้านี้</div>
+                  {pnlMode && (
+                    <div style={{ fontSize: 11, color: BRAND.textMut, marginTop: 4 }}>
+                      เอกสาร EXP ในช่วงเดียวกันรวม ฿{baht(summary.totals.expenseDocs)} ({summary.counts.expenses} ใบ)
+                      {expenseUsed !== null && ` · ต่างจากงบ ฿${baht(Math.abs(summary.totals.expenseDocs - expenseUsed))}`}
+                    </div>
+                  )}
                 </div>
               )}
             </div>
@@ -457,14 +540,16 @@ export default function FinancePage({ onBack }) {
           </div>
 
           {/* สรุปท้าย */}
-          <div style={{ ...card, borderColor: summary.totals.net < 0 ? BRAND.pink : BRAND.teal }}>
+          <div style={{ ...card, borderColor: net === null ? BRAND.gold : net < 0 ? BRAND.pink : BRAND.teal }}>
             <div style={{ display: 'flex', alignItems: 'baseline', gap: 14, flexWrap: 'wrap' }}>
               <div style={{ fontSize: 13, fontWeight: 800, color: BRAND.textPri }}>รายได้สุทธิ{summary.period ? ` ${summary.period.label}` : ' ทั้งหมด'}</div>
-              <div style={{ fontSize: 26, fontWeight: 800, color: summary.totals.net < 0 ? BRAND.pink : BRAND.teal, fontVariantNumeric: 'tabular-nums' }}>฿{baht(summary.totals.net)}</div>
-              <div style={{ fontSize: 12, color: BRAND.textSec }}>= รายได้ที่นับ ฿{baht(summary.totals.income)} − ค่าใช้จ่าย ฿{baht(summary.totals.expenses)}</div>
+              <div style={{ fontSize: 26, fontWeight: 800, color: net === null ? BRAND.textSec : net < 0 ? BRAND.pink : BRAND.teal, fontVariantNumeric: 'tabular-nums' }}>{net === null ? '—' : `฿${baht(net)}`}</div>
+              <div style={{ fontSize: 12, color: BRAND.textSec }}>
+                = รายได้ที่นับ ฿{baht(summary.totals.income)} − ค่าใช้จ่าย{pnlMode ? 'ตามงบ' : ''} {expenseUsed === null ? '(คิดตามงบไม่ได้ในช่วงนี้)' : `฿${baht(expenseUsed)}`}
+              </div>
             </div>
             <div style={{ fontSize: 11, color: BRAND.textMut, marginTop: 8, lineHeight: 1.7 }}>
-              {describeFormula(summary)} · ใบเสร็จและเอกสารค่าใช้จ่ายมาจากสำเนา FlowAccount ที่ Claude ดึงให้
+              {describeFormula(summary)} · ใบเสร็จ เอกสารค่าใช้จ่าย และงบกำไรขาดทุนมาจากสำเนา FlowAccount ที่ Claude ดึงให้
               {summary.snapshotAt ? ` เมื่อ ${thaiDate(summary.snapshotAt)}` : ''} (ต้องการข้อมูลใหม่ บอก Claude ว่า "ซิงก์ FlowAccount") ·
               หักล่วงหน้าและดอกเบี้ยตามสลิปมาจากระบบนี้ · ตัวเลือกในหน้านี้จำไว้ในเครื่องนี้เท่านั้น ·
               ตรวจต้นทางได้ที่ <a href={FLOWACCOUNT_URL} target="_blank" rel="noreferrer" style={{ color: BRAND.teal }}>FlowAccount</a>

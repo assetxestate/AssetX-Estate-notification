@@ -4,9 +4,12 @@
 //
 // แหล่งข้อมูลสองทาง:
 // - FlowAccount (สำเนาที่ Claude ซิงก์ไว้ใน bucket ปิด finance-snapshots): ใบเสร็จรับเงิน (RE) = รายได้ที่บริษัทบันทึกจริง
-//   (ค่าบริการนายหน้าและประสานงาน ออกหนึ่งใบต่อสัญญาวันทำสัญญา) · เอกสารค่าใช้จ่าย (EXP) · งบกำไรขาดทุนรายปี
+//   (ค่าบริการนายหน้าและประสานงาน ออกหนึ่งใบต่อสัญญาวันทำสัญญา) · เอกสารค่าใช้จ่าย (EXP) · งบกำไรขาดทุนรายปีและรายเดือน
 // - ระบบนี้ (ตาราง customers / payment_records / payment_additions / contract_topups): ดอกเบี้ยที่หักล่วงหน้าวันทำสัญญา
 //   และดอกเบี้ยรายงวดตามสลิป — ให้เลือกนับเพิ่มได้ เพราะคำว่า "แอดวานซ์" ของเจ้าของอาจหมายถึงส่วนนี้
+//
+// ค่าใช้จ่ายเลือกหักได้สองแบบ (เจ้าของขอ 12 ธ.ค. 2569): เอกสาร EXP ทุกใบ (เงินออกจริง · ค่าเริ่มต้น) หรือตามงบกำไรขาดทุน
+// (ทรัพย์สินคิดเป็นค่าเสื่อม) — แบบงบใช้งบรายปีเมื่อช่วงเป็นปีเต็ม งบรายเดือนเมื่อกำหนดเอง ช่วงที่งบไม่ครบทุกเดือน = null ไม่ใช่ 0
 //
 // กติกา: ไม่แต่งตัวเลข ทุกยอดมาจากเอกสาร/สลิปจริง · ใบเสร็จที่ยกเลิก (void) ไม่นับ · สัญญาที่ไม่นับยังแสดงพร้อมเหตุผล
 // เงินเป็นบาท (ทศนิยม 2 ตำแหน่งตาม FlowAccount) · ปัดเศษเฉพาะตอนแสดง
@@ -40,6 +43,20 @@ export const INCOME_PARTS = Object.freeze([
   },
 ])
 
+// วิธีหักค่าใช้จ่าย — ค่าเริ่มต้นเอกสาร EXP (เงินออกจริง) · ตามงบกำไรขาดทุนเป็นตัวเลือกที่เจ้าของขอ 12 ธ.ค. 2569
+export const EXPENSE_BASES = Object.freeze([
+  {
+    key: 'docs',
+    label: 'เอกสารค่าใช้จ่าย EXP ทุกใบ',
+    note: 'เงินที่จ่ายออกจริงตามเอกสารที่ไม่ถูกยกเลิก รวมรายการที่บัญชีจัดเป็นทรัพย์สิน',
+  },
+  {
+    key: 'pnl',
+    label: 'ตามงบกำไรขาดทุน',
+    note: 'ค่าใช้จ่ายรวมในงบกำไรขาดทุนของ FlowAccount (ทรัพย์สินคิดเป็นค่าเสื่อม รายการปรับปรุงของบัญชีรวมอยู่ด้วย) · ทั้งหมด/รายปีใช้งบรายปี กำหนดเองใช้งบรายเดือน',
+  },
+])
+
 export const DEFAULT_PREFS = Object.freeze({
   preset: 'all',          // all | year | custom
   year: null,             // ใช้กับ preset year (ค.ศ.)
@@ -48,6 +65,7 @@ export const DEFAULT_PREFS = Object.freeze({
   parts: Object.freeze({ fee: true, upfront: false, interest: false }),
   include: Object.freeze({}),   // { [contractId]: true|false } ทับค่าเริ่มต้นรายสัญญา
   includeUnmatched: true,       // ใบเสร็จที่ไม่ตรงกับสัญญาในระบบ ยังนับเป็นรายได้บริษัท
+  expenseBasis: 'docs',         // docs | pnl (ดู EXPENSE_BASES)
 })
 
 const TITLE_RE = /^(นางสาว|นาง|นาย|น\.ส\.|คุณ|ดร\.|ด\.ช\.|ด\.ญ\.|ว่าที่\s*ร\.?ต\.?|พ\.ต\.ท\.|ร\.ต\.อ\.)\s*/u
@@ -217,6 +235,81 @@ export function defaultExcludeReason(contract) {
   return ''
 }
 
+export const isYearPeriod = (p) => /^\d{4}$/.test(String(p || ''))
+export const isMonthPeriod = (p) => /^\d{4}-\d{2}$/.test(String(p || ''))
+const byPeriod = (a, b) => String(a.period).localeCompare(String(b.period))
+
+// เดือนทั้งหมดตั้งแต่ fromYm ถึง toYm (รวมปลายทั้งสอง)
+export function monthRange(fromYm, toYm) {
+  if (!isMonthPeriod(fromYm) || !isMonthPeriod(toYm)) return []
+  const out = []
+  let [y, m] = fromYm.split('-').map(Number)
+  const [ty, tm] = toYm.split('-').map(Number)
+  while ((y < ty || (y === ty && m <= tm)) && out.length < 600) {
+    out.push(`${y}-${String(m).padStart(2, '0')}`)
+    m += 1
+    if (m > 12) { m = 1; y += 1 }
+  }
+  return out
+}
+
+// ค่าใช้จ่ายตามงบกำไรขาดทุนในช่วงที่เลือก
+// - ทั้งหมด → รวมงบรายปีทุกปี (ไม่มีรายปีจึงใช้รายเดือนทั้งหมด)
+// - ช่วงปีเต็ม (ปีเดียวหรือหลายปี) → งบรายปีเมื่อมีครบทุกปี ไม่ครบจึงลองรายเดือน
+// - อื่น ๆ → งบรายเดือนต้องมีครบทุกเดือนในช่วง · ปลายเปิด (ตั้งแต่ต้น/ปัจจุบัน) ยึดเดือนที่สำเนามี
+// ไม่ครบ = total null (ไม่ใช่ 0) พร้อม missing และ reason — หน้าเว็บต้องแสดง — แทนตัวเลข
+export function pnlExpensesForPeriod(pnlList = [], period = null) {
+  const annual = new Map()
+  const monthly = new Map()
+  for (const p of Array.isArray(pnlList) ? pnlList : []) {
+    if (!Number.isFinite(Number(p?.totalExpenses))) continue
+    if (isYearPeriod(p.period)) annual.set(String(p.period), p)
+    else if (isMonthPeriod(p.period)) monthly.set(String(p.period), p)
+  }
+  const empty = (reason, missing = []) => ({ total: null, entries: [], groups: [], basis: '', missing, reason })
+  if (!annual.size && !monthly.size) return empty('สำเนา FlowAccount ไม่มีงบกำไรขาดทุน')
+  const done = (entries, basis) => {
+    const groupMap = new Map()
+    for (const p of entries) {
+      for (const g of Array.isArray(p.expenses) ? p.expenses : []) {
+        const code = String(g?.code || g?.name || '')
+        const cur = groupMap.get(code) || { code, name: String(g?.name || code), value: 0 }
+        cur.value = round2(cur.value + (Number(g?.value) || 0))
+        groupMap.set(code, cur)
+      }
+    }
+    return {
+      total: round2(entries.reduce((s, p) => s + Number(p.totalExpenses), 0)),
+      entries,
+      groups: [...groupMap.values()].sort((a, b) => b.value - a.value),
+      basis,
+      missing: [],
+      reason: '',
+    }
+  }
+
+  if (!period) {
+    if (annual.size) return done([...annual.values()].sort(byPeriod), 'annual')
+    return done([...monthly.values()].sort(byPeriod), 'monthly')
+  }
+  const openStart = period.from.startsWith('0000')
+  const openEnd = period.to.startsWith('9999')
+  if (!openStart && !openEnd && period.from.endsWith('-01-01') && period.to.endsWith('-12-31')) {
+    const years = []
+    for (let y = Number(period.from.slice(0, 4)); y <= Number(period.to.slice(0, 4)); y += 1) years.push(String(y))
+    if (years.every((y) => annual.has(y))) return done(years.map((y) => annual.get(y)), 'annual')
+  }
+  if (!monthly.size) return empty('สำเนามีแต่งบรายปี ช่วงนี้ไม่ใช่ปีเต็มที่มีงบ จึงคิดตามงบไม่ได้')
+  const keys = [...monthly.keys()].sort()
+  const start = openStart ? keys[0] : period.from.slice(0, 7)
+  const end = openEnd ? keys[keys.length - 1] : period.to.slice(0, 7)
+  if (start > end) return empty('ช่วงที่เลือกอยู่นอกเดือนที่สำเนามีงบรายเดือน')
+  const months = monthRange(start, end)
+  const missing = months.filter((m) => !monthly.has(m))
+  if (missing.length) return empty(`สำเนาไม่มีงบรายเดือนของ ${missing.map(thaiMonth).join(', ')} — ซิงก์ FlowAccount ใหม่หรือเลือกช่วงอื่น`, missing)
+  return done(months.map((m) => monthly.get(m)), 'monthly')
+}
+
 // สรุปทั้งหน้าในครั้งเดียว
 // input: { customers, statuses, paymentRecords, paymentAdditions, topups, snapshot }
 // prefs: ดู DEFAULT_PREFS
@@ -344,16 +437,27 @@ export function buildFinanceSummary(input = {}, prefs = DEFAULT_PREFS) {
   const expensesByMonth = [...byMonthMap.values()].sort((a, b) => a.month.localeCompare(b.month))
   const expensesByVendor = [...byVendorMap.values()].sort((a, b) => b.total - a.total)
 
-  const pnl = (snapshot?.pnl || []).filter((p) => {
+  const pnlAll = Array.isArray(snapshot?.pnl) ? snapshot.pnl : []
+  // งบรายปีที่อยู่ในช่วง (ไว้เทียบ) และงบรายเดือนที่อยู่ในช่วง (ไว้แสดงเมื่อหักตามงบ)
+  const pnl = pnlAll.filter((p) => isYearPeriod(p?.period)).filter((p) => {
     if (!period) return true
-    const y = String(p.period || '').slice(0, 4)
-    return y >= period.from.slice(0, 4) && y <= period.to.slice(0, 4)
-  })
+    return p.period >= period.from.slice(0, 4) && p.period <= period.to.slice(0, 4)
+  }).sort(byPeriod)
+  const pnlMonthly = pnlAll.filter((p) => isMonthPeriod(p?.period)).filter((p) => {
+    if (!period) return true
+    return p.period >= period.from.slice(0, 7) && p.period <= period.to.slice(0, 7)
+  }).sort(byPeriod)
+
+  const expenseBasis = prefs.expenseBasis === 'pnl' ? 'pnl' : 'docs'
+  const pnlBasis = pnlExpensesForPeriod(pnlAll, period)
+  const expenseUsed = expenseBasis === 'pnl' ? pnlBasis.total : expenseTotal
 
   return {
     period,
     parts,
     includeUnmatched,
+    expenseBasis,
+    expenseReason: expenseBasis === 'pnl' ? pnlBasis.reason : '',
     snapshotAt: snapshot?.fetched_at || null,
     hasSnapshot: Boolean(snapshot),
     rows,
@@ -366,8 +470,10 @@ export function buildFinanceSummary(input = {}, prefs = DEFAULT_PREFS) {
       interest: interestTotal,
       unmatched: unmatchedCounted,
       income,
-      expenses: expenseTotal,
-      net: round2(income - expenseTotal),
+      expenses: expenseUsed,          // ตามวิธีที่เลือก · null = คิดตามงบไม่ได้ในช่วงนี้
+      expenseDocs: expenseTotal,      // เอกสาร EXP ในช่วง (มีเสมอ)
+      expensePnl: pnlBasis.total,     // ตามงบในช่วง (null เมื่องบไม่ครบ)
+      net: expenseUsed === null ? null : round2(income - expenseUsed),
     },
     counts: {
       contracts: rows.length,
@@ -379,6 +485,8 @@ export function buildFinanceSummary(input = {}, prefs = DEFAULT_PREFS) {
     expensesByMonth,
     expensesByVendor,
     pnl,
+    pnlMonthly,
+    pnlBasis,
   }
 }
 
@@ -389,7 +497,8 @@ export function describeFormula(summary) {
   if (summary.parts.upfront) parts.push('ดอกเบี้ยหักล่วงหน้า')
   if (summary.parts.interest) parts.push('ดอกเบี้ยรายงวดตามสลิป')
   const income = parts.length ? parts.join(' + ') : '(ยังไม่เลือกส่วนประกอบรายได้)'
-  return `รายได้สุทธิ = ${income} − ค่าใช้จ่ายตามเอกสาร EXP ใน FlowAccount`
+  const expense = summary.expenseBasis === 'pnl' ? 'ค่าใช้จ่ายตามงบกำไรขาดทุนใน FlowAccount' : 'ค่าใช้จ่ายตามเอกสาร EXP ใน FlowAccount'
+  return `รายได้สุทธิ = ${income} − ${expense}`
 }
 
 // ตรวจสำเนา FlowAccount ก่อนใช้ (ทั้งสคริปต์ซิงก์และหน้าเว็บ) — คืนรายการข้อผิดพลาด ว่าง = ใช้ได้
@@ -410,6 +519,18 @@ export function validateSnapshot(snapshot) {
       if (!Number.isFinite(Number(d?.total))) errors.push(`${key}[${i}] ยอดไม่ถูกต้อง`)
     })
   }
-  if (snapshot.pnl !== undefined && !Array.isArray(snapshot.pnl)) errors.push('pnl ต้องเป็นรายการ')
+  if (snapshot.pnl !== undefined) {
+    if (!Array.isArray(snapshot.pnl)) errors.push('pnl ต้องเป็นรายการ')
+    else {
+      const seen = new Set()
+      snapshot.pnl.forEach((p, i) => {
+        const per = String(p?.period || '')
+        if (!isYearPeriod(per) && !isMonthPeriod(per)) errors.push(`pnl[${i}] งวดต้องเป็น YYYY หรือ YYYY-MM`)
+        else if (seen.has(per)) errors.push(`pnl: งวด ${per} ซ้ำ`)
+        else seen.add(per)
+        if (!Number.isFinite(Number(p?.totalExpenses))) errors.push(`pnl[${i}] ค่าใช้จ่ายรวมไม่ถูกต้อง`)
+      })
+    }
+  }
   return errors
 }

@@ -2,8 +2,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  ADVANCE_RATE, DEFAULT_PREFS, buildContracts, buildFinanceSummary, describeFormula, inPeriod, matchReceipts,
-  monthEnd, normalizeName, resolvePeriod, thaiDate, thaiMonth, validateSnapshot,
+  ADVANCE_RATE, DEFAULT_PREFS, EXPENSE_BASES, buildContracts, buildFinanceSummary, describeFormula, inPeriod, matchReceipts,
+  monthEnd, monthRange, normalizeName, pnlExpensesForPeriod, resolvePeriod, thaiDate, thaiMonth, validateSnapshot,
 } from './financeSummary.js'
 
 test('normalizeName ตัดคำนำหน้าและช่องว่าง', () => {
@@ -82,9 +82,14 @@ const snapshot = {
     { serial: 'EXP3', date: '2026-01-30', contact: 'ค่าโทรศัพท์', total: 1603.93, status: 'paid' },
     { serial: 'EXP4', date: '2026-02-03', contact: 'ค่าเช่า', total: 30000, status: 'void' },
   ],
+  // งบกำไรขาดทุนสมมติ: รายปี 2 ปี + รายเดือน 4 เดือน (ผลรวมรายเดือนของแต่ละปีเท่ากับรายปี เหมือนไฟล์จริง)
   pnl: [
-    { period: '2025', totalRevenue: 100000, totalExpenses: 444722, netProfit: -344722, revenue: [], expenses: [] },
-    { period: '2026', totalRevenue: 2967500, totalExpenses: 1762089.55, netProfit: 1205410.45, revenue: [], expenses: [] },
+    { period: '2025', totalRevenue: 100000, totalExpenses: 30000, netProfit: 70000, revenue: [{ code: '41200', name: 'รายได้จากการให้บริการ', value: 100000 }], expenses: [{ code: '53030', name: 'ค่าสาธารณูปโภคและค่าใช้จ่ายสำนักงาน', value: 25000 }, { code: '59900', name: 'ค่าใช้จ่ายอื่นและเบ็ดเตล็ด', value: 5000 }] },
+    { period: '2026', totalRevenue: 600000, totalExpenses: 70000, netProfit: 530000, revenue: [{ code: '41200', name: 'รายได้จากการให้บริการ', value: 600000 }], expenses: [{ code: '53030', name: 'ค่าสาธารณูปโภคและค่าใช้จ่ายสำนักงาน', value: 60000 }, { code: '59900', name: 'ค่าใช้จ่ายอื่นและเบ็ดเตล็ด', value: 10000 }] },
+    { period: '2025-11', totalRevenue: 100000, totalExpenses: 10000, netProfit: 90000, revenue: [], expenses: [{ code: '53030', name: 'ค่าสาธารณูปโภคและค่าใช้จ่ายสำนักงาน', value: 8000 }, { code: '59900', name: 'ค่าใช้จ่ายอื่นและเบ็ดเตล็ด', value: 2000 }] },
+    { period: '2025-12', totalRevenue: 0, totalExpenses: 20000, netProfit: -20000, revenue: [], expenses: [{ code: '53030', name: 'ค่าสาธารณูปโภคและค่าใช้จ่ายสำนักงาน', value: 17000 }, { code: '59900', name: 'ค่าใช้จ่ายอื่นและเบ็ดเตล็ด', value: 3000 }] },
+    { period: '2026-01', totalRevenue: 300000, totalExpenses: 30000, netProfit: 270000, revenue: [], expenses: [{ code: '53030', name: 'ค่าสาธารณูปโภคและค่าใช้จ่ายสำนักงาน', value: 25000 }, { code: '59900', name: 'ค่าใช้จ่ายอื่นและเบ็ดเตล็ด', value: 5000 }] },
+    { period: '2026-02', totalRevenue: 300000, totalExpenses: 40000, netProfit: 260000, revenue: [], expenses: [{ code: '53030', name: 'ค่าสาธารณูปโภคและค่าใช้จ่ายสำนักงาน', value: 35000 }, { code: '59900', name: 'ค่าใช้จ่ายอื่นและเบ็ดเตล็ด', value: 5000 }] },
   ],
 }
 const input = { customers, statuses, paymentRecords, paymentAdditions, topups, snapshot }
@@ -142,12 +147,16 @@ test('สรุปค่าเริ่มต้น: นับใบเสร็
   assert.equal(s.totals.income, 1787500 + 5000)
   assert.equal(s.totals.expenses, 61603.93)
   assert.equal(s.totals.net, 1730896.07)
+  assert.equal(s.expenseBasis, 'docs', 'ค่าเริ่มต้นหักตามเอกสาร EXP')
+  assert.equal(s.totals.expenseDocs, 61603.93)
+  assert.equal(s.totals.expensePnl, 100000, 'ยอดตามงบคำนวณไว้ให้ดูแม้ไม่ได้เลือก')
   assert.equal(s.counts.included, 3)
   assert.equal(s.counts.receipts, 4)
   assert.deepEqual(s.expensesByMonth.map((m) => [m.month, m.total, m.count]), [['2025-12', 30000, 1], ['2026-01', 31603.93, 2]])
   assert.equal(s.expensesByVendor[0].vendor, 'ค่าเช่า')
   assert.equal(s.expensesByVendor[0].total, 60000)
-  assert.equal(s.pnl.length, 2)
+  assert.equal(s.pnl.length, 2, 'รายการเทียบมีเฉพาะงบรายปี')
+  assert.equal(s.pnlMonthly.length, 4)
   // แถวที่นับมาก่อน แถวที่ไม่นับอยู่ท้าย
   assert.equal(s.rows.at(-1).included, false)
 })
@@ -211,7 +220,7 @@ test('ตัวเลขไม่ถูกแต่ง: ยอดใบเสร
   }
 })
 
-test('validateSnapshot: ไฟล์ดีผ่าน · เลขที่ซ้ำ/ไม่มีวันที่ไม่ผ่าน', () => {
+test('validateSnapshot: ไฟล์ดีผ่าน · เลขที่ซ้ำ/ไม่มีวันที่ไม่ผ่าน · งบต้องเป็นงวด YYYY หรือ YYYY-MM ไม่ซ้ำ', () => {
   assert.deepEqual(validateSnapshot(snapshot), [])
   const bad = { ...snapshot, receipts: [...snapshot.receipts, { serial: 'RE1', date: 'x', total: 'y' }] }
   const errors = validateSnapshot(bad)
@@ -220,4 +229,90 @@ test('validateSnapshot: ไฟล์ดีผ่าน · เลขที่ซ�
   assert.ok(errors.some((e) => e.includes('ยอด')))
   assert.deepEqual(validateSnapshot(null), ['ไม่มีข้อมูล'])
   assert.ok(validateSnapshot({ ...snapshot, version: 2 }).length > 0)
+  const badPnl = validateSnapshot({ ...snapshot, pnl: [...snapshot.pnl, { period: 'abc', totalExpenses: 1 }, { period: '2026', totalExpenses: 'x' }] })
+  assert.ok(badPnl.some((e) => e.includes('งวดต้องเป็น')))
+  assert.ok(badPnl.some((e) => e.includes('งวด 2026 ซ้ำ')))
+  assert.ok(badPnl.some((e) => e.includes('ค่าใช้จ่ายรวมไม่ถูกต้อง')))
+  assert.deepEqual(validateSnapshot({ ...snapshot, pnl: undefined }), [], 'ไม่มีงบก็ยังใช้ได้')
+})
+
+test('หักตามงบกำไรขาดทุน: ทั้งหมด/ปีเต็มใช้งบรายปี · กำหนดเองใช้งบรายเดือน · สูตรบอกว่าหักตามงบ', () => {
+  assert.deepEqual(EXPENSE_BASES.map((b) => b.key), ['docs', 'pnl'])
+  const all = buildFinanceSummary(input, { ...DEFAULT_PREFS, expenseBasis: 'pnl' })
+  assert.equal(all.expenseBasis, 'pnl')
+  assert.equal(all.expenseReason, '')
+  assert.equal(all.totals.expenses, 100000, 'งบรายปี 2025 + 2026')
+  assert.equal(all.totals.expenseDocs, 61603.93, 'ยอดเอกสาร EXP ยังคำนวณไว้ให้เทียบ')
+  assert.equal(all.totals.net, 1792500 - 100000)
+  assert.equal(all.pnlBasis.basis, 'annual')
+  assert.deepEqual(all.pnlBasis.entries.map((p) => p.period), ['2025', '2026'])
+  assert.deepEqual(all.pnlBasis.groups.map((g) => [g.code, g.value]), [['53030', 85000], ['59900', 15000]], 'กลุ่มบัญชีรวมข้ามปี เรียงมากไปน้อย')
+  assert.match(describeFormula(all), /− ค่าใช้จ่ายตามงบกำไรขาดทุนใน FlowAccount$/)
+  assert.match(describeFormula(buildFinanceSummary(input, DEFAULT_PREFS)), /− ค่าใช้จ่ายตามเอกสาร EXP ใน FlowAccount$/)
+
+  const year = buildFinanceSummary(input, { ...DEFAULT_PREFS, expenseBasis: 'pnl', preset: 'year', year: 2026 })
+  assert.equal(year.totals.expenses, 70000, 'ปีเต็มใช้งบรายปี ไม่ใช่ผลบวกรายเดือน')
+  assert.equal(year.pnlBasis.basis, 'annual')
+  assert.deepEqual(year.pnlMonthly.map((p) => p.period), ['2026-01', '2026-02'], 'งบรายเดือนในช่วงไว้แสดง')
+
+  const custom = buildFinanceSummary(input, { ...DEFAULT_PREFS, expenseBasis: 'pnl', preset: 'custom', from: '2025-12', to: '2026-01' })
+  assert.equal(custom.totals.expenses, 50000, 'ธ.ค. 68 + ม.ค. 69 จากงบรายเดือน')
+  assert.equal(custom.pnlBasis.basis, 'monthly')
+  assert.equal(custom.pnlBasis.entries.length, 2)
+  assert.deepEqual(custom.pnlBasis.groups.map((g) => [g.code, g.value]), [['53030', 42000], ['59900', 8000]])
+  assert.equal(custom.totals.net, custom.totals.income - 50000)
+
+  // ปลายเปิดยึดเดือนที่สำเนามี: "ตั้งแต่ต้น" = เดือนแรกที่มีงบ · "ปัจจุบัน" = เดือนสุดท้ายที่มีงบ
+  assert.equal(buildFinanceSummary(input, { ...DEFAULT_PREFS, expenseBasis: 'pnl', preset: 'custom', from: '', to: '2025-12' }).totals.expenses, 30000)
+  assert.equal(buildFinanceSummary(input, { ...DEFAULT_PREFS, expenseBasis: 'pnl', preset: 'custom', from: '2026-02', to: '' }).totals.expenses, 40000)
+})
+
+test('หักตามงบ: เดือนที่งบไม่มี = null ไม่ใช่ 0 พร้อมเหตุผล · ไม่มีสำเนา/ไม่มีงบก็ null · ปีที่ไม่มีงบก็ null', () => {
+  const gap = buildFinanceSummary(input, { ...DEFAULT_PREFS, expenseBasis: 'pnl', preset: 'custom', from: '2026-02', to: '2026-03' })
+  assert.equal(gap.totals.expenses, null)
+  assert.equal(gap.totals.net, null)
+  assert.equal(gap.totals.expensePnl, null)
+  assert.ok(gap.totals.expenseDocs >= 0, 'ยอดเอกสารยังมี')
+  assert.deepEqual(gap.pnlBasis.missing, ['2026-03'])
+  assert.match(gap.expenseReason, /มี\.ค\. 69/)
+  // ระบุต้นช่วงก่อนเดือนแรกที่มีงบ = ขาด ไม่ใช่ศูนย์
+  const early = buildFinanceSummary(input, { ...DEFAULT_PREFS, expenseBasis: 'pnl', preset: 'custom', from: '2025-10', to: '2025-12' })
+  assert.equal(early.totals.expenses, null)
+  assert.deepEqual(early.pnlBasis.missing, ['2025-10'])
+  // ปีที่ไม่มีงบรายปีและไม่มีรายเดือนเลย
+  const y27 = buildFinanceSummary(input, { ...DEFAULT_PREFS, expenseBasis: 'pnl', preset: 'year', year: 2027 })
+  assert.equal(y27.totals.expenses, null)
+  assert.equal(y27.pnlBasis.missing.length, 12)
+  // ไม่มีสำเนา: แบบงบ null (แบบเอกสารยังเป็น 0 ตามเดิม)
+  const none = buildFinanceSummary({ ...input, snapshot: null }, { ...DEFAULT_PREFS, expenseBasis: 'pnl' })
+  assert.equal(none.totals.expenses, null)
+  assert.equal(none.totals.net, null)
+  assert.match(none.expenseReason, /ไม่มีงบกำไรขาดทุน/)
+  assert.equal(buildFinanceSummary({ ...input, snapshot: null }, DEFAULT_PREFS).totals.expenses, 0)
+  // สำเนาที่มีแต่งบรายปี: ช่วงกำหนดเองคิดไม่ได้ แต่ปีเต็มยังได้
+  const annualOnly = { ...snapshot, pnl: snapshot.pnl.filter((p) => /^\d{4}$/.test(p.period)) }
+  const ao = buildFinanceSummary({ ...input, snapshot: annualOnly }, { ...DEFAULT_PREFS, expenseBasis: 'pnl', preset: 'custom', from: '2026-01', to: '2026-02' })
+  assert.equal(ao.totals.expenses, null)
+  assert.match(ao.expenseReason, /มีแต่งบรายปี/)
+  assert.equal(buildFinanceSummary({ ...input, snapshot: annualOnly }, { ...DEFAULT_PREFS, expenseBasis: 'pnl', preset: 'year', year: 2025 }).totals.expenses, 30000)
+  // ค่าแปลกใน prefs ถอยเป็นเอกสาร
+  assert.equal(buildFinanceSummary(input, { ...DEFAULT_PREFS, expenseBasis: 'weird' }).expenseBasis, 'docs')
+})
+
+test('pnlExpensesForPeriod / monthRange โดยตรง', () => {
+  const monthlyOnly = snapshot.pnl.filter((p) => /^\d{4}-\d{2}$/.test(p.period))
+  const r = pnlExpensesForPeriod(monthlyOnly, null)
+  assert.equal(r.total, 100000, 'ไม่มีรายปีจึงรวมรายเดือนทั้งหมด')
+  assert.equal(r.basis, 'monthly')
+  // ปีเต็มที่ไม่มีงบรายปี แต่รายเดือนครบ 12 เดือน → ใช้รายเดือน
+  const full = []
+  for (const m of monthRange('2026-01', '2026-12')) full.push({ period: m, totalExpenses: 100, expenses: [] })
+  const y = pnlExpensesForPeriod(full, resolvePeriod({ preset: 'year', year: 2026 }))
+  assert.equal(y.total, 1200)
+  assert.equal(y.basis, 'monthly')
+  assert.equal(pnlExpensesForPeriod([], null).total, null)
+  assert.equal(pnlExpensesForPeriod([{ period: '2026', totalExpenses: 'x' }], null).total, null, 'ยอดไม่เป็นตัวเลขไม่นับ')
+  assert.deepEqual(monthRange('2025-11', '2026-02'), ['2025-11', '2025-12', '2026-01', '2026-02'])
+  assert.deepEqual(monthRange('2026-02', '2026-01'), [])
+  assert.deepEqual(monthRange('x', '2026-01'), [])
 })

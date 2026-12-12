@@ -51,11 +51,13 @@ function summarize(snapshot) {
   const receipts = snapshot.receipts || []
   const expenses = snapshot.expenses || []
   const years = [...new Set([...receipts, ...expenses].map((d) => String(d.date).slice(0, 4)))].sort()
+  const annual = (snapshot.pnl || []).filter((p) => /^\d{4}$/.test(String(p.period))).map((p) => p.period).sort()
+  const monthly = (snapshot.pnl || []).filter((p) => /^\d{4}-\d{2}$/.test(String(p.period))).map((p) => p.period).sort()
   const lines = [
     `ดึงเมื่อ ${snapshot.fetched_at} · ${snapshot.source || ''}`,
     `ใบเสร็จ ${receipts.length} ใบ รวม ${sum(receipts).toLocaleString('en-US')} บาท`,
     `ค่าใช้จ่าย ${expenses.length} ใบ รวม ${sum(expenses).toLocaleString('en-US')} บาท`,
-    `งบกำไรขาดทุน ${(snapshot.pnl || []).map((p) => p.period).join(', ') || '-'}`,
+    `งบกำไรขาดทุน รายปี ${annual.join(', ') || '-'} · รายเดือน ${monthly.length ? `${monthly.length} เดือน (${monthly[0]} – ${monthly[monthly.length - 1]})` : '-'}`,
     `ปีที่มีข้อมูล ${years.join(', ')}`,
   ]
   return lines.join('\n')
@@ -79,6 +81,15 @@ function checkFile(file) {
     if (Number.isFinite(Number(p.totalExpenses)) && ex !== round2(p.totalExpenses)) warn.push(`งบ ${p.period}: ค่าใช้จ่ายแยกกลุ่มรวม ${ex} ไม่เท่ากับยอดรวม ${p.totalExpenses}`)
     const rv = sum(p.revenue, 'value')
     if (Number.isFinite(Number(p.totalRevenue)) && rv !== round2(p.totalRevenue)) warn.push(`งบ ${p.period}: รายได้แยกกลุ่มรวม ${rv} ไม่เท่ากับยอดรวม ${p.totalRevenue}`)
+  }
+  // งบรายเดือนของปีไหนมีอยู่ ผลรวมต้องเท่ากับงบรายปีของปีนั้น (หน้า /finance ใช้ทั้งสองแบบสลับกันตามช่วงที่เลือก)
+  for (const a of (snapshot.pnl || []).filter((p) => /^\d{4}$/.test(String(p.period)))) {
+    const months = (snapshot.pnl || []).filter((p) => /^\d{4}-\d{2}$/.test(String(p.period)) && String(p.period).startsWith(a.period))
+    if (!months.length) continue
+    const ex = sum(months, 'totalExpenses')
+    if (ex !== round2(a.totalExpenses)) warn.push(`งบ ${a.period}: ค่าใช้จ่ายรายเดือน ${months.length} เดือนรวม ${ex} ไม่เท่ากับงบรายปี ${a.totalExpenses}`)
+    const rv = sum(months, 'totalRevenue')
+    if (rv !== round2(a.totalRevenue)) warn.push(`งบ ${a.period}: รายได้รายเดือนรวม ${rv} ไม่เท่ากับงบรายปี ${a.totalRevenue}`)
   }
   if (warn.length) die(`ยอดไม่ตรง (แก้ไฟล์ก่อนอัปโหลด):\n- ${warn.join('\n- ')}`)
   return snapshot
