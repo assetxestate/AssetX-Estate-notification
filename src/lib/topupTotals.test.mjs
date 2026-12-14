@@ -6,7 +6,17 @@ import {
   sumTopupMonthlyInterest,
   principalWithTopups,
   groupTopupsByCustomer,
+  advanceCommission,
+  ADVANCE_RATE,
 } from './topupTotals.js'
+
+test('advanceCommission คิด 2% จากวงเงินรวมวงเงินเพิ่ม (ตรงกับหน้า /finance)', () => {
+  assert.equal(ADVANCE_RATE, 0.02)
+  assert.equal(advanceCommission({ principal: 2000000, topupPrincipal: 700000 }), 54000, 'วงเงินเพิ่มมีใบเสร็จ 5% ของตัวเอง จึงมี Advance 2% ด้วย')
+  assert.equal(advanceCommission({ principal: 6000000 }), 120000, 'ไม่มีวงเงินเพิ่ม = 2% ของวงเงินหลัก')
+  assert.equal(advanceCommission({ principal: '1000000', topupPrincipal: null }), 20000, 'รับค่าเป็นสตริง/ค่าว่างได้')
+  assert.equal(advanceCommission(null), 0)
+})
 
 test('toMonthlyAmount แปลงตามรอบชำระ', () => {
   assert.equal(toMonthlyAmount(12000, 'รายเดือน'), 12000)

@@ -24,6 +24,14 @@ export function principalWithTopups(customer) {
   return (Number(customer?.principal) || 0) + (Number(customer?.topupPrincipal) || 0)
 }
 
+// "Advance 2%" ค่านายหน้าที่จ่ายล่วงหน้าเข้าบริษัท ของสัญญาประเภทรับค่าคอมมิชชั่น
+// คิดจากวงเงินรวมวงเงินเพิ่ม เพราะวงเงินเพิ่มมีใบเสร็จค่าบริการ 5% ของตัวเอง (เจ้าของยืนยัน 14 ธ.ค. 2569 ว่าเป็นยอดจริง ไม่ใช่ค่าประมาณ)
+// Dashboard และหน้า /finance ต้องได้เลขเดียวกัน — ห้ามกลับไปคิดจาก principal อย่างเดียว
+export const ADVANCE_RATE = 0.02
+export function advanceCommission(customer) {
+  return principalWithTopups(customer) * ADVANCE_RATE
+}
+
 // จัดกลุ่มรายการวงเงินเพิ่มตามรหัสลูกค้า → { [customerId]: Topup[] }
 export function groupTopupsByCustomer(topups) {
   const grouped = {}

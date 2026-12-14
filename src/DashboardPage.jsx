@@ -2,7 +2,7 @@ import React, { useMemo, useState } from 'react'
 import { BRAND as BASE_BRAND } from './lib/config.js'
 import { getDiff, formatThai } from './lib/utils.js'
 import { getRecordedUpfrontDeductions, getAdvanceDeductionRecordCases, isAdvanceDeductionRecord } from './lib/advanceDeduction.js'
-import { principalWithTopups, toMonthlyAmount } from './lib/topupTotals.js'
+import { advanceCommission, principalWithTopups, toMonthlyAmount } from './lib/topupTotals.js'
 import { splitInterestByFunding } from './lib/fundingSplit.js'
 import { openContractSummaryForPrint } from './lib/contractSummaryReport.js'
 import { amountDue } from './lib/combinedPayment.js'
@@ -213,11 +213,12 @@ export default function DashboardPage({ customers = [], paymentRecords = {}, pay
   const yieldRate = totalPrincipal > 0 ? ((monthlyIncome * 12) / totalPrincipal * 100).toFixed(1) : 0
 
   // ค่านายหน้า Advance 2% (จ่ายล่วงหน้าเข้าบริษัท) — เฉพาะเคสประเภท commission เท่านั้น
+  // คิดจากวงเงินรวมวงเงินเพิ่ม (advanceCommission) ให้ตรงกับหน้า /finance — 14 ธ.ค. 2569 เคยคิดจากวงเงินหลักอย่างเดียวจึงขาด 2% ของวงเงินเพิ่ม
   const commissionCases = active.filter(c => (c.incomeType || 'commission') === 'commission')
   const interestCases = active.filter(c => c.incomeType === 'interest' || c.incomeType === 'company')
-  const totalAdvance = commissionCases.reduce((s, c) => s + (c.principal || 0) * 0.02, 0)
+  const totalAdvance = commissionCases.reduce((s, c) => s + advanceCommission(c), 0)
   const closedCommissionCases = customers.filter(c => c.isClosed && !c.isVoided && (c.incomeType || 'commission') === 'commission')
-  const closedAdvance = closedCommissionCases.reduce((s, c) => s + (c.principal || 0) * 0.02, 0)
+  const closedAdvance = closedCommissionCases.reduce((s, c) => s + advanceCommission(c), 0)
   const stackedAdvance = totalAdvance + closedAdvance
   // เคสหักล่วงหน้าวันทำสัญญา: จาก disbursement (สัญญารายปี ไม่อยู่ในตารางชำระ) + จากงวดในตารางชำระที่ติดธง ADVANCE_DEDUCTION (รายเดือน/2 สัปดาห์)
   const upfrontCases = [
@@ -636,7 +637,7 @@ export default function DashboardPage({ customers = [], paymentRecords = {}, pay
                   </div>
                   <div style={{ textAlign: 'right' }}>
                     <div style={{ fontSize: 10, color: BRAND.textSec }}>Advance 2%</div>
-                    <div style={{ fontSize: 13, fontWeight: 700, color: BRAND.purple }}>฿{fmtFull(Math.round((c.principal || 0) * 0.02))}</div>
+                    <div style={{ fontSize: 13, fontWeight: 700, color: BRAND.purple }}>฿{fmtFull(Math.round(advanceCommission(c)))}</div>
                   </div>
                 </div>
               ))}
@@ -683,7 +684,7 @@ export default function DashboardPage({ customers = [], paymentRecords = {}, pay
                   </div>
                   <div style={{ textAlign: 'right' }}>
                     <div style={{ fontSize: 10, color: BRAND.textMut }}>Advance 2%</div>
-                    <div style={{ fontSize: 13, fontWeight: 700, color: BRAND.textSec }}>฿{fmtFull(Math.round((c.principal || 0) * 0.02))}</div>
+                    <div style={{ fontSize: 13, fontWeight: 700, color: BRAND.textSec }}>฿{fmtFull(Math.round(advanceCommission(c)))}</div>
                   </div>
                 </div>
               ))}
