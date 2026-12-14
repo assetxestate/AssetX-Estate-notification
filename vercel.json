@@ -18,6 +18,7 @@
     { "source": "/api/valuation-policy", "destination": "/api/marketing?feature=valuation-policy" },
     { "source": "/api/contract-files", "destination": "/api/marketing?feature=contract-files" },
     { "source": "/api/finance", "destination": "/api/marketing?feature=finance" },
+    { "source": "/api/finance-share", "destination": "/api/marketing?feature=finance-share" },
     { "source": "/api/chat", "destination": "/api/chat" },
     { "source": "/api/line-webhook", "destination": "/api/line-webhook" },
     { "source": "/api/marketing-image", "destination": "/api/marketing?feature=image" },

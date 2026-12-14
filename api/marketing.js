@@ -20,6 +20,7 @@ import landDocsHandler from '../server/land-docs.js'
 import valuationPolicyHandler from '../server/valuation-policy.js'
 import contractFilesHandler from '../server/contract-files.js'
 import financeHandler from '../server/finance.js'
+import financeShareHandler from '../server/finance-share.js'
 
 const handlers = {
   notices: noticesHandler,
@@ -59,6 +60,8 @@ const handlers = {
   'contract-files': contractFilesHandler,
   // สรุปรายได้สุทธิ (หน้า /finance): อ่านสำเนาข้อมูล FlowAccount จาก bucket ปิด finance-snapshots ที่ Claude ซิงก์ไว้ (12 ธ.ค. 2569) — อ่านอย่างเดียว ดูได้เฉพาะผู้ล็อกอิน
   finance: financeHandler,
+  // ลิงก์ชั่วคราวให้ผู้จัดการดูหน้าสรุปรายได้สุทธิโดยไม่ล็อกอิน (โฟลเดอร์ shares/ ใน bucket finance-snapshots · 14 ธ.ค. 2569) — สร้าง/ยกเลิก/รายการต้องล็อกอิน · เปิดด้วย PIN เป็นสาธารณะ
+  'finance-share': financeShareHandler,
 }
 
 function inferFeature(req) {
@@ -88,6 +91,7 @@ function inferFeature(req) {
   if (path.endsWith('/land-docs')) return 'land-docs'
   if (path.endsWith('/valuation-policy')) return 'valuation-policy'
   if (path.endsWith('/contract-files')) return 'contract-files'
+  if (path.endsWith('/finance-share')) return 'finance-share'
   return ''
 }
 

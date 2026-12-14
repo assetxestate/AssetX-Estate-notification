@@ -196,7 +196,8 @@ const CSS = `
   @media print { .no-print { display: none !important; } .page { max-width: none; padding: 0; } }
 `
 
-export function renderManagerReportHtml(model) {
+// autoPrint = true สำหรับหน้าต่างพิมพ์ของเจ้าของ · false สำหรับหน้าลิงก์ชั่วคราวของผู้จัดการ (แสดงใน iframe ให้กดพิมพ์เอง) · hint = ข้อความบนแถบเครื่องมือ
+export function renderManagerReportHtml(model, { autoPrint = true, hint = '' } = {}) {
   const m = model
   const netColor = m.totals.net === null ? '#777' : m.totals.net < 0 ? BRAND_HEX.pink : BRAND_HEX.tealDk
   // ติดลบพิมพ์ −฿1,234 (เครื่องหมายลบหน้าสกุลเงิน) · null = — ไม่ใช่ศูนย์
@@ -267,7 +268,7 @@ export function renderManagerReportHtml(model) {
 <body>
 <div class="toolbar no-print">
   <button type="button" onclick="window.print()">พิมพ์ / บันทึกเป็น PDF</button>
-  <span class="hint">หน้าสรุปสั้นสำหรับผู้จัดการ · กระดาษ A4 แนวตั้ง · ตัวเลขตามตัวเลือกที่ตั้งไว้ในหน้า รายได้สุทธิ ตอนกดพิมพ์</span>
+  <span class="hint">${esc(hint || 'หน้าสรุปสั้นสำหรับผู้จัดการ · กระดาษ A4 แนวตั้ง · ตัวเลขตามตัวเลือกที่ตั้งไว้ในหน้า รายได้สุทธิ ตอนกดพิมพ์')}</span>
 </div>
 <div class="page">
   <div class="head">
@@ -305,7 +306,7 @@ export function renderManagerReportHtml(model) {
 
   <div class="foot"><span>${esc(m.companyName)} · ${esc(m.title)} · ${esc(m.periodLabel)}</span><span>จัดทำจากระบบ AssetX ${esc(m.generatedAt)}</span></div>
 </div>
-<script>
+${autoPrint ? `<script>
 // สั่งพิมพ์เองครั้งเดียวเมื่อหน้าพร้อม: รอฟอนต์ไม่เกิน 1.5 วินาทีหลัง load · ถ้า load ไม่มา (เช่น ลิงก์ฟอนต์ค้าง) พิมพ์เองที่ 3 วินาที — หน้าต้องไม่ค้างเพราะเน็ต
 (function () {
   var done = false
@@ -321,7 +322,7 @@ export function renderManagerReportHtml(model) {
   else window.addEventListener('load', arm)
   setTimeout(arm, 3000)
 })()
-</script>
+</script>` : ''}
 </body>
 </html>`
 }

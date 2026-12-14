@@ -1,0 +1,92 @@
+// เทสต์ตรรกะล้วนของลิงก์ชั่วคราวให้ผู้จัดการ (src/lib/financeShare.js)
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { sampleModel } from './financeShare.sample.mjs'
+import {
+  MAX_MODEL_BYTES, MAX_PIN_ATTEMPTS, SHARE_DEFAULT_DAYS, SHARE_PATH_PREFIX,
+  attemptsLeft, cleanLabel, expiresAtFrom, isValidPin, isValidToken, openFailureMessage, parseShareToken, shareDays, shareStatus, shareUrl, validateReportModel,
+} from './financeShare.js'
+
+const TOKEN = 'abcDEF0123456789_-abcDEF01234567'
+
+test('รหัสในลิงก์และ PIN: รับเฉพาะรูปแบบที่กำหนด', () => {
+  assert.equal(isValidToken(TOKEN), true)
+  assert.equal(isValidToken('short'), false)
+  assert.equal(isValidToken('has space in it 1234567890'), false)
+  assert.equal(isValidToken('../../etc/passwd-aaaaaaaaaaaa'), false)
+  assert.equal(isValidToken(123), false)
+  assert.equal(isValidPin('123456'), true)
+  assert.equal(isValidPin('12345'), false)
+  assert.equal(isValidPin('12345a'), false)
+  assert.equal(isValidPin(123456), false)
+})
+
+test('parseShareToken อ่านรหัสจากเส้นทาง และปฏิเสธรูปแบบผิด', () => {
+  assert.equal(parseShareToken(`${SHARE_PATH_PREFIX}${TOKEN}`), TOKEN)
+  assert.equal(parseShareToken(`${SHARE_PATH_PREFIX}${TOKEN}/`), TOKEN)
+  assert.equal(parseShareToken('/finance'), '')
+  assert.equal(parseShareToken(`${SHARE_PATH_PREFIX}bad token`), '')
+  assert.equal(parseShareToken(''), '')
+  assert.equal(shareUrl('https://assetx-estate.vercel.app/', TOKEN), `https://assetx-estate.vercel.app/finance/share/${TOKEN}`)
+})
+
+test('จำนวนวันและวันหมดอายุ: รับเฉพาะตัวเลือก ค่าอื่นกลับเป็น 7 วัน', () => {
+  assert.equal(shareDays(1), 1)
+  assert.equal(shareDays('30'), 30)
+  assert.equal(shareDays(5), SHARE_DEFAULT_DAYS)
+  assert.equal(shareDays(undefined), SHARE_DEFAULT_DAYS)
+  assert.equal(shareDays(-7), SHARE_DEFAULT_DAYS)
+  const now = Date.UTC(2026, 11, 14, 2, 0, 0)
+  assert.equal(expiresAtFrom(now, 7), new Date(Date.UTC(2026, 11, 21, 2, 0, 0)).toISOString())
+  assert.equal(expiresAtFrom(new Date(now), 1), new Date(Date.UTC(2026, 11, 15, 2, 0, 0)).toISOString())
+})
+
+test('สถานะลิงก์: ยกเลิก > ล็อก > หมดอายุ > ใช้ได้', () => {
+  const now = Date.UTC(2026, 11, 14, 2, 0, 0)
+  const future = new Date(now + 86400000).toISOString()
+  const past = new Date(now - 1000).toISOString()
+  assert.equal(shareStatus({ expires_at: future }, now), 'active')
+  assert.equal(shareStatus({ expires_at: past }, now), 'expired')
+  assert.equal(shareStatus({ expires_at: future, fails: MAX_PIN_ATTEMPTS }, now), 'locked')
+  assert.equal(shareStatus({ expires_at: past, fails: MAX_PIN_ATTEMPTS }, now), 'locked')
+  assert.equal(shareStatus({ expires_at: past, fails: MAX_PIN_ATTEMPTS, revoked: true }, now), 'revoked')
+  assert.equal(shareStatus({ expires_at: 'not a date' }, now), 'expired')
+  assert.equal(attemptsLeft(0), MAX_PIN_ATTEMPTS)
+  assert.equal(attemptsLeft(MAX_PIN_ATTEMPTS + 3), 0)
+})
+
+test('ป้ายกำกับ: ตัดอักขระควบคุม ยุบช่องว่าง จำกัดความยาว', () => {
+  assert.equal(cleanLabel('  สรุป\tธ.ค.\n 69  '), 'สรุป ธ.ค. 69')
+  assert.equal(cleanLabel(null), '')
+  assert.equal(cleanLabel('x'.repeat(100)).length, 60)
+})
+
+test('validateReportModel รับก้อนจาก buildManagerReport และปฏิเสธก้อนอื่น', () => {
+  const model = sampleModel()
+  const ok = validateReportModel(model)
+  assert.equal(ok.ok, true)
+  assert.ok(ok.bytes > 0 && ok.bytes < MAX_MODEL_BYTES)
+
+  assert.equal(validateReportModel(null).ok, false)
+  assert.equal(validateReportModel([]).ok, false)
+  assert.equal(validateReportModel({ ...model, evil: 1 }).ok, false)
+  assert.equal(validateReportModel({ ...model, title: 42 }).ok, false)
+  assert.equal(validateReportModel({ ...model, included: 'x' }).ok, false)
+  assert.equal(validateReportModel({ ...model, totals: { ...model.totals, income: 'a' } }).ok, false)
+  assert.equal(validateReportModel({ ...model, totals: { ...model.totals, expenses: null } }).ok, true, 'ค่าใช้จ่ายตามงบคิดไม่ได้ = null ต้องผ่าน')
+  assert.equal(validateReportModel({ ...model, hasSnapshot: 'yes' }).ok, false)
+  const { title, ...missing } = model
+  assert.equal(validateReportModel(missing).ok, false)
+  const huge = { ...model, notes: [...model.notes, 'x'.repeat(MAX_MODEL_BYTES)] }
+  assert.equal(validateReportModel(huge).ok, false)
+})
+
+test('ข้อความบอกผู้จัดการเมื่อเปิดไม่ได้ ไม่เผยรายละเอียดเชิงเทคนิค', () => {
+  assert.match(openFailureMessage('expired'), /หมดอายุ/)
+  assert.match(openFailureMessage('revoked'), /ยกเลิก/)
+  assert.match(openFailureMessage('locked'), /ล็อก/)
+  assert.match(openFailureMessage('missing'), /ไม่พบ/)
+  assert.match(openFailureMessage('wrong-pin', 3), /อีก 3 ครั้ง/)
+  assert.match(openFailureMessage('wrong-pin', 0), /ล็อก/)
+  assert.match(openFailureMessage('???'), /ลองใหม่/)
+})

@@ -11,6 +11,7 @@ import {
   DEFAULT_PREFS, EXPENSE_BASES, INCOME_PARTS, INCOME_TYPE_LABEL, buildFinanceSummary, describeFormula, expenseDocTags, hasExpenseItems, isoDay, thaiDate, thaiMonth, validateSnapshot,
 } from './lib/financeSummary.js'
 import { openManagerReport } from './lib/financeReport.js'
+import FinanceSharePanel from './components/FinanceSharePanel.jsx'
 
 const PREFS_KEY = 'assetx_finance_prefs_v1'
 const FLOWACCOUNT_URL = 'https://flowaccount.com'
@@ -251,6 +252,7 @@ export default function FinancePage({ onBack }) {
   const [openVendors, setOpenVendors] = useState({})
   const [openDocs, setOpenDocs] = useState({})
   const [printError, setPrintError] = useState('')
+  const [shareOpen, setShareOpen] = useState(false)   // แผงลิงก์ชั่วคราวให้ผู้จัดการ (14 ธ.ค. 2569)
   const toggleIn = (setter) => (key) => setter((o) => ({ ...o, [key]: !o[key] }))
   const toggleMonth = toggleIn(setOpenMonths)
   const toggleVendor = toggleIn(setOpenVendors)
@@ -353,7 +355,9 @@ export default function FinancePage({ onBack }) {
         <div style={{ flex: 1 }} />
         <button onClick={handlePrintSummary} disabled={!summary} style={{ ...btn(Boolean(summary)), opacity: summary ? 1 : 0.5 }} title="หน้าสรุปสั้นสำหรับผู้จัดการ: ตัวเลขหลัก สัญญาที่นับ ค่าใช้จ่ายรายเดือน · เปิดหน้าต่างใหม่แล้วพิมพ์หรือบันทึกเป็น PDF">🖨 พิมพ์ / PDF</button>
         <button onClick={() => window.print()} style={{ ...btn(false), fontWeight: 400 }} title="พิมพ์หน้านี้ทั้งหน้าตามที่เห็น (ตารางเต็ม รวมส่วนที่กางอยู่)">พิมพ์หน้าเต็ม</button>
+        <button onClick={() => setShareOpen((v) => !v)} disabled={!summary} style={{ ...btn(shareOpen), opacity: summary ? 1 : 0.5 }} title="สร้างลิงก์ชั่วคราวที่ผู้จัดการเปิดดูหน้าสรุปได้โดยไม่ต้องล็อกอิน (ใส่ PIN · หมดอายุเอง · ยกเลิกได้)">🔗 ลิงก์ให้ผู้จัดการ</button>
       </div>
+      {shareOpen && summary && <FinanceSharePanel summary={summary} onClose={() => setShareOpen(false)} />}
       {printError && (
         <div className="fin-no-print" style={{ marginBottom: 12 }}>
           <Notice tone="warn">{printError}</Notice>

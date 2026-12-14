@@ -6,7 +6,10 @@ const App = lazy(() => import('./App.jsx'))
 const LoginPage = lazy(() => import('./LoginPage.jsx'))
 const AssessPage = lazy(() => import('./AssessPage.jsx'))
 const DiaryPage = lazy(() => import('./DiaryPage.jsx'))
+const FinanceSharePage = lazy(() => import('./FinanceSharePage.jsx'))
 const AUTH_STORAGE_VERSION = 'assetx-auth-2026-09-11'
+// ลิงก์ชั่วคราวให้ผู้จัดการดูหน้าสรุปรายได้สุทธิ (/finance/share/<รหัส>) — สาธารณะเหมือน /assess: ตรวจ PIN ที่เซิร์ฟเวอร์ ไม่ผ่านด่านล็อกอิน
+const isFinanceShare = () => window.location.pathname.startsWith('/finance/share/')
 
 function PageLoading() {
   return (
@@ -22,7 +25,7 @@ function Root() {
   const [sessionError, setSessionError] = useState('')
   const [sessionAttempt, setSessionAttempt] = useState(0)
   useEffect(() => {
-    if (window.location.pathname === '/assess') return
+    if (window.location.pathname === '/assess' || isFinanceShare()) return
     let cancelled = false
     setCheckingSession(true)
     setSessionError('')
@@ -56,6 +59,7 @@ function Root() {
 
   // หน้าประเมินออนไลน์สาธารณะ — bypass login โดยตั้งใจ ไม่ผ่าน auth gate เลย
   if (window.location.pathname === '/assess') return <AssessPage />
+  if (isFinanceShare()) return <FinanceSharePage />
   if (checkingSession) return <PageLoading />
   if (sessionError) return <main><p role="alert">{sessionError}</p><button onClick={() => setSessionAttempt((value) => value + 1)}>ลองใหม่</button></main>
 
