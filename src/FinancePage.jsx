@@ -427,7 +427,7 @@ export default function FinancePage({ onBack }) {
               sub={net === null ? 'คิดไม่ได้: ค่าใช้จ่ายตามงบในช่วงนี้ไม่ครบ (ดูการ์ดค่าใช้จ่าย)' : net < 0 ? 'ติดลบ: ค่าใช้จ่ายมากกว่ารายได้ที่นับ' : 'รายได้ที่นับ − ค่าใช้จ่าย'}
               color={net === null ? BRAND.textSec : net < 0 ? BRAND.pink : BRAND.teal}
             />
-            <Kpi label="สัญญาที่ไม่นับ" value={`${summary.counts.contracts - summary.counts.included}`} sub="เงินทุนของบริษัท / ยกเลิก / เจ้าของไม่นับ" color={BRAND.textSec} />
+            <Kpi label="สัญญาที่ไม่นับ" value={`${summary.counts.contracts - summary.counts.included}`} sub="เงินทุนของบริษัท / ยกเลิก" color={BRAND.textSec} />
           </div>
 
           {/* นิยามรายได้ */}
