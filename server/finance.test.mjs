@@ -1,7 +1,7 @@
 // เทสต์ API /api/finance — ฐานข้อมูล/ที่เก็บไฟล์จำลอง ไม่แตะ Supabase จริง
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { FINANCE_BUCKET, SNAPSHOT_FOLDER, createFinanceHandler, readLatestSnapshot } from './finance.js'
+import { FINANCE_BUCKET, PAYROLL_FOLDER, SNAPSHOT_FOLDER, createFinanceHandler, readLatestPayroll, readLatestSnapshot } from './finance.js'
 
 function fakeRes() {
   return {
@@ -14,8 +14,10 @@ function fakeRes() {
   }
 }
 
+// files = รายชื่อไฟล์ในโฟลเดอร์ snapshots (แบบเดิม) หรือ { [folder]: [...] } เมื่อต้องการแยกโฟลเดอร์ (payroll/ ตั้งแต่ 14 ธ.ค. 2569)
 function fakeDb({ files = [], contents = {}, listError = null } = {}) {
   const calls = []
+  const byFolder = Array.isArray(files) ? { [SNAPSHOT_FOLDER]: files } : files
   return {
     calls,
     storage: {
@@ -25,7 +27,7 @@ function fakeDb({ files = [], contents = {}, listError = null } = {}) {
           async list(folder, opts) {
             calls.push(['list', folder, opts])
             if (listError) return { data: null, error: listError }
-            return { data: files.map((name) => ({ name })), error: null }
+            return { data: (byFolder[folder] || []).map((name) => ({ name })), error: null }
           },
           async download(path) {
             calls.push(['download', path])
@@ -106,4 +108,55 @@ test('ไฟล์ล่าสุดเสีย → 500 ไม่หลุด�
   }
   assert.equal(res.code, 500)
   assert.match(res.body.error, /ไม่สำเร็จ/)
+})
+
+test('ไฟล์เงินเดือน: อ่านไฟล์ชื่อมากสุดในโฟลเดอร์ payroll/ แยกจากสำเนา · ไม่มี = null และสำเนายังมา · ไฟล์เงินเดือนเสียไม่ล้มทั้งหน้า', async () => {
+  const snap = `${SNAPSHOT_FOLDER}/20261212T103000Z.json`
+  const pay = `${PAYROLL_FOLDER}/20261214T120000Z.json`
+  const db = fakeDb({
+    files: { [SNAPSHOT_FOLDER]: ['20261212T103000Z.json'], [PAYROLL_FOLDER]: ['20261214T090000Z.json', '20261214T120000Z.json', 'readme.txt'] },
+    contents: {
+      [snap]: JSON.stringify({ version: 1, fetched_at: '2026-12-12T10:30:00Z', receipts: [], expenses: [] }),
+      [pay]: JSON.stringify({ version: 1, kind: 'payroll', generated_at: '2026-12-14T12:00:00Z', months: [] }),
+    },
+  })
+  const out = await readLatestPayroll(db)
+  assert.equal(out.file, '20261214T120000Z.json')
+  assert.equal(out.payroll.kind, 'payroll')
+
+  const handler = createFinanceHandler({ authorized: () => true, database: () => db })
+  let res = fakeRes()
+  await handler({ method: 'GET', headers: {} }, res)
+  assert.equal(res.code, 200)
+  assert.equal(res.body.snapshot.fetched_at, '2026-12-12T10:30:00Z')
+  assert.equal(res.body.payroll.kind, 'payroll')
+  assert.equal(res.body.payrollFile, '20261214T120000Z.json')
+
+  // ไม่มีไฟล์เงินเดือน → payroll null เหตุผล empty สำเนายังมา
+  const noPay = fakeDb({ files: { [SNAPSHOT_FOLDER]: ['20261212T103000Z.json'] }, contents: { [snap]: JSON.stringify({ version: 1, fetched_at: '2026-12-12T10:30:00Z', receipts: [], expenses: [] }) } })
+  assert.deepEqual(await readLatestPayroll(noPay), { payroll: null, reason: 'empty' })
+  res = fakeRes()
+  await createFinanceHandler({ authorized: () => true, database: () => noPay })({ method: 'GET', headers: {} }, res)
+  assert.equal(res.code, 200)
+  assert.equal(res.body.payroll, null)
+  assert.equal(res.body.payrollReason, 'empty')
+  assert.equal(res.body.snapshot.fetched_at, '2026-12-12T10:30:00Z')
+
+  // ไฟล์เงินเดือนเสีย → 200 พร้อม payrollReason error สำเนายังมา
+  const badPay = fakeDb({
+    files: { [SNAPSHOT_FOLDER]: ['20261212T103000Z.json'], [PAYROLL_FOLDER]: ['20261214T120000Z.json'] },
+    contents: { [snap]: JSON.stringify({ version: 1, fetched_at: '2026-12-12T10:30:00Z', receipts: [], expenses: [] }), [pay]: '{broken' },
+  })
+  res = fakeRes()
+  const origError = console.error
+  console.error = () => {}
+  try {
+    await createFinanceHandler({ authorized: () => true, database: () => badPay })({ method: 'GET', headers: {} }, res)
+  } finally {
+    console.error = origError
+  }
+  assert.equal(res.code, 200)
+  assert.equal(res.body.payroll, null)
+  assert.equal(res.body.payrollReason, 'error')
+  assert.equal(res.body.snapshot.fetched_at, '2026-12-12T10:30:00Z')
 })

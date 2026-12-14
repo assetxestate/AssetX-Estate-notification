@@ -3,6 +3,9 @@
 //   node scripts/finance-sync.mjs push <ไฟล์.json>   ตรวจแล้วอัปโหลดเป็นไฟล์ใหม่ใน bucket ปิด finance-snapshots/snapshots/
 //   node scripts/finance-sync.mjs latest             อ่านสำเนาล่าสุดจาก bucket แล้วสรุปให้ดู
 //   node scripts/finance-sync.mjs check <ไฟล์.json>  ตรวจไฟล์อย่างเดียว ไม่อัปโหลด
+//   node scripts/finance-sync.mjs payroll-check <ไฟล์.json>   ตรวจไฟล์เงินเดือน (ยอดรวมรายเดือนจาก scripts/finance-payroll-import.py)
+//   node scripts/finance-sync.mjs payroll-push <ไฟล์.json>    ตรวจแล้วอัปโหลดเป็นไฟล์ใหม่ใน finance-snapshots/payroll/ (14 ธ.ค. 2569)
+//   node scripts/finance-sync.mjs payroll-latest              อ่านไฟล์เงินเดือนล่าสุดจาก bucket
 // ไฟล์ JSON (version 1) ได้มาจากการที่ Claude ดึง FlowAccount ผ่านตัวเชื่อม claude.ai แล้วเขียนลง .local/finance/ (นอก git):
 //   { version: 1, fetched_at, source, receipts: [{serial,date,contact,total,status,note?}], invoices: [...],
 //     expenses: [{serial,date,contact,total,status, items?:[{desc,qty,unit,total,category,account}], vat?, wht?, payment?, reference?, note?}],
@@ -14,8 +17,8 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createClient } from '@supabase/supabase-js'
-import { validateSnapshot, round2 } from '../src/lib/financeSummary.js'
-import { FINANCE_BUCKET, SNAPSHOT_FOLDER, readLatestSnapshot } from '../server/finance.js'
+import { validatePayroll, validateSnapshot, round2 } from '../src/lib/financeSummary.js'
+import { FINANCE_BUCKET, PAYROLL_FOLDER, SNAPSHOT_FOLDER, readLatestPayroll, readLatestSnapshot } from '../server/finance.js'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const SELF = 'node scripts/finance-sync.mjs'
@@ -128,7 +131,66 @@ async function latest() {
   console.log(summarize(snapshot))
 }
 
+// ---- ไฟล์เงินเดือน (ค่าจ้างพนักงานนอก FlowAccount) ----
+// ไฟล์ออกจาก scripts/finance-payroll-import.py มีแค่ยอดรวมรายเดือน (validatePayroll ปฏิเสธช่องรายคน) · ตรวจผลบวกกับ reported ก่อนอัปโหลด
+function summarizePayroll(payroll) {
+  const months = payroll.months || []
+  const gross = round2(months.reduce((s, m) => s + (Number(m.gross) || 0), 0))
+  const booked = months.filter((m) => m.booked_in_flowaccount).length
+  const lines = [
+    `นำเข้าเมื่อ ${payroll.generated_at} · ${payroll.source || ''}`,
+    `${months.length} เดือน (${months[0]?.month || '-'} – ${months[months.length - 1]?.month || '-'}) · รวมรายได้ทุกเดือน ${gross.toLocaleString('en-US')} บาท`,
+    `เดือนที่ FlowAccount ลงเงินเดือนไว้แล้ว ${booked} เดือน${payroll.booked_through ? ` (ถึง ${payroll.booked_through})` : ''}`,
+  ]
+  if (Array.isArray(payroll.warnings) && payroll.warnings.length) lines.push(`ข้อสังเกต: ${payroll.warnings.join(' · ')}`)
+  return lines.join('\n')
+}
+
+function checkPayrollFile(file) {
+  const payroll = JSON.parse(fs.readFileSync(path.resolve(file), 'utf8'))
+  const errors = validatePayroll(payroll)
+  if (errors.length) die(`ไฟล์เงินเดือนไม่ผ่านการตรวจ:\n- ${errors.join('\n- ')}`)
+  const reported = payroll.reported || {}
+  const gross = round2((payroll.months || []).reduce((s, m) => s + (Number(m.gross) || 0), 0))
+  const net = round2((payroll.months || []).reduce((s, m) => s + (Number(m.net) || 0), 0))
+  const warn = []
+  if (Number.isFinite(Number(reported.gross_total)) && round2(reported.gross_total) !== gross) warn.push(`รวมรายได้ ${gross} ไม่เท่ากับที่ตัวนำเข้ารายงาน ${reported.gross_total}`)
+  if (Number.isFinite(Number(reported.net_total)) && round2(reported.net_total) !== net) warn.push(`จ่ายสุทธิ ${net} ไม่เท่ากับที่ตัวนำเข้ารายงาน ${reported.net_total}`)
+  if (Number.isFinite(Number(reported.months)) && Number(reported.months) !== (payroll.months || []).length) warn.push('จำนวนเดือนไม่ตรงกับที่ตัวนำเข้ารายงาน')
+  if (warn.length) die(`ยอดไม่ตรง (สร้างไฟล์ใหม่ด้วย finance-payroll-import.py):\n- ${warn.join('\n- ')}`)
+  return payroll
+}
+
+async function payrollPush(file) {
+  if (!file) die(`ใช้: ${SELF} payroll-push <ไฟล์.json>`)
+  const payroll = checkPayrollFile(file)
+  const db = database()
+  await ensureBucket(db)
+  const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d{3}Z$/, 'Z')
+  const name = `${PAYROLL_FOLDER}/${stamp}.json`
+  const body = Buffer.from(JSON.stringify(payroll), 'utf8')
+  const { error } = await db.storage.from(FINANCE_BUCKET).upload(name, body, { contentType: 'application/json', upsert: false })
+  if (error) throw error
+  console.log(`อัปโหลด ${FINANCE_BUCKET}/${name} (${body.length.toLocaleString('en-US')} ไบต์)`)
+  console.log(summarizePayroll(payroll))
+}
+
+async function payrollLatest() {
+  const db = database()
+  const { payroll, reason, file } = await readLatestPayroll(db)
+  if (!payroll) die(reason === 'bucket' ? `ยังไม่มี bucket ${FINANCE_BUCKET} — ยังไม่เคย push` : 'ยังไม่มีไฟล์เงินเดือนใน bucket')
+  console.log(`ไฟล์ล่าสุด ${file}`)
+  console.log(summarizePayroll(payroll))
+}
+
 const [cmd, arg] = process.argv.slice(2)
-const commands = { push, latest, check: async (f) => { if (!f) die(`ใช้: ${SELF} check <ไฟล์.json>`); console.log(summarize(checkFile(f))); console.log('ผ่านการตรวจ') } }
-if (!commands[cmd]) die(`ใช้: ${SELF} <push <ไฟล์.json> | latest | check <ไฟล์.json>>`)
+const commands = {
+  push,
+  latest,
+  check: async (f) => { if (!f) die(`ใช้: ${SELF} check <ไฟล์.json>`); console.log(summarize(checkFile(f))); console.log('ผ่านการตรวจ') },
+  'payroll-check': async (f) => { if (!f) die(`ใช้: ${SELF} payroll-check <ไฟล์.json>`); console.log(summarizePayroll(checkPayrollFile(f))); console.log('ผ่านการตรวจ') },
+  'payroll-push': payrollPush,
+  'payroll-latest': payrollLatest,
+}
+if (!commands[cmd]) die(`ใช้: ${SELF} <push <ไฟล์.json> | latest | check <ไฟล์.json> | payroll-check <ไฟล์.json> | payroll-push <ไฟล์.json> | payroll-latest>`)
 commands[cmd](arg).catch((error) => die(`ล้มเหลว: ${error?.message || error}`))

@@ -11,6 +11,11 @@
 // ค่าใช้จ่ายเลือกหักได้สองแบบ (เจ้าของขอ 12 ธ.ค. 2569): เอกสาร EXP ทุกใบ (เงินออกจริง · ค่าเริ่มต้น) หรือตามงบกำไรขาดทุน
 // (ทรัพย์สินคิดเป็นค่าเสื่อม) — แบบงบใช้งบรายปีเมื่อช่วงเป็นปีเต็ม งบรายเดือนเมื่อกำหนดเอง ช่วงที่งบไม่ครบทุกเดือน = null ไม่ใช่ 0
 //
+// ค่าจ้างพนักงาน (เจ้าของแจ้ง 14 ธ.ค. 2569 ว่าไม่ได้ลงใน FlowAccount แต่ทำไฟล์แยกไว้): ไฟล์ "รายงานจ่ายเงินเดือน" รายเดือนของเจ้าของ
+// ถูกอ่านเป็นยอดรวมรายเดือน (scripts/finance-payroll-import.py → bucket เดียวกัน โฟลเดอร์ payroll/) แล้วหักเพิ่มจากค่าใช้จ่าย FlowAccount
+// ยอดที่หัก = "รวมรายได้" (gross) ของเดือน เหมือนที่ระบบเงินเดือนของ FlowAccount เคยลงไว้ ก.ย. 2568 – ม.ค. 2569 · นับเฉพาะเดือนที่วันจ่ายผ่านแล้ว
+// · เมื่อหักตามงบ เดือนที่ FlowAccount ลงเงินเดือนไว้แล้ว (booked_in_flowaccount) ไม่นับซ้ำ · ประกันสังคมส่วนนายจ้างอยู่ใน FlowAccount แล้ว ไม่อยู่ในไฟล์นี้
+//
 // กติกา: ไม่แต่งตัวเลข ทุกยอดมาจากเอกสาร/สลิปจริง · ใบเสร็จที่ยกเลิก (void) ไม่นับ · สัญญาที่ไม่นับยังแสดงพร้อมเหตุผล
 // เงินเป็นบาท (ทศนิยม 2 ตำแหน่งตาม FlowAccount) · ปัดเศษเฉพาะตอนแสดง
 
@@ -66,7 +71,12 @@ export const DEFAULT_PREFS = Object.freeze({
   include: Object.freeze({}),   // { [contractId]: true|false } ทับค่าเริ่มต้นรายสัญญา
   includeUnmatched: true,       // ใบเสร็จที่ไม่ตรงกับสัญญาในระบบ ยังนับเป็นรายได้บริษัท
   expenseBasis: 'docs',         // docs | pnl (ดู EXPENSE_BASES)
+  includePayroll: true,         // หักค่าจ้างพนักงานจากไฟล์เงินเดือน (นอก FlowAccount) ด้วย — เจ้าของแจ้ง 14 ธ.ค. 2569 ว่าเป็นต้นทุนที่ลืมบอก
 })
+
+// ไฟล์เงินเดือน (ยอดรวมรายเดือนจาก scripts/finance-payroll-import.py) — คำอธิบายที่หน้าเว็บและรายงานใช้ร่วมกัน
+export const PAYROLL_LABEL = 'ค่าจ้างพนักงาน (ไฟล์เงินเดือน นอก FlowAccount)'
+export const PAYROLL_NOTE = 'ยอดรวมรายได้ (เงินเดือน + OT + เงินได้อื่น) ต่อเดือนจากรายงานจ่ายเงินเดือนของบริษัท · นับเฉพาะเดือนที่วันจ่ายผ่านแล้ว · ประกันสังคมส่วนนายจ้างอยู่ใน FlowAccount แล้ว ไม่นับซ้ำที่นี่'
 
 const TITLE_RE = /^(นางสาว|นาง|นาย|น\.ส\.|คุณ|ดร\.|ด\.ช\.|ด\.ญ\.|ว่าที่\s*ร\.?ต\.?|พ\.ต\.ท\.|ร\.ต\.อ\.)\s*/u
 
@@ -339,12 +349,66 @@ export function pnlExpensesForPeriod(pnlList = [], period = null) {
 // สรุปทั้งหน้าในครั้งเดียว
 // input: { customers, statuses, paymentRecords, paymentAdditions, topups, snapshot }
 // prefs: ดู DEFAULT_PREFS
+// วัน ISO ของวันนี้ตามเวลาเครื่อง (ไว้ตัดเดือนเงินเดือนที่ยังไม่ถึงวันจ่าย) — ส่ง input.today มาแทนได้ในเทสต์
+function localToday() {
+  const d = new Date()
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+}
+
+// ค่าจ้างพนักงานในช่วงที่เลือก จากไฟล์เงินเดือน (ผ่าน validatePayroll แล้ว)
+// - เดือนของงวดเงินเดือน (month) ต้องอยู่ในช่วง · นับ (counted) เฉพาะเดือนที่วันจ่าย ≤ วันนี้ เดือนที่ยังไม่ถึงวันจ่ายแสดงเป็น "รอวันจ่าย" ยอด 0
+// - basis 'pnl': เดือนที่ FlowAccount ลงเงินเดือนไว้แล้ว หักเฉพาะส่วนที่เกิน (gross − flowaccount_salary) กันนับซ้ำกับงบ · basis 'docs': หักเต็ม gross
+// - ไม่มีไฟล์ = rows ว่าง total 0 (ค่าใช้จ่าย FlowAccount ยังคิดได้ตามเดิม) — หน้าเว็บบอกว่ายังไม่มีไฟล์เงินเดือน
+export function payrollForPeriod(payroll, period = null, { basis = 'docs', today = localToday() } = {}) {
+  const months = Array.isArray(payroll?.months) ? payroll.months : []
+  const from = period ? period.from.slice(0, 7) : ''
+  const to = period ? period.to.slice(0, 7) : ''
+  const rows = months
+    .filter((m) => isMonthPeriod(m?.month) && (!period || (m.month >= from && m.month <= to)))
+    .slice()
+    .sort((a, b) => String(a.month).localeCompare(String(b.month)))
+    .map((m) => {
+      const gross = round2(Number(m.gross) || 0)
+      const booked = Boolean(m.booked_in_flowaccount)
+      const flowaccountSalary = booked ? round2(Number(m.flowaccount_salary) || 0) : 0
+      const paid = isoDay(m.pay_date) !== '' && isoDay(m.pay_date) <= today
+      const base = basis === 'pnl' ? round2(Math.max(0, gross - flowaccountSalary)) : gross
+      const amount = paid ? base : 0
+      const reason = !paid ? 'รอวันจ่าย' : basis === 'pnl' && booked ? (base > 0 ? 'อยู่ในงบ FlowAccount บางส่วน' : 'อยู่ในงบ FlowAccount แล้ว') : ''
+      return {
+        month: m.month,
+        payDate: isoDay(m.pay_date),
+        headcount: Number(m.headcount) || 0,
+        gross,
+        ssoEmployee: round2(Number(m.sso_employee) || 0),
+        pnd1: round2(Number(m.pnd1) || 0),
+        net: round2(Number(m.net) || 0),
+        bookedInFlowAccount: booked,
+        flowaccountSalary,
+        counted: paid,
+        amount,
+        reason,
+      }
+    })
+  const total = round2(rows.reduce((s, r) => s + r.amount, 0))
+  return {
+    rows,
+    total,
+    countedMonths: rows.filter((r) => r.counted).length,
+    pendingMonths: rows.filter((r) => !r.counted).map((r) => r.month),
+    basis,
+  }
+}
+
 export function buildFinanceSummary(input = {}, prefs = DEFAULT_PREFS) {
   const period = resolvePeriod(prefs)
   const parts = { ...DEFAULT_PREFS.parts, ...(prefs.parts || {}) }
   const include = prefs.include || {}
   const includeUnmatched = prefs.includeUnmatched !== false
+  const includePayroll = prefs.includePayroll !== false
   const snapshot = input.snapshot || null
+  const payrollFile = input.payroll && typeof input.payroll === 'object' ? input.payroll : null
+  const today = isoDay(input.today) || localToday()
   const contracts = buildContracts({ customers: input.customers, statuses: input.statuses })
   const receipts = matchReceipts((snapshot?.receipts || []).filter((r) => !isVoid(r)), contracts)
   const records = input.paymentRecords || {}
@@ -483,16 +547,33 @@ export function buildFinanceSummary(input = {}, prefs = DEFAULT_PREFS) {
 
   const expenseBasis = prefs.expenseBasis === 'pnl' ? 'pnl' : 'docs'
   const pnlBasis = pnlExpensesForPeriod(pnlAll, period)
-  const expenseUsed = expenseBasis === 'pnl' ? pnlBasis.total : expenseTotal
+  const expenseFlowAccount = expenseBasis === 'pnl' ? pnlBasis.total : expenseTotal
+
+  // ค่าจ้างพนักงานจากไฟล์เงินเดือน (นอก FlowAccount): หักเพิ่มเมื่อติ๊กและมีไฟล์ · ค่าใช้จ่ายรวม = FlowAccount + ค่าจ้าง (FlowAccount เป็น null ก็ยัง null)
+  const payrollBasis = payrollForPeriod(payrollFile, period, { basis: expenseBasis, today })
+  const payrollCounted = includePayroll && payrollFile ? payrollBasis.total : 0
+  const expenseUsed = expenseFlowAccount === null ? null : round2(expenseFlowAccount + payrollCounted)
 
   return {
     period,
     parts,
     includeUnmatched,
+    includePayroll,
     expenseBasis,
     expenseReason: expenseBasis === 'pnl' ? pnlBasis.reason : '',
     snapshotAt: snapshot?.fetched_at || null,
     hasSnapshot: Boolean(snapshot),
+    hasPayroll: Boolean(payrollFile),
+    payroll: {
+      ...payrollBasis,
+      included: includePayroll,
+      hasFile: Boolean(payrollFile),
+      generatedAt: payrollFile?.generated_at || null,
+      source: payrollFile?.source || '',
+      bookedThrough: payrollFile?.booked_through || null,
+      warnings: Array.isArray(payrollFile?.warnings) ? payrollFile.warnings : [],
+      today,
+    },
     rows,
     unmatchedReceipts,
     unmatchedTotal,
@@ -503,7 +584,9 @@ export function buildFinanceSummary(input = {}, prefs = DEFAULT_PREFS) {
       interest: interestTotal,
       unmatched: unmatchedCounted,
       income,
-      expenses: expenseUsed,          // ตามวิธีที่เลือก · null = คิดตามงบไม่ได้ในช่วงนี้
+      expenses: expenseUsed,          // FlowAccount ตามวิธีที่เลือก + ค่าจ้างพนักงาน (เมื่อติ๊ก) · null = คิดตามงบไม่ได้ในช่วงนี้
+      expenseFlowAccount,             // ส่วนของ FlowAccount อย่างเดียว (null เมื่องบไม่ครบ)
+      payroll: payrollCounted,        // ค่าจ้างพนักงานที่หักจริง (0 เมื่อไม่ติ๊กหรือไม่มีไฟล์)
       expenseDocs: expenseTotal,      // เอกสาร EXP ในช่วง (มีเสมอ)
       expensePnl: pnlBasis.total,     // ตามงบในช่วง (null เมื่องบไม่ครบ)
       net: expenseUsed === null ? null : round2(income - expenseUsed),
@@ -514,6 +597,7 @@ export function buildFinanceSummary(input = {}, prefs = DEFAULT_PREFS) {
       receipts: rows.reduce((s, r) => s + (r.included ? r.feeDocs.length : 0), 0) + (includeUnmatched ? unmatchedReceipts.length : 0),
       expenses: expenses.length,
       expensesWithItems: expenses.filter(hasExpenseItems).length,   // 0 ทั้งที่มีใบ = สำเนาเก่าที่ยังไม่ได้ดึงรายการในใบ
+      payrollMonths: includePayroll && payrollFile ? payrollBasis.countedMonths : 0,
     },
     expenses: expensesSorted,
     expensesByMonth,
@@ -532,7 +616,36 @@ export function describeFormula(summary) {
   if (summary.parts.interest) parts.push('ดอกเบี้ยรายงวดตามสลิป')
   const income = parts.length ? parts.join(' + ') : '(ยังไม่เลือกส่วนประกอบรายได้)'
   const expense = summary.expenseBasis === 'pnl' ? 'ค่าใช้จ่ายตามงบกำไรขาดทุนใน FlowAccount' : 'ค่าใช้จ่ายตามเอกสาร EXP ใน FlowAccount'
-  return `รายได้สุทธิ = ${income} − ${expense}`
+  const payroll = summary.includePayroll && summary.hasPayroll ? ' − ค่าจ้างพนักงานตามไฟล์เงินเดือน' : ''
+  return `รายได้สุทธิ = ${income} − ${expense}${payroll}`
+}
+
+// ตรวจไฟล์เงินเดือน (ยอดรวมรายเดือนจาก scripts/finance-payroll-import.py) ก่อนใช้ — คืนรายการข้อผิดพลาด ว่าง = ใช้ได้
+// ไฟล์นี้ต้องไม่มีข้อมูลรายคน: ถ้ามีช่องชื่อ/เลขบัญชีติดมา ไม่ผ่าน (กันเผลออัปโหลดไฟล์ที่มีข้อมูลพนักงาน)
+export function validatePayroll(payroll) {
+  const errors = []
+  if (!payroll || typeof payroll !== 'object') return ['ไม่มีข้อมูล']
+  if (payroll.version !== 1) errors.push('version ต้องเป็น 1')
+  if (payroll.kind !== 'payroll') errors.push('kind ต้องเป็น payroll')
+  if (!isoDay(payroll.generated_at)) errors.push('generated_at ต้องเป็นวันเวลา ISO')
+  if (!Array.isArray(payroll.months)) { errors.push('months ต้องเป็นรายการ'); return errors }
+  const seen = new Set()
+  const forbidden = ['name', 'names', 'employees', 'rows', 'account', 'bank_account', 'ชื่อ', 'เลขบัญชี']
+  payroll.months.forEach((m, i) => {
+    if (!m || typeof m !== 'object') { errors.push(`months[${i}] ไม่ใช่รายการ`); return }
+    if (!isMonthPeriod(m.month)) errors.push(`months[${i}] เดือนต้องเป็น YYYY-MM`)
+    else if (seen.has(m.month)) errors.push(`months: เดือน ${m.month} ซ้ำ`)
+    else seen.add(m.month)
+    if (!isoDay(m.pay_date)) errors.push(`months[${i}] วันที่จ่ายไม่ถูกต้อง`)
+    for (const k of ['headcount', 'salary', 'ot', 'other_income', 'gross', 'sso_employee', 'pnd1', 'other_deductions', 'deductions', 'net']) {
+      if (!Number.isFinite(Number(m[k]))) errors.push(`months[${i}] ${k} ไม่ถูกต้อง`)
+    }
+    if (Number.isFinite(Number(m.gross)) && round2(Number(m.salary) + Number(m.ot) + Number(m.other_income)) !== round2(m.gross)) errors.push(`months[${i}] เงินเดือน+OT+เงินได้อื่น ไม่เท่ารวมรายได้`)
+    if (Number.isFinite(Number(m.net)) && round2(Number(m.gross) - Number(m.deductions)) !== round2(m.net)) errors.push(`months[${i}] รวมรายได้ − รายการหัก ไม่เท่าจ่ายสุทธิ`)
+    if (m.booked_in_flowaccount && (!Number.isFinite(Number(m.flowaccount_salary)) || Number(m.flowaccount_salary) > Number(m.gross) + 0.005)) errors.push(`months[${i}] flowaccount_salary ต้องไม่เกินรวมรายได้`)
+    for (const k of forbidden) if (k in m) errors.push(`months[${i}] มีช่อง ${k} — ไฟล์เงินเดือนต้องมีแค่ยอดรวม ไม่มีข้อมูลรายคน`)
+  })
+  return errors
 }
 
 // ตรวจสำเนา FlowAccount ก่อนใช้ (ทั้งสคริปต์ซิงก์และหน้าเว็บ) — คืนรายการข้อผิดพลาด ว่าง = ใช้ได้

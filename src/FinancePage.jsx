@@ -3,12 +3,13 @@
 // ข้อมูลสองทาง: ระบบนี้ (สัญญา สลิป ชำระเพิ่ม วงเงินเพิ่ม) + สำเนา FlowAccount จาก /api/finance (Claude ซิงก์ด้วย scripts/finance-sync.mjs)
 // ตรรกะทั้งหมดอยู่ใน src/lib/financeSummary.js — หน้านี้แค่โหลด แสดง และจำตัวเลือกของเครื่องนี้ใน localStorage
 // ไม่มีการเขียนกลับระบบใด ๆ · ตัวเลขทุกตัวมาจากเอกสาร/สลิปจริง ไม่ประมาณการ · ส่วนแยก Advance 2% = 2% ของวงเงินจริง (เจ้าของยืนยัน 14 ธ.ค. 2569 ว่าเป็นยอดจริง ไม่ใช่ค่าประมาณ)
+// ค่าจ้างพนักงาน (เจ้าของแจ้ง 14 ธ.ค. 2569 ว่าไม่ได้ลง FlowAccount แต่ทำไฟล์แยก): /api/finance ส่งไฟล์เงินเดือน (ยอดรวมรายเดือน) มาด้วย หน้านี้หักเพิ่มเมื่อติ๊ก
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { BRAND } from './lib/config.js'
 import { withAlpha } from './lib/theme.js'
 import { getAllTopups, getContractStatuses, getCustomers, getPaymentAdditions, getPaymentRecords } from './lib/api.js'
 import {
-  DEFAULT_PREFS, EXPENSE_BASES, INCOME_PARTS, INCOME_TYPE_LABEL, buildFinanceSummary, describeFormula, expenseDocTags, hasExpenseItems, isoDay, thaiDate, thaiMonth, validateSnapshot,
+  DEFAULT_PREFS, EXPENSE_BASES, INCOME_PARTS, INCOME_TYPE_LABEL, PAYROLL_LABEL, PAYROLL_NOTE, buildFinanceSummary, describeFormula, expenseDocTags, hasExpenseItems, isoDay, thaiDate, thaiMonth, validatePayroll, validateSnapshot,
 } from './lib/financeSummary.js'
 import { openManagerReport } from './lib/financeReport.js'
 import FinanceSharePanel from './components/FinanceSharePanel.jsx'
@@ -293,9 +294,16 @@ export default function FinancePage({ onBack }) {
         const bad = validateSnapshot(snapshot)
         if (bad.length) { problems.push(`สำเนา FlowAccount รูปแบบไม่ถูกต้อง: ${bad.slice(0, 3).join(' · ')}`); snapshot = null }
       }
+      // ไฟล์เงินเดือน (ยอดรวมรายเดือน นอก FlowAccount): รูปแบบผิดก็ตัดทิ้งพร้อมบอก ไม่ให้ตัวเลขผิดเข้าสรุป
+      let payroll = fin?.payroll || null
+      if (payroll) {
+        const bad = validatePayroll(payroll)
+        if (bad.length) { problems.push(`ไฟล์เงินเดือนรูปแบบไม่ถูกต้อง: ${bad.slice(0, 3).join(' · ')}`); payroll = null }
+      }
+      if (fin?.payrollReason === 'error') problems.push('อ่านไฟล์เงินเดือนไม่สำเร็จ ค่าใช้จ่ายในหน้านี้จึงยังไม่รวมค่าจ้างพนักงาน')
       if (!alive) return
       setErrors(problems)
-      setData({ customers: custs, statuses: stat, paymentRecords: recs, paymentAdditions: adds, topups: tops, snapshot, snapshotReason: fin?.reason || '', snapshotFile: fin?.file || '' })
+      setData({ customers: custs, statuses: stat, paymentRecords: recs, paymentAdditions: adds, topups: tops, snapshot, snapshotReason: fin?.reason || '', snapshotFile: fin?.file || '', payroll, payrollFile: fin?.payrollFile || '' })
       setLoading(false)
     }
     load()
@@ -367,7 +375,7 @@ export default function FinancePage({ onBack }) {
       <div style={{ marginBottom: 16 }}>
         <h1 style={{ fontSize: 22, fontWeight: 800, color: BRAND.textPri, margin: 0 }}>สรุปรายได้สุทธิของบริษัท</h1>
         <div style={{ fontSize: 12, color: BRAND.textSec, marginTop: 4 }}>
-          รายได้ตามใบเสร็จที่บริษัทออกใน FlowAccount (ค่าบริการนายหน้าและประสานงาน) ทุกสัญญา ยกเว้นสัญญาที่ใช้เงินทุนของบริษัท · หักค่าใช้จ่ายบริษัทจาก FlowAccount ตามเอกสาร EXP หรือตามงบกำไรขาดทุน (เลือกในการ์ดค่าใช้จ่าย)
+          รายได้ตามใบเสร็จที่บริษัทออกใน FlowAccount (ค่าบริการนายหน้าและประสานงาน) ทุกสัญญา ยกเว้นสัญญาที่ใช้เงินทุนของบริษัท · หักค่าใช้จ่ายบริษัทจาก FlowAccount ตามเอกสาร EXP หรือตามงบกำไรขาดทุน (เลือกในการ์ดค่าใช้จ่าย) · หักค่าจ้างพนักงานจากไฟล์เงินเดือนที่อยู่นอก FlowAccount (การ์ดค่าจ้างพนักงาน)
         </div>
       </div>
 
@@ -420,9 +428,13 @@ export default function FinancePage({ onBack }) {
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 12, marginBottom: 12 }}>
             <Kpi label={`รายได้ที่นับ${summary.period ? ` · ${summary.period.label}` : ' · ทั้งหมด'}`} value={`฿${baht(summary.totals.income)}`} sub={`${summary.counts.included} สัญญา · ใบเสร็จ ${summary.counts.receipts} ใบ`} color={BRAND.gold} />
             <Kpi
-              label={`ค่าใช้จ่ายบริษัท (${pnlMode ? 'งบกำไรขาดทุน' : 'เอกสาร EXP'})`}
+              label={`ค่าใช้จ่ายบริษัท (${pnlMode ? 'งบกำไรขาดทุน' : 'เอกสาร EXP'}${summary.totals.payroll > 0 ? ' + ค่าจ้าง' : ''})`}
               value={expenseUsed === null ? '—' : `฿${baht(expenseUsed)}`}
-              sub={expenseUsed === null ? summary.expenseReason : pnlMode ? pnlEntriesLabel : `${summary.counts.expenses} ใบ จาก FlowAccount`}
+              sub={expenseUsed === null
+                ? summary.expenseReason
+                : summary.totals.payroll > 0
+                  ? `FlowAccount ฿${baht(summary.totals.expenseFlowAccount)} · ค่าจ้างพนักงาน ฿${baht(summary.totals.payroll)} (${summary.counts.payrollMonths} เดือน)`
+                  : pnlMode ? pnlEntriesLabel : `${summary.counts.expenses} ใบ จาก FlowAccount`}
               color={BRAND.orange}
             />
             <Kpi
@@ -731,13 +743,89 @@ export default function FinancePage({ onBack }) {
             )}
           </div>
 
+          {/* ค่าจ้างพนักงาน — ไฟล์เงินเดือนของเจ้าของ (นอก FlowAccount · 14 ธ.ค. 2569) ยอดรวมรายเดือน ไม่มีข้อมูลรายคน */}
+          <div style={{ ...card, marginBottom: 12, borderColor: summary.includePayroll && summary.hasPayroll ? BRAND.orange : BRAND.border }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+              <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: summary.hasPayroll ? 'pointer' : 'default' }}>
+                <input className="fin-no-print" type="checkbox" checked={summary.includePayroll} disabled={!summary.hasPayroll} onChange={(e) => setPrefs((p) => ({ ...p, includePayroll: e.target.checked }))} />
+                <span style={{ fontSize: 13, fontWeight: 800, color: BRAND.textPri }}>{PAYROLL_LABEL}</span>
+              </label>
+              <div style={{ flex: 1 }} />
+              <span style={{ fontSize: 13, fontWeight: 800, color: summary.includePayroll && summary.hasPayroll ? BRAND.orange : BRAND.textMut, fontVariantNumeric: 'tabular-nums' }}>
+                {summary.hasPayroll ? `฿${baht(summary.payroll.total)}` : '—'}
+              </span>
+            </div>
+            <div style={{ fontSize: 11, color: BRAND.textMut, marginTop: 6 }}>
+              {PAYROLL_NOTE}{pnlMode ? ' · หักตามงบ: เดือนที่ FlowAccount ลงเงินเดือนไว้แล้วไม่นับซ้ำ' : ''}
+              {summary.payroll.generatedAt ? ` · ไฟล์เงินเดือนนำเข้าเมื่อ ${thaiDate(summary.payroll.generatedAt)}` : ''}
+            </div>
+            {!summary.hasPayroll && (
+              <div style={{ marginTop: 10 }}>
+                <Notice tone="warn">ยังไม่มีไฟล์เงินเดือนในระบบ ค่าใช้จ่ายจึงยังไม่รวมค่าจ้างพนักงาน — บอก Claude ว่า "นำเข้าไฟล์เงินเดือน" พร้อมโฟลเดอร์รายงานจ่ายเงินเดือน</Notice>
+              </div>
+            )}
+            {summary.hasPayroll && !summary.includePayroll && (
+              <div style={{ marginTop: 10 }}>
+                <Notice tone="warn">ไม่ได้ติ๊กหักค่าจ้างพนักงาน ค่าใช้จ่ายและรายได้สุทธิในหน้านี้จึงยังไม่รวมค่าจ้าง</Notice>
+              </div>
+            )}
+            {summary.payroll.warnings.length > 0 && (
+              <div className="fin-no-print" style={{ marginTop: 10 }}>
+                <Notice tone="warn">ข้อสังเกตจากตอนนำเข้าไฟล์: {summary.payroll.warnings.join(' · ')}</Notice>
+              </div>
+            )}
+            {summary.hasPayroll && (
+              <div style={{ overflowX: 'auto', marginTop: 12 }}>
+                <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+                  <thead>
+                    <tr>
+                      <th style={thStyle}>เดือน</th>
+                      <th style={thStyle}>วันจ่าย</th>
+                      <th style={{ ...thStyle, textAlign: 'right' }}>พนักงาน</th>
+                      <th style={{ ...thStyle, textAlign: 'right' }}>รวมรายได้</th>
+                      <th style={{ ...thStyle, textAlign: 'right' }}>ปกส. พนักงาน</th>
+                      <th style={{ ...thStyle, textAlign: 'right' }}>ภ.ง.ด.1</th>
+                      <th style={{ ...thStyle, textAlign: 'right' }}>จ่ายสุทธิ</th>
+                      <th style={{ ...thStyle, textAlign: 'right' }}>ที่หัก</th>
+                      <th style={thStyle}>หมายเหตุ</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {summary.payroll.rows.map((r) => (
+                      <tr key={r.month} style={{ opacity: r.counted ? 1 : 0.6 }}>
+                        <td style={{ ...tdStyle, padding: '6px 10px', fontSize: 12 }}>{thaiMonth(r.month)}</td>
+                        <td style={{ ...tdStyle, padding: '6px 10px', fontSize: 12 }}>{thaiDate(r.payDate)}</td>
+                        <td style={{ ...numStyle, padding: '6px 10px', fontSize: 12 }}>{r.headcount}</td>
+                        <td style={{ ...numStyle, padding: '6px 10px', fontSize: 12 }}>{baht(r.gross)}</td>
+                        <td style={{ ...numStyle, padding: '6px 10px', fontSize: 12 }}>{baht(r.ssoEmployee)}</td>
+                        <td style={{ ...numStyle, padding: '6px 10px', fontSize: 12 }}>{baht(r.pnd1)}</td>
+                        <td style={{ ...numStyle, padding: '6px 10px', fontSize: 12 }}>{baht(r.net)}</td>
+                        <td style={{ ...numStyle, padding: '6px 10px', fontSize: 12, fontWeight: 800, color: r.counted && r.amount > 0 ? BRAND.orange : BRAND.textMut }}>{r.counted ? baht(r.amount) : '—'}</td>
+                        <td style={{ ...tdStyle, padding: '6px 10px', fontSize: 11, color: BRAND.textSec }}>{r.reason}</td>
+                      </tr>
+                    ))}
+                    {summary.payroll.rows.length === 0 && <tr><td colSpan={9} style={{ ...tdStyle, color: BRAND.textMut, fontSize: 12 }}>ไม่มีเดือนเงินเดือนในช่วงที่เลือก</td></tr>}
+                  </tbody>
+                  <tfoot>
+                    <tr>
+                      <td colSpan={7} style={{ ...tdStyle, padding: '8px 10px', fontWeight: 800, fontSize: 12 }}>รวมค่าจ้างที่หัก ({summary.payroll.countedMonths} เดือน{summary.payroll.pendingMonths.length ? ` · รอวันจ่าย ${summary.payroll.pendingMonths.length} เดือน` : ''})</td>
+                      <td style={{ ...numStyle, padding: '8px 10px', fontWeight: 800, fontSize: 12, color: BRAND.orange }}>{baht(summary.payroll.total)}</td>
+                      <td style={tdStyle} />
+                    </tr>
+                  </tfoot>
+                </table>
+              </div>
+            )}
+          </div>
+
           {/* สรุปท้าย */}
           <div style={{ ...card, borderColor: net === null ? BRAND.gold : net < 0 ? BRAND.pink : BRAND.teal }}>
             <div style={{ display: 'flex', alignItems: 'baseline', gap: 14, flexWrap: 'wrap' }}>
               <div style={{ fontSize: 13, fontWeight: 800, color: BRAND.textPri }}>รายได้สุทธิ{summary.period ? ` ${summary.period.label}` : ' ทั้งหมด'}</div>
               <div style={{ fontSize: 26, fontWeight: 800, color: net === null ? BRAND.textSec : net < 0 ? BRAND.pink : BRAND.teal, fontVariantNumeric: 'tabular-nums' }}>{net === null ? '—' : `฿${baht(net)}`}</div>
               <div style={{ fontSize: 12, color: BRAND.textSec }}>
-                = รายได้ที่นับ ฿{baht(summary.totals.income)} − ค่าใช้จ่าย{pnlMode ? 'ตามงบ' : ''} {expenseUsed === null ? '(คิดตามงบไม่ได้ในช่วงนี้)' : `฿${baht(expenseUsed)}`}
+                = รายได้ที่นับ ฿{baht(summary.totals.income)} − ค่าใช้จ่าย{pnlMode ? 'ตามงบ' : ''} FlowAccount {summary.totals.expenseFlowAccount === null ? '(คิดตามงบไม่ได้ในช่วงนี้)' : `฿${baht(summary.totals.expenseFlowAccount)}`}
+                {summary.totals.payroll > 0 ? ` − ค่าจ้างพนักงาน ฿${baht(summary.totals.payroll)}` : ''}
               </div>
             </div>
             <div style={{ fontSize: 11, color: BRAND.textMut, marginTop: 8, lineHeight: 1.7 }}>

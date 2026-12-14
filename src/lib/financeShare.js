@@ -14,7 +14,7 @@ export const MAX_LABEL_LENGTH = 60
 // ช่องระดับบนของก้อนรายงานจาก buildManagerReport (src/lib/financeReport.js) — เซิร์ฟเวอร์รับเฉพาะชุดนี้ ไม่รับช่องอื่น
 export const MODEL_STRING_KEYS = Object.freeze(['companyName', 'title', 'periodLabel', 'generatedAt', 'snapshotAt', 'formula', 'expenseBasis', 'expenseBasisLabel', 'expenseReason', 'pnlEntriesLabel'])
 export const MODEL_ARRAY_KEYS = Object.freeze(['incomeParts', 'notCounted', 'columns', 'included', 'unmatchedRows', 'excluded', 'excludedByReason', 'months', 'topVendors', 'pnlGroups', 'notes'])
-export const MODEL_OBJECT_KEYS = Object.freeze(['totals', 'counts'])
+export const MODEL_OBJECT_KEYS = Object.freeze(['totals', 'counts', 'payroll'])   // payroll = ส่วนค่าจ้างพนักงาน (14 ธ.ค. 2569)
 export const MODEL_KEYS = Object.freeze([...MODEL_STRING_KEYS, ...MODEL_ARRAY_KEYS, ...MODEL_OBJECT_KEYS, 'hasSnapshot'])
 
 export const STATUS_LABEL = Object.freeze({
