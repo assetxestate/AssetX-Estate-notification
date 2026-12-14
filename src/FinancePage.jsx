@@ -2,7 +2,7 @@
 // รายได้ทุกสัญญา (ยกเว้นสัญญาจำนองที่ใช้เงินทุนของบริษัท 2 ฉบับ) รวมยอดแอดวานซ์ หักค่าใช้จ่ายบริษัทจาก FlowAccount
 // ข้อมูลสองทาง: ระบบนี้ (สัญญา สลิป ชำระเพิ่ม วงเงินเพิ่ม) + สำเนา FlowAccount จาก /api/finance (Claude ซิงก์ด้วย scripts/finance-sync.mjs)
 // ตรรกะทั้งหมดอยู่ใน src/lib/financeSummary.js — หน้านี้แค่โหลด แสดง และจำตัวเลือกของเครื่องนี้ใน localStorage
-// ไม่มีการเขียนกลับระบบใด ๆ · ตัวเลขทุกตัวมาจากเอกสาร/สลิปจริง ไม่ประมาณการ (ยกเว้นส่วนแยก Advance 2% ที่กำกับว่าโดยประมาณ)
+// ไม่มีการเขียนกลับระบบใด ๆ · ตัวเลขทุกตัวมาจากเอกสาร/สลิปจริง ไม่ประมาณการ · ส่วนแยก Advance 2% = 2% ของวงเงินจริง (เจ้าของยืนยัน 14 ธ.ค. 2569 ว่าเป็นยอดจริง ไม่ใช่ค่าประมาณ)
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { BRAND } from './lib/config.js'
 import { withAlpha } from './lib/theme.js'
@@ -449,7 +449,7 @@ export default function FinancePage({ onBack }) {
                       <div style={{ fontSize: 11, color: BRAND.textMut, marginTop: 3 }}>ที่มา: {part.source} · {part.note}</div>
                       {part.key === 'fee' && summary.totals.advanceEstimate > 0 && (
                         <div style={{ fontSize: 11, color: BRAND.textSec, marginTop: 3 }}>
-                          ในนี้เป็น Advance 2% ของวงเงินโดยประมาณ ฿{baht(summary.totals.advanceEstimate)} · ค่าบริการส่วนที่เหลือ ฿{baht(summary.totals.fee - summary.totals.advanceEstimate)}
+                          ในนี้เป็น Advance 2% ของวงเงิน ฿{baht(summary.totals.advanceEstimate)} · ค่าบริการส่วนที่เหลือ ฿{baht(summary.totals.fee - summary.totals.advanceEstimate)}
                         </div>
                       )}
                     </div>
@@ -508,7 +508,7 @@ export default function FinancePage({ onBack }) {
                         {r.feeDocs.map((d) => (
                           <div key={d.serial} style={{ fontSize: 11, color: BRAND.textMut }}>{d.serial} · {thaiDate(d.date)} · {baht(d.total)}</div>
                         ))}
-                        {r.advanceEstimate > 0 && <div style={{ fontSize: 11, color: BRAND.textSec }}>≈ Advance 2% {baht(r.advanceEstimate)} + ค่าบริการ {baht(r.serviceEstimate)}</div>}
+                        {r.advanceEstimate > 0 && <div style={{ fontSize: 11, color: BRAND.textSec }}>Advance 2% {baht(r.advanceEstimate)} + ค่าบริการ {baht(r.serviceEstimate)}</div>}
                       </td>
                       <td style={numStyle}>{baht(r.upfront)}</td>
                       <td style={numStyle}>{baht(r.interest)}</td>

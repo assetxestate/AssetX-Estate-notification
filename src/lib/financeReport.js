@@ -105,7 +105,7 @@ export function buildManagerReport(summary, { now = new Date(), companyName = CO
   const notes = []
   if (!summary.hasSnapshot) notes.push('ยังไม่มีสำเนาข้อมูล FlowAccount ในระบบ — ค่าบริการตามใบเสร็จและค่าใช้จ่ายในรายงานนี้จึงเป็นศูนย์ ต้องซิงก์ก่อนส่งผู้จัดการ')
   if (parts.fee) {
-    notes.push(`รายได้นับจากใบเสร็จรับเงินที่บริษัทออกใน FlowAccount (ค่าบริการนายหน้าและประสานงาน) ของสัญญาที่นับ ${counts.included ?? included.length} สัญญา รวม ${counts.receipts ?? 0} ใบ${advanceEstimate > 0 ? ` · ในนี้เป็น Advance 2% ของวงเงินโดยประมาณ ${formatBaht(advanceEstimate)} บาท` : ''}`)
+    notes.push(`รายได้นับจากใบเสร็จรับเงินที่บริษัทออกใน FlowAccount (ค่าบริการนายหน้าและประสานงาน) ของสัญญาที่นับ ${counts.included ?? included.length} สัญญา รวม ${counts.receipts ?? 0} ใบ${advanceEstimate > 0 ? ` · ในนี้เป็น Advance 2% ของวงเงิน ${formatBaht(advanceEstimate)} บาท` : ''}`)
   }
   if (notCounted.length) notes.push(`ยังไม่รวม: ${notCounted.join(' · ')} (เงินส่วนนี้โดยปกติเป็นของนายทุน — นับเพิ่มได้เมื่อผู้จัดการให้นับ)`)
   if (excluded.length) notes.push(`ไม่นับ ${excluded.length} สัญญา: ${excludedByReason.map((x) => `${x.reason} ${x.count}`).join(' · ')}`)
@@ -114,7 +114,7 @@ export function buildManagerReport(summary, { now = new Date(), companyName = CO
   if (!pnlMode && summary.pnl?.length) {
     for (const p of summary.pnl) notes.push(`เทียบงบกำไรขาดทุนใน FlowAccount ปี ${Number(p.period) + 543}: ค่าใช้จ่ายตามงบ ${formatBaht(p.totalExpenses)} บาท (ต่างจากเอกสารได้ เพราะงบคิดทรัพย์สินเป็นค่าเสื่อม)`)
   }
-  notes.push(`ที่มา: สำเนา FlowAccount${summary.snapshotAt ? ` ดึงเมื่อ ${thaiDate(summary.snapshotAt)}` : ''} และสลิป/สัญญาในระบบ AssetX · ตัวเลขทุกตัวมาจากเอกสารและสลิปจริง ไม่มีการประมาณ${advanceEstimate > 0 ? ' (ยกเว้นส่วนแยก Advance 2% ที่กำกับว่าโดยประมาณ)' : ''}`)
+  notes.push(`ที่มา: สำเนา FlowAccount${summary.snapshotAt ? ` ดึงเมื่อ ${thaiDate(summary.snapshotAt)}` : ''} และสลิป/สัญญาในระบบ AssetX · ตัวเลขทุกตัวมาจากเอกสารและสลิปจริง ไม่มีการประมาณ`)
 
   return {
     companyName,
