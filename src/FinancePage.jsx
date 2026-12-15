@@ -614,10 +614,23 @@ export default function FinancePage({ onBack }) {
                             <td style={{ ...numStyle, padding: '6px 8px', fontSize: 12, color: BRAND.textSec }}>−{baht(summary.payroll.flowaccountSalaryRemoved)}</td>
                           </tr>
                         )}
+                        {/* ตารางนี้เป็นส่วนของ FlowAccount: ผลบวกรายเดือน (− เงินเดือนที่ลงไว้) = แถวนี้ · ค่าจ้างพนักงานแยกบรรทัดแล้วค่อยรวมเป็น "รวมที่หัก" (เจ้าของ 15 ธ.ค. 2569: แถวรวมเดิมโชว์ยอดรวมค่าจ้างใต้ตารางรายเดือน อ่านแล้วบวกไม่ลง) */}
                         <tr>
-                          <td style={{ ...tdStyle, padding: '6px 8px', fontWeight: 800, fontSize: 12 }}>รวมที่หัก{pnlEntriesLabel ? ` (${pnlEntriesLabel})` : ''}</td>
-                          <td style={{ ...numStyle, padding: '6px 8px', fontWeight: 800, fontSize: 12, color: BRAND.orange }}>{expenseUsed === null ? '—' : baht(expenseUsed)}</td>
+                          <td style={{ ...tdStyle, padding: '6px 8px', fontWeight: 800, fontSize: 12 }}>{summary.totals.payroll > 0 ? 'รวมค่าใช้จ่าย FlowAccount' : 'รวมที่หัก'}{pnlEntriesLabel ? ` (${pnlEntriesLabel})` : ''}</td>
+                          <td style={{ ...numStyle, padding: '6px 8px', fontWeight: 800, fontSize: 12, color: summary.totals.payroll > 0 ? BRAND.textPri : BRAND.orange }}>{summary.totals.expenseFlowAccount === null ? '—' : baht(summary.totals.expenseFlowAccount)}</td>
                         </tr>
+                        {summary.totals.payroll > 0 && (
+                          <>
+                            <tr>
+                              <td style={{ ...tdStyle, padding: '6px 8px', fontSize: 11, color: BRAND.textSec }}>+ ค่าจ้างพนักงานตามไฟล์เงินเดือน ({summary.counts.payrollMonths} เดือน)</td>
+                              <td style={{ ...numStyle, padding: '6px 8px', fontSize: 12, color: BRAND.textSec }}>{baht(summary.totals.payroll)}</td>
+                            </tr>
+                            <tr>
+                              <td style={{ ...tdStyle, padding: '6px 8px', fontWeight: 800, fontSize: 12 }}>รวมที่หัก (FlowAccount + ค่าจ้างพนักงาน)</td>
+                              <td style={{ ...numStyle, padding: '6px 8px', fontWeight: 800, fontSize: 12, color: BRAND.orange }}>{expenseUsed === null ? '—' : baht(expenseUsed)}</td>
+                            </tr>
+                          </>
+                        )}
                       </tfoot>
                     </table>
                   </div>
@@ -698,7 +711,8 @@ export default function FinancePage({ onBack }) {
                   {pnlMode && (
                     <div style={{ fontSize: 11, color: BRAND.textMut, marginTop: 4 }}>
                       เอกสาร EXP ในช่วงเดียวกันรวม ฿{baht(summary.totals.expenseDocs)} ({summary.counts.expenses} ใบ)
-                      {expenseUsed !== null && ` · ต่างจากงบ ฿${baht(Math.abs(summary.totals.expenseDocs - expenseUsed))}`}
+                      {/* เทียบกับงบก่อนหักเงินเดือนที่ FlowAccount ลงไว้และก่อนบวกค่าจ้างพนักงาน (pnlBasis.total) — เดิมเทียบกับยอดที่หักรวมค่าจ้าง เลขจึงต่างจากบรรทัดบนหลายแสน (เจ้าของเห็น 15 ธ.ค. 2569) */}
+                      {summary.pnlBasis?.total !== null && summary.pnlBasis?.total !== undefined && ` · ต่างจากงบ ฿${baht(Math.abs(summary.totals.expenseDocs - summary.pnlBasis.total))}`}
                     </div>
                   )}
                 </div>
