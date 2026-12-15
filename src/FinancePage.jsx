@@ -608,6 +608,12 @@ export default function FinancePage({ onBack }) {
                         {summary.pnlMonthly.length === 0 && <tr><td style={{ ...tdStyle, color: BRAND.textMut, fontSize: 12 }}>สำเนาไม่มีงบรายเดือนในช่วงนี้</td></tr>}
                       </tbody>
                       <tfoot>
+                        {summary.payroll.flowaccountSalaryRemoved > 0 && (
+                          <tr>
+                            <td style={{ ...tdStyle, padding: '6px 8px', fontSize: 11, color: BRAND.textSec }}>หักเงินเดือนที่ FlowAccount ลงไว้ออก (ใช้ยอดจากไฟล์เงินเดือนแทน)</td>
+                            <td style={{ ...numStyle, padding: '6px 8px', fontSize: 12, color: BRAND.textSec }}>−{baht(summary.payroll.flowaccountSalaryRemoved)}</td>
+                          </tr>
+                        )}
                         <tr>
                           <td style={{ ...tdStyle, padding: '6px 8px', fontWeight: 800, fontSize: 12 }}>รวมที่หัก{pnlEntriesLabel ? ` (${pnlEntriesLabel})` : ''}</td>
                           <td style={{ ...numStyle, padding: '6px 8px', fontWeight: 800, fontSize: 12, color: BRAND.orange }}>{expenseUsed === null ? '—' : baht(expenseUsed)}</td>
@@ -756,7 +762,7 @@ export default function FinancePage({ onBack }) {
               </span>
             </div>
             <div style={{ fontSize: 11, color: BRAND.textMut, marginTop: 6 }}>
-              {PAYROLL_NOTE}{pnlMode ? ' · หักตามงบ: เดือนที่ FlowAccount ลงเงินเดือนไว้แล้วไม่นับซ้ำ' : ''}
+              {PAYROLL_NOTE}{pnlMode ? ' · หักตามงบ: เดือนที่ FlowAccount ลงเงินเดือนไว้ หักเงินเดือนนั้นออกจากงบแล้วใช้ยอดจากไฟล์แทน' : ''}
               {summary.payroll.generatedAt ? ` · ไฟล์เงินเดือนนำเข้าเมื่อ ${thaiDate(summary.payroll.generatedAt)}` : ''}
             </div>
             {!summary.hasPayroll && (
@@ -791,14 +797,14 @@ export default function FinancePage({ onBack }) {
                   </thead>
                   <tbody>
                     {summary.payroll.rows.map((r) => (
-                      <tr key={r.month} style={{ opacity: r.counted ? 1 : 0.6 }}>
+                      <tr key={r.month} style={{ opacity: r.paidByToday ? 1 : 0.75 }}>
                         <td style={{ ...tdStyle, padding: '6px 10px', fontSize: 12 }}>{thaiMonth(r.month)}</td>
                         <td style={{ ...tdStyle, padding: '6px 10px', fontSize: 12 }}>{thaiDate(r.payDate)}</td>
                         <td style={{ ...numStyle, padding: '6px 10px', fontSize: 12 }}>{r.headcount}</td>
                         <td style={{ ...numStyle, padding: '6px 10px', fontSize: 12 }}>{baht(r.gross)}</td>
                         <td style={{ ...numStyle, padding: '6px 10px', fontSize: 12, color: BRAND.textMut }}>{baht(r.withheld)}</td>
                         <td style={{ ...numStyle, padding: '6px 10px', fontSize: 12 }}>{baht(r.net)}</td>
-                        <td style={{ ...numStyle, padding: '6px 10px', fontSize: 12, fontWeight: 800, color: r.counted && r.amount > 0 ? BRAND.orange : BRAND.textMut }}>{r.counted ? baht(r.amount) : '—'}</td>
+                        <td style={{ ...numStyle, padding: '6px 10px', fontSize: 12, fontWeight: 800, color: r.amount > 0 ? BRAND.orange : BRAND.textMut }}>{baht(r.amount)}</td>
                         <td style={{ ...tdStyle, padding: '6px 10px', fontSize: 11, color: BRAND.textSec }}>{r.reason}</td>
                       </tr>
                     ))}
@@ -806,7 +812,7 @@ export default function FinancePage({ onBack }) {
                   </tbody>
                   <tfoot>
                     <tr>
-                      <td colSpan={6} style={{ ...tdStyle, padding: '8px 10px', fontWeight: 800, fontSize: 12 }}>รวมค่าจ้างที่หัก ({summary.payroll.countedMonths} เดือน{summary.payroll.pendingMonths.length ? ` · รอวันจ่าย ${summary.payroll.pendingMonths.length} เดือน` : ''})</td>
+                      <td colSpan={6} style={{ ...tdStyle, padding: '8px 10px', fontWeight: 800, fontSize: 12 }}>รวมค่าจ้างที่หัก ({summary.payroll.countedMonths} เดือน{summary.payroll.aheadMonths.length ? ` · นับล่วงหน้า ${summary.payroll.aheadMonths.length} เดือน` : ''})</td>
                       <td style={{ ...numStyle, padding: '8px 10px', fontWeight: 800, fontSize: 12, color: BRAND.orange }}>{baht(summary.payroll.total)}</td>
                       <td style={tdStyle} />
                     </tr>

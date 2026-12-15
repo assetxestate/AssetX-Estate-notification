@@ -14,8 +14,10 @@
 // ค่าจ้างพนักงาน (เจ้าของแจ้ง 14 ธ.ค. 2569 ว่าไม่ได้ลงใน FlowAccount แต่ทำไฟล์แยกไว้): ไฟล์ "รายงานจ่ายเงินเดือน" รายเดือนของเจ้าของ
 // ถูกอ่านเป็นยอดรวมรายเดือน (scripts/finance-payroll-import.py → bucket เดียวกัน โฟลเดอร์ payroll/) แล้วหักเพิ่มจากค่าใช้จ่าย FlowAccount
 // ยอดที่หัก = "จ่ายสุทธิ" (net · เงินที่จ่ายให้พนักงานจริง) ของเดือน — เจ้าของสั่ง 15 ธ.ค. 2569: ประกันสังคมส่วนพนักงานและ ภ.ง.ด.1 ที่หักไว้ไม่เอามาคิด
-// เพราะใบนำส่งอยู่ใน FlowAccount ทุกเดือนแล้ว (53012.01 = ส่วนพนักงาน + ส่วนนายจ้าง · ภ.ง.ด.1 ใน 53739) หักจาก gross จะนับส่วนที่หักไว้ซ้ำ · นับเฉพาะเดือนที่วันจ่ายผ่านแล้ว
-// · เมื่อหักตามงบ เดือนที่ FlowAccount ลงเงินเดือนไว้แล้ว (booked_in_flowaccount) ไม่นับซ้ำ · ประกันสังคมส่วนนายจ้างอยู่ใน FlowAccount แล้ว ไม่อยู่ในไฟล์นี้
+// เพราะใบนำส่งอยู่ใน FlowAccount ทุกเดือนแล้ว (53012.01 = ส่วนพนักงาน + ส่วนนายจ้าง · ภ.ง.ด.1 ใน 53739) หักจาก gross จะนับส่วนที่หักไว้ซ้ำ
+// · ทุกเดือนในไฟล์นับเลย รวมเดือนที่ยังไม่ถึงวันจ่าย (เจ้าของ 15 ธ.ค. 2569: "ยังไงก็ใช้ตัวเลขเดิม" · แถวติดป้าย นับล่วงหน้าตามไฟล์ · aheadMonths)
+// · เมื่อหักตามงบ เดือนที่ FlowAccount ลงเงินเดือนไว้แล้ว (booked_in_flowaccount) หักเงินเดือนที่ลงไว้ (flowaccount_salary) ออกจากงบ แล้วใช้ยอดจากไฟล์แทน
+//   (เจ้าของ 15 ธ.ค. 2569: "ใน FlowAccount ไม่ต้องเอามาคิด" · งบรวมกลุ่ม 53010 แยกบรรทัดเงินเดือนไม่ได้ จึงใช้ยอดใบสำคัญที่จดไว้ในไฟล์) · ประกันสังคมส่วนนายจ้างอยู่ใน FlowAccount แล้ว ไม่อยู่ในไฟล์นี้
 //
 // กติกา: ไม่แต่งตัวเลข ทุกยอดมาจากเอกสาร/สลิปจริง · ใบเสร็จที่ยกเลิก (void) ไม่นับ · สัญญาที่ไม่นับยังแสดงพร้อมเหตุผล
 // เงินเป็นบาท (ทศนิยม 2 ตำแหน่งตาม FlowAccount) · ปัดเศษเฉพาะตอนแสดง
@@ -77,7 +79,7 @@ export const DEFAULT_PREFS = Object.freeze({
 
 // ไฟล์เงินเดือน (ยอดรวมรายเดือนจาก scripts/finance-payroll-import.py) — คำอธิบายที่หน้าเว็บและรายงานใช้ร่วมกัน
 export const PAYROLL_LABEL = 'ค่าจ้างพนักงาน (ไฟล์เงินเดือน นอก FlowAccount)'
-export const PAYROLL_NOTE = 'ยอดจ่ายสุทธิ (เงินที่จ่ายให้พนักงานจริง) ต่อเดือนจากรายงานจ่ายเงินเดือนของบริษัท · ประกันสังคมส่วนพนักงานและ ภ.ง.ด.1 ที่หักไว้ไม่นับที่นี่ เพราะใบนำส่งอยู่ใน FlowAccount ทุกเดือนแล้ว (ประกันสังคมส่วนนายจ้างก็อยู่ใน FlowAccount) · นับเฉพาะเดือนที่วันจ่ายผ่านแล้ว'
+export const PAYROLL_NOTE = 'ยอดจ่ายสุทธิ (เงินที่จ่ายให้พนักงานจริง) ต่อเดือนจากรายงานจ่ายเงินเดือนของบริษัท · ประกันสังคมส่วนพนักงานและ ภ.ง.ด.1 ที่หักไว้ไม่นับที่นี่ เพราะใบนำส่งอยู่ใน FlowAccount ทุกเดือนแล้ว (ประกันสังคมส่วนนายจ้างก็อยู่ใน FlowAccount) · นับทุกเดือนในไฟล์ รวมเดือนที่ยังไม่ถึงวันจ่าย (ตัวเลขตามไฟล์)'
 
 const TITLE_RE = /^(นางสาว|นาง|นาย|น\.ส\.|คุณ|ดร\.|ด\.ช\.|ด\.ญ\.|ว่าที่\s*ร\.?ต\.?|พ\.ต\.ท\.|ร\.ต\.อ\.)\s*/u
 
@@ -357,9 +359,9 @@ function localToday() {
 }
 
 // ค่าจ้างพนักงานในช่วงที่เลือก จากไฟล์เงินเดือน (ผ่าน validatePayroll แล้ว)
-// - เดือนของงวดเงินเดือน (month) ต้องอยู่ในช่วง · นับ (counted) เฉพาะเดือนที่วันจ่าย ≤ วันนี้ เดือนที่ยังไม่ถึงวันจ่ายแสดงเป็น "รอวันจ่าย" ยอด 0
+// - เดือนของงวดเงินเดือน (month) ต้องอยู่ในช่วง · ทุกเดือนนับ (counted) รวมเดือนที่วันจ่าย > วันนี้ ซึ่งติดป้าย paidByToday=false / aheadMonths (เจ้าของ 15 ธ.ค. 2569 ให้นับเลย)
 // - ยอดที่หัก = จ่ายสุทธิ (net) ไม่ใช่รวมรายได้ (เจ้าของ 15 ธ.ค. 2569) · withheld = gross − net (ปกส. พนักงาน + ภ.ง.ด.1 + หักอื่น) แสดงไว้ให้รู้ว่าทำไมไม่เท่ากัน
-// - basis 'pnl': เดือนที่ FlowAccount ลงเงินเดือนไว้แล้ว หักเฉพาะส่วนที่เกิน (net − flowaccount_salary) กันนับซ้ำกับงบ · basis 'docs': หักเต็ม net
+// - ทุก basis หักเต็ม net · bookedInFlowAccountTotal = ผลรวม flowaccount_salary ของเดือนที่ FlowAccount ลงเงินเดือนไว้ (ในช่วง) ให้ buildFinanceSummary หักออกจากงบเมื่อหักตามงบ
 // - ไม่มีไฟล์ = rows ว่าง total 0 (ค่าใช้จ่าย FlowAccount ยังคิดได้ตามเดิม) — หน้าเว็บบอกว่ายังไม่มีไฟล์เงินเดือน
 export function payrollForPeriod(payroll, period = null, { basis = 'docs', today = localToday() } = {}) {
   const months = Array.isArray(payroll?.months) ? payroll.months : []
@@ -374,10 +376,12 @@ export function payrollForPeriod(payroll, period = null, { basis = 'docs', today
       const net = round2(Number(m.net) || 0)
       const booked = Boolean(m.booked_in_flowaccount)
       const flowaccountSalary = booked ? round2(Number(m.flowaccount_salary) || 0) : 0
-      const paid = isoDay(m.pay_date) !== '' && isoDay(m.pay_date) <= today
-      const base = basis === 'pnl' ? round2(Math.max(0, net - flowaccountSalary)) : net
-      const amount = paid ? base : 0
-      const reason = !paid ? 'รอวันจ่าย' : basis === 'pnl' && booked ? (base > 0 ? 'อยู่ในงบ FlowAccount บางส่วน' : 'อยู่ในงบ FlowAccount แล้ว') : ''
+      const paidByToday = isoDay(m.pay_date) !== '' && isoDay(m.pay_date) <= today
+      const amount = net
+      const reason = [
+        !paidByToday ? 'นับล่วงหน้าตามไฟล์ (ยังไม่ถึงวันจ่าย)' : '',
+        basis === 'pnl' && booked ? 'FlowAccount ลงเงินเดือนไว้ด้วย หักออกจากงบแล้ว' : '',
+      ].filter(Boolean).join(' · ')
       return {
         month: m.month,
         payDate: isoDay(m.pay_date),
@@ -389,7 +393,8 @@ export function payrollForPeriod(payroll, period = null, { basis = 'docs', today
         net,
         bookedInFlowAccount: booked,
         flowaccountSalary,
-        counted: paid,
+        counted: true,
+        paidByToday,
         amount,
         reason,
       }
@@ -398,8 +403,9 @@ export function payrollForPeriod(payroll, period = null, { basis = 'docs', today
   return {
     rows,
     total,
-    countedMonths: rows.filter((r) => r.counted).length,
-    pendingMonths: rows.filter((r) => !r.counted).map((r) => r.month),
+    countedMonths: rows.length,
+    aheadMonths: rows.filter((r) => !r.paidByToday).map((r) => r.month),
+    bookedInFlowAccountTotal: round2(rows.filter((r) => r.bookedInFlowAccount).reduce((s, r) => s + r.flowaccountSalary, 0)),
     basis,
   }
 }
@@ -551,11 +557,14 @@ export function buildFinanceSummary(input = {}, prefs = DEFAULT_PREFS) {
 
   const expenseBasis = prefs.expenseBasis === 'pnl' ? 'pnl' : 'docs'
   const pnlBasis = pnlExpensesForPeriod(pnlAll, period)
-  const expenseFlowAccount = expenseBasis === 'pnl' ? pnlBasis.total : expenseTotal
 
   // ค่าจ้างพนักงานจากไฟล์เงินเดือน (นอก FlowAccount): หักเพิ่มเมื่อติ๊กและมีไฟล์ · ค่าใช้จ่ายรวม = FlowAccount + ค่าจ้าง (FlowAccount เป็น null ก็ยัง null)
   const payrollBasis = payrollForPeriod(payrollFile, period, { basis: expenseBasis, today })
-  const payrollCounted = includePayroll && payrollFile ? payrollBasis.total : 0
+  const payrollOn = includePayroll && Boolean(payrollFile)
+  const payrollCounted = payrollOn ? payrollBasis.total : 0
+  // หักตามงบ: เงินเดือนที่ FlowAccount ลงไว้แล้ว (ก.ย. 68 – ม.ค. 69 · flowaccount_salary) เอาออกจากงบ เพราะหักจากไฟล์เงินเดือนแทน (เจ้าของ 15 ธ.ค. 2569) · ไม่ติ๊ก = งบตามเดิม
+  const flowaccountSalaryRemoved = payrollOn && expenseBasis === 'pnl' && pnlBasis.total !== null ? payrollBasis.bookedInFlowAccountTotal : 0
+  const expenseFlowAccount = expenseBasis === 'pnl' ? (pnlBasis.total === null ? null : round2(pnlBasis.total - flowaccountSalaryRemoved)) : expenseTotal
   const expenseUsed = expenseFlowAccount === null ? null : round2(expenseFlowAccount + payrollCounted)
 
   return {
@@ -576,6 +585,7 @@ export function buildFinanceSummary(input = {}, prefs = DEFAULT_PREFS) {
       source: payrollFile?.source || '',
       bookedThrough: payrollFile?.booked_through || null,
       warnings: Array.isArray(payrollFile?.warnings) ? payrollFile.warnings : [],
+      flowaccountSalaryRemoved,   // เงินเดือนที่ FlowAccount ลงไว้ซึ่งถูกหักออกจากงบ (เฉพาะหักตามงบ + ติ๊กหักค่าจ้าง)
       today,
     },
     rows,
@@ -589,7 +599,7 @@ export function buildFinanceSummary(input = {}, prefs = DEFAULT_PREFS) {
       unmatched: unmatchedCounted,
       income,
       expenses: expenseUsed,          // FlowAccount ตามวิธีที่เลือก + ค่าจ้างพนักงาน (เมื่อติ๊ก) · null = คิดตามงบไม่ได้ในช่วงนี้
-      expenseFlowAccount,             // ส่วนของ FlowAccount อย่างเดียว (null เมื่องบไม่ครบ)
+      expenseFlowAccount,             // ส่วนของ FlowAccount อย่างเดียว (null เมื่องบไม่ครบ · หักตามงบ = งบ − เงินเดือนที่ FlowAccount ลงไว้)
       payroll: payrollCounted,        // ค่าจ้างพนักงานที่หักจริง (0 เมื่อไม่ติ๊กหรือไม่มีไฟล์)
       expenseDocs: expenseTotal,      // เอกสาร EXP ในช่วง (มีเสมอ)
       expensePnl: pnlBasis.total,     // ตามงบในช่วง (null เมื่องบไม่ครบ)
