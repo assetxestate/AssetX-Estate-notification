@@ -12,10 +12,14 @@
 //      เซิร์ฟเวอร์อ่านไฟล์ในที่เก็บมาเทียบขนาดก่อนลงสารบัญ (ไฟล์ที่ไม่ถึงที่เก็บหรือขนาดไม่ตรงไม่ถูกบันทึก) · หมวดเอาจากตำแหน่งไฟล์
 // POST { action: "update", id, version, title?, category?, docDate?, note? } → { document }
 // POST { action: "hide", id, version, hidden: true|false, note? }            → { document }   ซ่อน/เรียกคืน · เหตุผลต่อท้าย hidden_note ไม่ล้างของเดิม
+// POST { action: "purge", id, version, note? }                               → { document }   ลบไฟล์ออกจาก bucket ถาวร (เจ้าของสั่ง 15 ธ.ค. 2569:
+//      เอกสารส่วนบุคคลที่อัปโหลดเกินไม่ควรค้างในระบบเผื่อถูกเจาะ) · แถวไม่ถูกลบ จดเวลาใน purged_at + เหตุผลท้าย hidden_note เป็นประวัติ
+//      ต้องมีคอลัมน์ purged_at (supabase_customer_documents_purge.sql) ก่อน ไม่มี = 503 { missingColumn: true } และไม่แตะไฟล์
+//      ลบแล้ว: เปิด (410) · เรียกคืน · แก้ · ลบซ้ำ ไม่ได้
 //
 // version ไม่ตรง = 409 { conflict } — อีกหน้าต่างบันทึกไปก่อน ห้ามเขียนทับกันเงียบ ๆ
 // เอกสารมีข้อมูลส่วนบุคคล (ชื่อ เลขบัตร ลายมือชื่อ): ห้ามใช้ที่ฝากไฟล์สาธารณะ · ชื่อไฟล์/ชื่อที่แสดงอาจมีชื่อลูกค้า จึงไม่ log เนื้อคำขอ
-// ไฟล์ในที่เก็บไม่ถูกลบและไม่ถูกเขียนทับ (ชื่อมีเวลาและเลขสุ่ม) · ตารางยังไม่ถูกสร้าง = 503 { missingTable: true } บอกชื่อไฟล์ SQL
+// ไฟล์ในที่เก็บไม่ถูกเขียนทับ (ชื่อมีเวลาและเลขสุ่ม) ลบได้ทาง purge เท่านั้น · ตารางยังไม่ถูกสร้าง = 503 { missingTable: true } บอกชื่อไฟล์ SQL
 import { randomBytes } from 'node:crypto'
 import { createClient } from '@supabase/supabase-js'
 import { verifySession } from '../api/_auth.js'
@@ -26,10 +30,12 @@ import {
 
 export { DOC_BUCKET }
 export const SQL_FILE = 'supabase_customer_documents.sql'
+export const SQL_FILE_PURGE = 'supabase_customer_documents_purge.sql'
 const TABLE = 'customer_documents'
 const VIEW_TTL_SEC = 5 * 60
 const LIST_LIMIT = 500
 const MISSING_TABLE = ['42P01', 'PGRST205']
+const MISSING_COLUMN = ['42703', 'PGRST204']
 const UNIQUE_VIOLATION = '23505'
 
 const isObject = (value) => Boolean(value) && typeof value === 'object' && !Array.isArray(value)
@@ -38,6 +44,7 @@ const positiveInt = (value) => { const n = Number(value); return Number.isIntege
 export const safeLogMessage = (error) => String(error?.message || 'unknown error').replace(/\d[\d\s-]{4,}\d/g, '…').slice(0, 300)
 const reject = (status, message, extra = {}) => Object.assign(new Error(message), { httpStatus: status, extra })
 const stale = (row) => reject(409, 'มีการแก้รายการนี้จากหน้าต่างอื่นหลังจากที่เปิดไว้ — โหลดรายการใหม่ก่อนแล้วแก้อีกครั้ง', { conflict: true, current: row ? { version: row.version, updated_at: row.updated_at } : null })
+const missingPurgeColumn = () => reject(503, `ยังไม่ได้เพิ่มช่องบันทึกการลบไฟล์ถาวร — รัน ${SQL_FILE_PURGE} ใน Supabase ก่อน (ไฟล์ยังไม่ถูกลบ)`, { missingColumn: true })
 
 function defaultDatabase() {
   const url = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL
@@ -152,6 +159,7 @@ async function commitDocument(db, body) {
 
 async function updateDocument(db, body) {
   const row = await loadDoc(db, body)
+  if (row.purged_at) throw reject(400, 'รายการที่ลบไฟล์ถาวรแล้วแก้ไม่ได้')
   const patch = {}
   if (body.title !== undefined) patch.title = cleanTitle(body.title) || row.title
   if (body.category !== undefined) {
@@ -169,6 +177,7 @@ async function updateDocument(db, body) {
 
 async function hideDocument(db, body, now) {
   const row = await loadDoc(db, body)
+  if (row.purged_at) throw reject(400, 'ไฟล์นี้ถูกลบถาวรแล้ว ซ่อนหรือเรียกคืนไม่ได้')
   const at = new Date(now())
   if (body.hidden === false) {
     if (!row.hidden_at) throw reject(400, 'รายการนี้ไม่ได้ถูกซ่อน')
@@ -178,6 +187,31 @@ async function hideDocument(db, body, now) {
   if (row.hidden_at) throw reject(400, 'รายการนี้ถูกซ่อนอยู่แล้ว')
   const reason = cleanNote(body.note) || 'ซ่อนรายการ'
   return updateWithVersion(db, row, { hidden_at: at.toISOString(), hidden_note: appendNote(row.hidden_note, `${reason} · ซ่อนเมื่อ ${thaiDate(at.getTime())}`) })
+}
+
+// ลบไฟล์ออกจากที่เก็บถาวร (เจ้าของสั่ง 15 ธ.ค. 2569) — ลำดับสำคัญ:
+//   1) ต้องมีคอลัมน์ purged_at ก่อน (แถวที่อ่านมาไม่มีคีย์นี้ = ยังไม่รัน SQL) ไม่มี = ไม่แตะไฟล์
+//   2) ลบไฟล์ แล้วตรวจกับที่เก็บว่าหายจริง (ลบไม่สำเร็จ = 502 และไม่จดว่าลบ)
+//   3) จดในแถว: hidden_at (ถ้ายังไม่ซ่อน) + purged_at + เหตุผลต่อท้าย · แถวไม่ถูกลบ เป็นประวัติว่าเคยมีไฟล์อะไรและลบเมื่อไร
+//   ถ้าจดด้วย version ไม่ผ่านเพราะมีคนแก้แถวระหว่างนั้น ให้จดทับด้วย id — ไฟล์หายไปแล้ว สารบัญต้องบอกตามจริง
+async function purgeDocument(db, body, now) {
+  const row = await loadDoc(db, body)
+  if (!('purged_at' in row)) throw missingPurgeColumn()
+  if (row.purged_at) throw reject(400, 'ไฟล์นี้ถูกลบถาวรไปแล้ว')
+  const at = new Date(now())
+  const note = `${cleanNote(body.note) || 'ลบไฟล์ถาวร'} · ลบไฟล์ถาวรเมื่อ ${thaiDate(at.getTime())}`
+  const { error } = await db.storage.from(DOC_BUCKET).remove([row.storage_path])
+  if (error) throw reject(502, 'ลบไฟล์ออกจากที่เก็บไม่สำเร็จ ลองใหม่อีกครั้ง (ยังไม่ได้จดว่าลบ)')
+  if (await storedInfo(db, row.storage_path)) throw reject(502, 'ที่เก็บยังมีไฟล์อยู่หลังสั่งลบ ลองใหม่อีกครั้ง (ยังไม่ได้จดว่าลบ)')
+  const patch = { hidden_at: row.hidden_at || at.toISOString(), purged_at: at.toISOString(), hidden_note: appendNote(row.hidden_note, note) }
+  try {
+    return await updateWithVersion(db, row, patch)
+  } catch (err) {
+    if (err?.httpStatus !== 409) throw err
+    const latest = await findDoc(db, row.id)
+    if (!latest) throw err
+    return run(db.from(TABLE).update({ ...patch, hidden_at: latest.hidden_at || patch.hidden_at, hidden_note: appendNote(latest.hidden_note, note), version: latest.version + 1 }).eq('id', row.id).select('*').maybeSingle())
+  }
 }
 
 export function createContractFilesHandler({ authorized = verifySession, database = defaultDatabase, ensure = ensureBucket, now = Date.now, random = defaultRandom } = {}) {
@@ -197,6 +231,7 @@ export function createContractFilesHandler({ authorized = verifySession, databas
         if (docId) {
           const row = await findDoc(db, docId)
           if (!row || row.customer_id !== customerId) return res.status(404).json({ error: 'ไม่พบเอกสารนี้' })
+          if (row.purged_at) return res.status(410).json({ error: 'ไฟล์นี้ถูกลบออกจากที่เก็บถาวรแล้ว', purged: true })
           if (!(await ensure(db))) return res.status(503).json({ error: 'ที่เก็บเอกสารยังไม่พร้อม ลองใหม่อีกครั้ง' })
           return res.status(200).json({ url: await signedUrl(db, row.storage_path, VIEW_TTL_SEC), document: documentRecord(row) })
         }
@@ -212,9 +247,17 @@ export function createContractFilesHandler({ authorized = verifySession, databas
       }
       if (body.action === 'update') return res.status(200).json({ document: documentRecord(await updateDocument(db, body)) })
       if (body.action === 'hide') return res.status(200).json({ document: documentRecord(await hideDocument(db, body, now)) })
+      if (body.action === 'purge') {
+        if (!(await ensure(db))) return res.status(503).json({ error: 'ที่เก็บเอกสารยังไม่พร้อม ลองใหม่อีกครั้ง' })
+        return res.status(200).json({ document: documentRecord(await purgeDocument(db, body, now)) })
+      }
       return res.status(400).json({ error: 'ไม่รู้จักคำสั่งนี้' })
     } catch (error) {
       if (error?.httpStatus) return res.status(error.httpStatus).json({ error: error.message, ...error.extra })
+      if (MISSING_COLUMN.includes(error?.code) && /purged_at/.test(String(error?.message || ''))) {
+        const e = missingPurgeColumn()
+        return res.status(e.httpStatus).json({ error: e.message, ...e.extra })
+      }
       const missing = MISSING_TABLE.includes(error?.code)
       if (!missing) console.error('contract-files api error:', safeLogMessage(error))
       return res.status(missing ? 503 : 500).json({

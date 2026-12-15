@@ -4,7 +4,9 @@
 // อัปโหลด: ไฟล์สแกนมักเกิน 4.5 MB จึงส่งตรงจากเบราว์เซอร์เข้าที่เก็บด้วยลิงก์เซ็นชื่อ แล้วให้เซิร์ฟเวอร์อ่านกลับมาเทียบขนาดก่อนลงสารบัญ (commit)
 // เปิดไฟล์ด้วยลิงก์ชั่วคราว 5 นาที ไม่มีลิงก์ถาวร
 // ปุ่ม "ลบออก" (เจ้าของขอ 15 ธ.ค. 2569 เพราะอัปโหลดไว้เกินที่จำเป็น) = ซ่อนพร้อมเหตุผล (hidden_at) ไฟล์และแถวยังอยู่ เรียกคืนได้จาก "แสดงที่ลบออกแล้ว"
-// — ไม่มีการลบจริงตามกติกาซ่อนแทนลบ (ตารางถอน DELETE แล้ว bucket ไม่ลบ) ห้ามเพิ่มปุ่มลบจริง
+// ลบไฟล์ถาวร (เจ้าของสั่ง 15 ธ.ค. 2569 ช่วงค่ำ: เอกสารส่วนบุคคลที่อัปโหลดเกินไม่ควรค้างในระบบเผื่อถูกเจาะ): ติ๊ก "ลบไฟล์ออกจากที่เก็บด้วย" ในกล่องลบออก
+// หรือปุ่ม "ลบไฟล์ถาวร" ในรายการที่ลบออกแล้ว → ยืนยันชั้นสอง (window.confirm) → action purge ลบไฟล์จาก bucket จริง กู้คืนไม่ได้
+// แถวสารบัญไม่ถูกลบ (purged_at + เหตุผล) แสดงเป็นประวัติในรายการที่ลบออกแล้ว ไม่มีปุ่มเปิด/เรียกคืน · ต้องรัน supabase_customer_documents_purge.sql ก่อน ไม่งั้นระบบไม่ลบไฟล์
 // แผงย่อไว้เป็นค่าเริ่มต้น หัวแผงแสดงจำนวนไฟล์ เช็กลิสต์ และป้าย "อาจซ้ำ" (ชนิดและขนาดไฟล์เท่ากัน = คำใบ้ ระบบไม่เอาออกเอง) กดหัวแผงเพื่อกาง
 // ตารางยังไม่ถูกสร้าง (ยังไม่รัน supabase_customer_documents.sql) = แผงบอกชื่อไฟล์ SQL และปิดการอัปโหลด
 import React, { useCallback, useEffect, useRef, useState } from 'react'
@@ -20,11 +22,12 @@ const ACCEPT = 'application/pdf,image/jpeg,image/png,.pdf,.jpg,.jpeg,.png'
 const FALLBACK = 'ทำรายการไม่สำเร็จ ลองใหม่อีกครั้ง'
 // ข้อความนี้ตั้งใจบอกชื่อไฟล์ SQL ให้เจ้าของ (ตัวกรองข้อความจากเซิร์ฟเวอร์ตัดชื่อไฟล์ .sql ทิ้ง จึงเขียนไว้ที่หน้าจอเอง)
 const MISSING_TABLE_MESSAGE = 'ยังไม่ได้ติดตั้งที่เก็บเอกสารของสัญญา — รันไฟล์ supabase_customer_documents.sql ใน Supabase → SQL Editor ครั้งเดียว แล้วกดโหลดใหม่ (ส่วนอื่นของการ์ดใช้ได้ตามปกติ)'
+const MISSING_PURGE_MESSAGE = 'ยังไม่ได้เพิ่มช่องบันทึกการลบไฟล์ถาวร — รันไฟล์ supabase_customer_documents_purge.sql ใน Supabase → SQL Editor ครั้งเดียว แล้วลองใหม่ (ไฟล์ยังไม่ถูกลบ)'
 
 async function api(url, body) {
   const response = await fetch(url, body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : undefined)
   const data = await response.json().catch(() => ({}))
-  if (!response.ok) throw Object.assign(new Error(friendlyApiError(response.status, data, FALLBACK)), { status: response.status, missingTable: data?.missingTable === true })
+  if (!response.ok) throw Object.assign(new Error(friendlyApiError(response.status, data, FALLBACK)), { status: response.status, missingTable: data?.missingTable === true, missingColumn: data?.missingColumn === true })
   return data
 }
 
@@ -55,7 +58,7 @@ export function ContractDocsPanel({ customer }) {
   const [notice, setNotice] = useState('')
   const [error, setError] = useState('')
   const [editing, setEditing] = useState(null) // { id, version, title, category, docDate, note }
-  const [hiding, setHiding] = useState(null) // { id, version, note }
+  const [hiding, setHiding] = useState(null) // { id, version, title, note, purge } · purge = ลบไฟล์ออกจากที่เก็บด้วย
   const [fallbackLink, setFallbackLink] = useState(null) // { id, url } เมื่อเบราว์เซอร์กันหน้าต่างใหม่
 
   const load = useCallback(async () => {
@@ -175,6 +178,22 @@ export function ContractDocsPanel({ customer }) {
       if (err.status === 409) { loadHidden(); load() }
     } finally { setBusy('') }
   }
+  // ลบไฟล์ออกจากที่เก็บถาวร: ยืนยันชั้นสองด้วยชื่อไฟล์ก่อนส่ง · แถวย้ายไปรายการที่ลบออกแล้วพร้อมป้าย ลบไฟล์ถาวรแล้ว
+  const purge = async (doc, note) => {
+    if (!window.confirm(`ลบไฟล์ "${doc.title}" ออกจากที่เก็บถาวร?\nกู้คืนไม่ได้ (แถวในสารบัญยังอยู่เป็นประวัติ)`)) return
+    setError('')
+    try {
+      setBusy('กำลังลบไฟล์ถาวร')
+      const { document } = await api(API, { action: 'purge', id: doc.id, version: doc.version, note })
+      setDocs((current) => (current || []).filter((d) => d.id !== document.id))
+      setHiddenDocs((current) => (current ? [document, ...current.filter((d) => d.id !== document.id)] : current))
+      setHiding(null)
+      setNotice('ลบไฟล์ออกจากที่เก็บถาวรแล้ว (แถวในสารบัญยังอยู่เป็นประวัติ ดูได้จาก แสดงที่ลบออกแล้ว)')
+    } catch (err) {
+      setError(err.missingColumn ? MISSING_PURGE_MESSAGE : errorMessage(err, FALLBACK))
+      if (err.status === 409) { load(); loadHidden() }
+    } finally { setBusy('') }
+  }
 
   const list = docs || []
   const missing = missingCategories(list, contractType)
@@ -196,14 +215,21 @@ export function ContractDocsPanel({ customer }) {
         {hidden && doc.hidden_note && <div style={{ ...label, color: BRAND.orange, marginTop: 3, overflowWrap: 'anywhere' }}>{doc.hidden_note}</div>}
         {fallbackLink?.id === doc.id && <a href={fallbackLink.url} target="_blank" rel="noopener noreferrer" style={{ fontSize: 11, color: BRAND.teal }}>เบราว์เซอร์กันหน้าต่างใหม่ — กดที่นี่เพื่อเปิดไฟล์ (ลิงก์ใช้ได้ 5 นาที)</a>}
       </div>
-      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-        <button type="button" disabled={Boolean(busy)} onClick={() => open(doc)} style={button('solid')}>เปิด</button>
+      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+        {doc.purged_at
+          ? <span style={chip(BRAND.orange)} title="ไฟล์ถูกลบออกจากที่เก็บแล้ว แถวนี้เก็บไว้เป็นประวัติ">ลบไฟล์ถาวรแล้ว {thaiDate(doc.purged_at)}</span>
+          : <button type="button" disabled={Boolean(busy)} onClick={() => open(doc)} style={button('solid')}>เปิด</button>}
         {hidden
-          ? <button type="button" disabled={Boolean(busy)} onClick={() => unhide(doc)} style={button()}>เรียกคืน</button>
+          ? (!doc.purged_at && (
+            <>
+              <button type="button" disabled={Boolean(busy)} onClick={() => unhide(doc)} style={button()}>เรียกคืน</button>
+              <button type="button" disabled={Boolean(busy)} onClick={() => purge(doc, 'ลบจากรายการที่ลบออกแล้ว')} style={button('danger')}>ลบไฟล์ถาวร</button>
+            </>
+          ))
           : (
             <>
               <button type="button" disabled={Boolean(busy)} onClick={() => { setHiding(null); setEditing({ id: doc.id, version: doc.version, title: doc.title, category: doc.category, docDate: doc.doc_date || '', note: doc.note || '' }) }} style={button()}>แก้</button>
-              <button type="button" disabled={Boolean(busy)} onClick={() => { setEditing(null); setHiding({ id: doc.id, version: doc.version, note: '' }) }} style={button('danger')}>ลบออก</button>
+              <button type="button" disabled={Boolean(busy)} onClick={() => { setEditing(null); setHiding({ id: doc.id, version: doc.version, title: doc.title, note: '', purge: false }) }} style={button('danger')}>ลบออก</button>
             </>
           )}
       </div>
@@ -235,9 +261,13 @@ export function ContractDocsPanel({ customer }) {
       )}
       {hiding?.id === doc.id && (
         <div style={{ flexBasis: '100%', display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center', paddingTop: 6, borderTop: `1px solid ${BRAND.borderLt}` }}>
-          <span style={{ fontSize: 11, color: BRAND.orange }}>เอาออกจากรายการ (ไฟล์และรายการยังเก็บไว้ในระบบ เรียกคืนได้) — เหตุผล:</span>
+          <label style={{ flexBasis: '100%', display: 'flex', alignItems: 'center', gap: 6, fontSize: 11, color: BRAND.orange, cursor: 'pointer' }}>
+            <input type="checkbox" checked={Boolean(hiding.purge)} onChange={(e) => setHiding((c) => ({ ...c, purge: e.target.checked }))} />
+            ลบไฟล์ออกจากที่เก็บด้วย — กู้คืนไม่ได้ (สำหรับเอกสารส่วนบุคคลที่อัปโหลดเกิน · แถวในสารบัญยังอยู่เป็นประวัติ)
+          </label>
+          <span style={{ fontSize: 11, color: BRAND.orange }}>{hiding.purge ? 'ลบไฟล์ออกจากที่เก็บถาวร — เหตุผล:' : 'เอาออกจากรายการ (ไฟล์และรายการยังเก็บไว้ในระบบ เรียกคืนได้) — เหตุผล:'}</span>
           <input value={hiding.note} onChange={(e) => setHiding((c) => ({ ...c, note: e.target.value }))} style={{ ...input, flex: '1 1 160px' }} placeholder="เช่น อัปโหลดซ้ำ" />
-          <button type="button" disabled={Boolean(busy)} onClick={hide} style={button('danger')}>ยืนยันลบออก</button>
+          <button type="button" disabled={Boolean(busy)} onClick={() => (hiding.purge ? purge(hiding, hiding.note) : hide())} style={{ ...button('danger'), ...(hiding.purge ? { background: withAlpha(BRAND.orange, '22') } : {}) }}>{hiding.purge ? 'ยืนยันลบไฟล์ถาวร' : 'ยืนยันลบออก'}</button>
           <button type="button" onClick={() => setHiding(null)} style={button()}>ยกเลิก</button>
         </div>
       )}
@@ -335,7 +365,7 @@ export function ContractDocsPanel({ customer }) {
 
       {showHidden && (
         <div style={{ marginTop: 12, paddingTop: 8, borderTop: `1px solid ${BRAND.borderLt}` }}>
-          <div style={{ fontSize: 11, fontWeight: 700, color: BRAND.orange, marginBottom: 4 }}>ที่ลบออกแล้ว {hiddenDocs ? `(${hiddenDocs.length})` : ''} <span style={{ fontWeight: 400, color: BRAND.textSec }}>— ไฟล์ยังเก็บไว้ กด เรียกคืน ได้</span></div>
+          <div style={{ fontSize: 11, fontWeight: 700, color: BRAND.orange, marginBottom: 4 }}>ที่ลบออกแล้ว {hiddenDocs ? `(${hiddenDocs.length})` : ''} <span style={{ fontWeight: 400, color: BRAND.textSec }}>— ไฟล์ยังเก็บไว้ กด เรียกคืน ได้ · ลบไฟล์ถาวร = ลบออกจากที่เก็บ กู้คืนไม่ได้ · รายการที่ลบไฟล์แล้วเหลือไว้เป็นประวัติ</span></div>
           {hiddenDocs === null && <div style={{ fontSize: 11, color: BRAND.textSec }}>กำลังโหลด…</div>}
           {hiddenDocs && !hiddenDocs.length && <div style={{ fontSize: 11, color: BRAND.textSec }}>ไม่มีรายการที่ลบออก</div>}
           {hiddenDocs && hiddenDocs.length > 0 && <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>{hiddenDocs.map((doc) => row({ ...doc, title: `${doc.title} · ${categoryLabel(doc.category)}` }, { hidden: true }))}</div>}

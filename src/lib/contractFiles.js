@@ -200,6 +200,7 @@ export function documentRecord(row) {
     version: Number(row.version) || 1,
     hidden_at: row.hidden_at || null,
     hidden_note: String(row.hidden_note || ''),
+    purged_at: row.purged_at || null, // ลบไฟล์ออกจากที่เก็บถาวรแล้ว (เจ้าของสั่ง 15 ธ.ค. 2569) — แถวยังอยู่เป็นประวัติ
     created_at: row.created_at || null,
     updated_at: row.updated_at || null,
   }
