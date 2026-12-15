@@ -175,12 +175,14 @@ test('สุทธิติดลบพิมพ์ −฿ และบรรท
   assert.ok(html.includes('−฿31,603.93'))
   assert.ok(html.includes('ติดลบ: ค่าใช้จ่ายมากกว่ารายได้ที่นับ'))
   const all = buildManagerReport(buildFinanceSummary(input, DEFAULT_PREFS), { now })
-  // ช่องสัญญาไม่มีประเภทรายได้ (เจ้าของสั่ง 15 ธ.ค. 2569: ยาวจนช่องแคบ และคอลัมน์ ค่านายหน้า+Adv2% แยกให้เห็นอยู่แล้ว)
-  assert.equal(all.included[0].sub, 'ขายฝาก A')   // ชื่อเต็มมีคำว่า ขายฝาก อยู่แล้ว
-  assert.equal(all.included[1].sub, 'ขายฝาก')     // ไม่มีชื่อเต็ม ใช้ประเภท
-  assert.ok(!renderManagerReportHtml(all).includes('(มี Advance 2%)'), 'ป้ายประเภทรายได้ต้องไม่อยู่ในรายงาน')
+  // ช่องสัญญา = ชื่อ + ประเภทเท่านั้น (เจ้าของสั่ง 15 ธ.ค. 2569: ไม่ใส่ชื่อเต็ม/ทำเล/ประเภทรายได้ "แค่ให้รู้ว่าเป็นขายฝากหรือจำนองก็พอ")
+  assert.equal(all.included[0].sub, 'ขายฝาก')   // มีชื่อเต็ม "ขายฝาก A" ก็ไม่ใช้
+  assert.equal(all.included[1].sub, 'ขายฝาก')   // ไม่มีชื่อเต็ม
+  const allHtml = renderManagerReportHtml(all)
+  assert.ok(!allHtml.includes('(มี Advance 2%)'), 'ป้ายประเภทรายได้ต้องไม่อยู่ในรายงาน')
+  assert.ok(!allHtml.includes('ขายฝาก A'), 'ชื่อเต็มของสัญญาต้องไม่อยู่ในรายงาน')
   const company = all.excluded.find((e) => e.name === 'สมชาย ทุนบริษัท')
-  assert.equal(company.sub, 'จำนอง B')                                                // สัญญาที่ไม่นับไม่ใส่ประเภทรายได้ (เหตุผลบอกแล้ว)
+  assert.equal(company.sub, 'จำนอง')                                                  // สัญญาที่ไม่นับก็ประเภทอย่างเดียว (เหตุผลบอกแล้ว)
   assert.match(company.reason, /เงินทุนของบริษัท/)
 })
 
