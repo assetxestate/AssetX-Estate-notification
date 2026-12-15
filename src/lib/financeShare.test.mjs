@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { sampleModel } from './financeShare.sample.mjs'
 import {
   MAX_MODEL_BYTES, MAX_PIN_ATTEMPTS, SHARE_DEFAULT_DAYS, SHARE_PATH_PREFIX,
-  attemptsLeft, cleanLabel, expiresAtFrom, isValidPin, isValidToken, openFailureMessage, parseShareToken, shareDays, shareStatus, shareUrl, validateReportModel,
+  attemptsLeft, cleanLabel, describeReportOptions, expiresAtFrom, isValidPin, isValidToken, openFailureMessage, parseShareToken, sameReportOptions, shareDays, shareStatus, shareUrl, validateReportModel,
 } from './financeShare.js'
 
 const TOKEN = 'abcDEF0123456789_-abcDEF01234567'
@@ -59,6 +59,35 @@ test('ป้ายกำกับ: ตัดอักขระควบคุม
   assert.equal(cleanLabel('  สรุป\tธ.ค.\n 69  '), 'สรุป ธ.ค. 69')
   assert.equal(cleanLabel(null), '')
   assert.equal(cleanLabel('x'.repeat(100)).length, 60)
+})
+
+// 15 ธ.ค. 2569: ลิงก์ที่สร้างตอนติ๊กต่างกันทำให้ตัวเลขไม่ตรงกับหน้า — แผงต้องบอกตัวเลือกที่แช่แข็งในแต่ละลิงก์และเทียบกับหน้าปัจจุบันได้
+test('describeReportOptions สรุปช่วง ส่วนรายได้ที่ติ๊ก วิธีหักค่าใช้จ่าย และค่าจ้าง เป็นบรรทัดเดียว · sameReportOptions เทียบได้ทั้งก้อนและข้อความ', () => {
+  const model = sampleModel()   // ค่าเริ่มต้น: ค่าบริการอย่างเดียว · เอกสาร EXP · ไม่มีไฟล์เงินเดือน
+  const d = describeReportOptions(model)
+  assert.equal(d.period, model.periodLabel)
+  assert.deepEqual(d.income, ['ค่าบริการตามใบเสร็จ'])
+  assert.equal(d.basis, 'เอกสารค่าใช้จ่าย EXP ทุกใบ')
+  assert.equal(d.payroll, false)
+  assert.equal(d.text, `ช่วง ${model.periodLabel} · รายได้: ค่าบริการตามใบเสร็จ · ค่าใช้จ่าย: เอกสารค่าใช้จ่าย EXP ทุกใบ · ไม่หักค่าจ้างพนักงาน`)
+
+  const other = {
+    ...model,
+    expenseBasis: 'pnl', expenseBasisLabel: 'ตามงบกำไรขาดทุน',
+    incomeParts: [...model.incomeParts, { key: 'upfront', label: 'x', amount: 1 }, { key: 'interest', label: 'y', amount: 2 }],
+    payroll: { ...model.payroll, included: true },
+  }
+  const e = describeReportOptions(other)
+  assert.deepEqual(e.income, ['ค่าบริการตามใบเสร็จ', 'หักล่วงหน้า', 'ดอกเบี้ยตามสลิป'])
+  assert.equal(e.basis, 'ตามงบกำไรขาดทุน')
+  assert.equal(e.payroll, true)
+  assert.ok(e.text.includes('หักล่วงหน้า + ดอกเบี้ยตามสลิป') && e.text.endsWith('หักค่าจ้างพนักงาน') && !e.text.includes('ไม่หัก'))
+
+  assert.equal(sameReportOptions(model, { ...model, generatedAt: 'อีกเวลา', totals: { ...model.totals, net: -1 } }), true, 'เวลาและตัวเลขไม่ใช่ตัวเลือก')
+  assert.equal(sameReportOptions(model, other), false)
+  assert.equal(sameReportOptions(d.text, model), true, 'รับข้อความจาก ?list=1 เทียบกับก้อนได้')
+  assert.equal(describeReportOptions(null).text.includes('ไม่มีส่วนที่ติ๊ก'), true)
+  assert.equal(describeReportOptions({ incomeParts: [{ key: 'weird', label: 'ป้ายใหม่' }] }).income[0], 'ป้ายใหม่', 'ส่วนที่ไม่รู้จักใช้ป้ายในก้อน')
 })
 
 test('validateReportModel รับก้อนจาก buildManagerReport และปฏิเสธก้อนอื่น', () => {

@@ -15,7 +15,7 @@ import { createHash, randomBytes, randomInt, timingSafeEqual } from 'node:crypto
 import { verifySession } from '../api/_auth.js'
 import { FINANCE_BUCKET } from './finance.js'
 import {
-  MAX_PIN_ATTEMPTS, PIN_LENGTH, attemptsLeft, cleanLabel, expiresAtFrom, isValidPin, isValidToken, shareDays, shareStatus, validateReportModel,
+  MAX_PIN_ATTEMPTS, PIN_LENGTH, attemptsLeft, cleanLabel, describeReportOptions, expiresAtFrom, isValidPin, isValidToken, shareDays, shareStatus, validateReportModel,
 } from '../src/lib/financeShare.js'
 
 export const SHARE_FOLDER = 'shares'
@@ -179,6 +179,8 @@ export function createFinanceShareHandler({ authorized = verifySession, database
             created_at: found.share.created_at,
             expires_at: found.share.expires_at,
             period: found.share.model?.periodLabel || '',
+            options: describeReportOptions(found.share.model).text,   // ตัวเลือกที่ลิงก์นี้แช่แข็งไว้ ให้เจ้าของเทียบกับหน้าปัจจุบัน (15 ธ.ค. 2569)
+            net: typeof found.share.model?.totals?.net === 'number' ? found.share.model.totals.net : null,
             status: shareStatus({ expires_at: found.share.expires_at, revoked: found.revoked, fails: found.fails }, now()),
             attemptsLeft: attemptsLeft(found.fails),
           })

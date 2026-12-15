@@ -82,6 +82,27 @@ export function cleanLabel(value) {
 const isPlainObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v)
 const isNumberOrNull = (v) => v === null || (typeof v === 'number' && Number.isFinite(v))
 
+// ชื่อสั้นของส่วนประกอบรายได้ในก้อนรายงาน (ป้ายเต็มอยู่ใน INCOME_PARTS ของ financeSummary.js)
+const INCOME_SHORT = Object.freeze({ fee: 'ค่าบริการตามใบเสร็จ', upfront: 'หักล่วงหน้า', interest: 'ดอกเบี้ยตามสลิป', unmatched: 'ใบเสร็จที่ไม่ตรงสัญญา' })
+
+// ตัวเลือกที่ก้อนรายงานถูกแช่แข็งด้วย (ช่วงเวลา · ส่วนรายได้ที่ติ๊ก · วิธีหักค่าใช้จ่าย · หักค่าจ้างไหม) เป็นข้อความบรรทัดเดียว
+// เจ้าของเจอ 15 ธ.ค. 2569 ว่าลิงก์กับหน้า /finance ไม่ตรงกัน เพราะลิงก์สร้างตอนติ๊กต่างจากตอนดูหน้า — แผงจึงต้องบอกตัวเลือกของลิงก์แต่ละลิงก์ และของที่จะสร้างใหม่
+export function describeReportOptions(model) {
+  const m = isPlainObject(model) ? model : {}
+  const income = (Array.isArray(m.incomeParts) ? m.incomeParts : []).map((p) => INCOME_SHORT[p?.key] || String(p?.label || p?.key || '')).filter(Boolean)
+  const basis = m.expenseBasisLabel || (m.expenseBasis === 'pnl' ? 'ตามงบกำไรขาดทุน' : 'เอกสารค่าใช้จ่าย EXP ทุกใบ')
+  const payroll = isPlainObject(m.payroll) ? Boolean(m.payroll.included) : false
+  const period = m.periodLabel || '—'
+  const text = `ช่วง ${period} · รายได้: ${income.length ? income.join(' + ') : 'ไม่มีส่วนที่ติ๊ก'} · ค่าใช้จ่าย: ${basis} · ${payroll ? 'หักค่าจ้างพนักงาน' : 'ไม่หักค่าจ้างพนักงาน'}`
+  return { period, income, basis, payroll, text }
+}
+
+// ลิงก์ (หรือรายการจาก ?list=1 ที่มี options) ใช้ตัวเลือกชุดเดียวกับก้อนปัจจุบันไหม — เทียบข้อความจาก describeReportOptions
+export function sameReportOptions(a, b) {
+  const textOf = (x) => (typeof x === 'string' ? x : describeReportOptions(x).text)
+  return textOf(a) === textOf(b)
+}
+
 // ตรวจก้อนรายงานก่อนเก็บ: ต้องเป็นรูปของ buildManagerReport เท่านั้น (กันเอา API นี้ไปเก็บของอย่างอื่น) และไม่ใหญ่เกิน MAX_MODEL_BYTES
 export function validateReportModel(model) {
   if (!isPlainObject(model)) return { ok: false, error: 'ก้อนรายงานไม่ถูกต้อง' }

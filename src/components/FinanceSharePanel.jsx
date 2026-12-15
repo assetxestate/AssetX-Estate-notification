@@ -1,11 +1,11 @@
 // แผง "ลิงก์ให้ผู้จัดการ" บนหน้า /finance (เจ้าของสั่ง 14 ธ.ค. 2569) — สร้างลิงก์ชั่วคราวที่เปิดได้โดยไม่ล็อกอิน
 // ก้อนที่ส่งไปแช่แข็ง = buildManagerReport(summary) ชุดเดียวกับปุ่ม พิมพ์ / PDF ตามตัวเลือกที่ตั้งอยู่ตอนกด
 // PIN แสดงครั้งเดียวตอนสร้าง (เซิร์ฟเวอร์เก็บแค่แฮช) · รายการลิงก์เดิมดูสถานะและยกเลิกได้ · ตรรกะล้วนอยู่ใน src/lib/financeShare.js
-import React, { useCallback, useEffect, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useState } from 'react'
 import { BRAND } from '../lib/config.js'
 import { withAlpha } from '../lib/theme.js'
-import { buildManagerReport } from '../lib/financeReport.js'
-import { MAX_PIN_ATTEMPTS, SHARE_DAY_OPTIONS, SHARE_DEFAULT_DAYS, STATUS_LABEL, cleanLabel, shareUrl } from '../lib/financeShare.js'
+import { buildManagerReport, formatBaht } from '../lib/financeReport.js'
+import { MAX_PIN_ATTEMPTS, SHARE_DAY_OPTIONS, SHARE_DEFAULT_DAYS, STATUS_LABEL, cleanLabel, describeReportOptions, sameReportOptions, shareUrl } from '../lib/financeShare.js'
 import { thaiDate } from '../lib/financeSummary.js'
 
 const API = '/api/finance-share'
@@ -58,6 +58,15 @@ export default function FinanceSharePanel({ summary, onClose }) {
 
   useEffect(() => { refresh() }, [refresh])
 
+  // ก้อนที่จะถูกแช่แข็งถ้ากดสร้างตอนนี้ — แสดงตัวเลือกและตัวเลขหลักให้เห็นก่อนกด (15 ธ.ค. 2569: ลิงก์ที่สร้างตอนติ๊กต่างกันทำให้ตัวเลขไม่ตรงกับหน้า)
+  const preview = useMemo(() => {
+    if (!summary) return null
+    try {
+      const model = buildManagerReport(summary)
+      return { options: describeReportOptions(model), totals: model.totals }
+    } catch { return null }
+  }, [summary])
+
   const create = async () => {
     if (!summary || busy) return
     setBusy(true)
@@ -100,10 +109,20 @@ export default function FinanceSharePanel({ summary, onClose }) {
         <div style={{ flex: 1 }} />
         {onClose && <button type="button" style={btn(false)} onClick={onClose}>ปิด</button>}
       </div>
-      <div style={{ fontSize: 12, color: BRAND.textSec, lineHeight: 1.6, marginBottom: 12 }}>
-        ระบบแช่แข็งหน้าสรุปตามตัวเลือกที่ตั้งไว้ตอนนี้ (ชุดเดียวกับปุ่ม 🖨 พิมพ์ / PDF · ช่วงเวลา {periodLabel}) ผู้จัดการเปิดลิงก์แล้วใส่ PIN 6 หลัก ·
-        ลิงก์หมดอายุเอง ยกเลิกก่อนได้ · ใส่ PIN ผิดครบ {MAX_PIN_ATTEMPTS} ครั้งลิงก์ล็อก · ตัวเลขในลิงก์ไม่เปลี่ยนตามระบบ ต้องการตัวเลขใหม่ให้สร้างลิงก์ใหม่
+      <div style={{ fontSize: 12, color: BRAND.textSec, lineHeight: 1.6, marginBottom: 10 }}>
+        ระบบแช่แข็งหน้าสรุปตามช่องติ๊กและตัวเลือกที่ตั้งอยู่ในหน้านี้ตอนกดสร้าง (ชุดเดียวกับปุ่ม 🖨 พิมพ์ / PDF) ผู้จัดการเปิดลิงก์แล้วใส่ PIN 6 หลัก ·
+        ลิงก์หมดอายุเอง ยกเลิกก่อนได้ · ใส่ PIN ผิดครบ {MAX_PIN_ATTEMPTS} ครั้งลิงก์ล็อก · ตัวเลขในลิงก์ไม่เปลี่ยนตามหน้านี้ เปลี่ยนช่องติ๊กหรือซิงก์ใหม่แล้วต้องสร้างลิงก์ใหม่
       </div>
+      {preview && (
+        <div data-testid="share-preview" style={{ background: withAlpha(BRAND.orange, '14'), border: `1px solid ${withAlpha(BRAND.orange, '66')}`, borderRadius: 10, padding: '10px 14px', marginBottom: 12, fontSize: 12, lineHeight: 1.7 }}>
+          <div style={{ fontWeight: 800, color: BRAND.textPri }}>ลิงก์ที่จะสร้างตอนนี้จะมี</div>
+          <div>{preview.options.text}</div>
+          <div style={{ ...mono, color: BRAND.textSec }}>
+            รายได้ที่นับ ฿{formatBaht(preview.totals.income)} · ค่าใช้จ่าย {preview.totals.expenses === null ? '—' : `฿${formatBaht(preview.totals.expenses)}`} · รายได้สุทธิ {preview.totals.net === null ? '—' : `${preview.totals.net < 0 ? '−' : ''}฿${formatBaht(Math.abs(preview.totals.net))}`}
+          </div>
+          <div style={{ color: BRAND.textMut }}>ไม่ตรงกับที่ต้องการให้ผู้จัดการเห็น = ปิดแผงนี้ ไปเปลี่ยนช่องติ๊ก/วิธีหักค่าใช้จ่าย/ช่วงเวลาในหน้าก่อน แล้วค่อยกดสร้าง</div>
+        </div>
+      )}
 
       <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginBottom: 10 }}>
         <label style={{ fontSize: 12, color: BRAND.textSec }}>ใช้ได้
@@ -144,7 +163,7 @@ export default function FinanceSharePanel({ summary, onClose }) {
           <thead>
             <tr style={{ color: BRAND.textSec, textAlign: 'left' }}>
               <th style={{ padding: '4px 6px', fontWeight: 700 }}>ป้ายกำกับ</th>
-              <th style={{ padding: '4px 6px', fontWeight: 700 }}>ช่วงเวลาในสรุป</th>
+              <th style={{ padding: '4px 6px', fontWeight: 700 }}>ตัวเลือกที่แช่แข็งในลิงก์</th>
               <th style={{ padding: '4px 6px', fontWeight: 700 }}>สร้างเมื่อ</th>
               <th style={{ padding: '4px 6px', fontWeight: 700 }}>หมดอายุ</th>
               <th style={{ padding: '4px 6px', fontWeight: 700 }}>สถานะ</th>
@@ -155,7 +174,13 @@ export default function FinanceSharePanel({ summary, onClose }) {
             {shares.map((s) => (
               <tr key={s.token} style={{ borderTop: `1px solid ${BRAND.border}`, opacity: s.status === 'active' ? 1 : 0.6 }}>
                 <td style={{ padding: '6px' }}>{s.label || '—'}<div style={{ ...mono, fontSize: 10, color: BRAND.textMut }}>…{s.token.slice(-6)}</div></td>
-                <td style={{ padding: '6px' }}>{s.period || '—'}</td>
+                <td style={{ padding: '6px', lineHeight: 1.5 }}>
+                  {s.options || s.period || '—'}
+                  {typeof s.net === 'number' && <div style={{ ...mono, color: BRAND.textSec }}>รายได้สุทธิ {s.net < 0 ? '−' : ''}฿{formatBaht(Math.abs(s.net))}</div>}
+                  {s.status === 'active' && preview && s.options && !sameReportOptions(s.options, preview.options.text) && (
+                    <div style={{ color: BRAND.pink, fontWeight: 700 }}>ต่างจากตัวเลือกในหน้านี้ตอนนี้ — ผู้จัดการเห็นชุดในลิงก์ ไม่ใช่ชุดในหน้า</div>
+                  )}
+                </td>
                 <td style={{ padding: '6px', whiteSpace: 'nowrap' }}>{stamp(s.created_at)}</td>
                 <td style={{ padding: '6px', whiteSpace: 'nowrap' }}>{stamp(s.expires_at)}</td>
                 <td style={{ padding: '6px', color: s.status === 'active' ? BRAND.teal : BRAND.textSec }}>{STATUS_LABEL[s.status] || s.status}{s.status === 'active' && s.attemptsLeft < MAX_PIN_ATTEMPTS ? ` · ใส่ PIN ผิดแล้ว ${MAX_PIN_ATTEMPTS - s.attemptsLeft} ครั้ง` : ''}</td>

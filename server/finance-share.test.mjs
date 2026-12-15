@@ -2,7 +2,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { REVOKED_FILE, SHARE_FILE, SHARE_FOLDER, createFinanceShareHandler, newPin, newToken, pinHash } from './finance-share.js'
-import { MAX_PIN_ATTEMPTS } from '../src/lib/financeShare.js'
+import { MAX_PIN_ATTEMPTS, describeReportOptions } from '../src/lib/financeShare.js'
 import { sampleModel } from '../src/lib/financeShare.sample.mjs'
 
 const TOKEN = 'tokAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'
@@ -189,6 +189,8 @@ test('รายการลิงก์: ต้องล็อกอิน · �
   assert.equal(s.label, 'ส่งผู้จัดการ')
   assert.equal(s.status, 'active')
   assert.equal(s.period, sampleModel().periodLabel)
+  assert.equal(s.options, describeReportOptions(sampleModel()).text, 'รายการบอกตัวเลือกที่แช่แข็งในลิงก์ (15 ธ.ค. 2569)')
+  assert.equal(s.net, sampleModel().totals.net)
   assert.ok(!('model' in s) && !('pin' in s) && !('pin_hash' in s))
 })
 
