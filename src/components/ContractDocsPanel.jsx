@@ -2,7 +2,10 @@
 // ไฟล์อยู่ใน bucket ปิด contract-files · สารบัญในตาราง customer_documents · API หลังล็อกอิน /api/contract-files (server/contract-files.js)
 // ตรรกะล้วน (หมวด เดาหมวด ตรวจไฟล์ เรียง) อยู่ใน src/lib/contractFiles.js
 // อัปโหลด: ไฟล์สแกนมักเกิน 4.5 MB จึงส่งตรงจากเบราว์เซอร์เข้าที่เก็บด้วยลิงก์เซ็นชื่อ แล้วให้เซิร์ฟเวอร์อ่านกลับมาเทียบขนาดก่อนลงสารบัญ (commit)
-// เปิดไฟล์ด้วยลิงก์ชั่วคราว 5 นาที ไม่มีลิงก์ถาวร · ไม่มีปุ่มลบ: ซ่อนพร้อมเหตุผล เรียกคืนได้ (ไฟล์และแถวยังอยู่)
+// เปิดไฟล์ด้วยลิงก์ชั่วคราว 5 นาที ไม่มีลิงก์ถาวร
+// ปุ่ม "ลบออก" (เจ้าของขอ 15 ธ.ค. 2569 เพราะอัปโหลดไว้เกินที่จำเป็น) = ซ่อนพร้อมเหตุผล (hidden_at) ไฟล์และแถวยังอยู่ เรียกคืนได้จาก "แสดงที่ลบออกแล้ว"
+// — ไม่มีการลบจริงตามกติกาซ่อนแทนลบ (ตารางถอน DELETE แล้ว bucket ไม่ลบ) ห้ามเพิ่มปุ่มลบจริง
+// แผงย่อไว้เป็นค่าเริ่มต้น หัวแผงแสดงจำนวนไฟล์ เช็กลิสต์ และป้าย "อาจซ้ำ" (ชนิดและขนาดไฟล์เท่ากัน = คำใบ้ ระบบไม่เอาออกเอง) กดหัวแผงเพื่อกาง
 // ตารางยังไม่ถูกสร้าง (ยังไม่รัน supabase_customer_documents.sql) = แผงบอกชื่อไฟล์ SQL และปิดการอัปโหลด
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { BRAND } from '../lib/config.js'
@@ -10,7 +13,7 @@ import { withAlpha } from '../lib/theme.js'
 import { supabase } from '../lib/supabase.js'
 import { errorMessage, friendlyApiError } from '../lib/marketingErrors.js'
 import BeDateInput from './BeDateInput.jsx'
-import { DOC_CATEGORIES, categoryLabel, checkDocumentFile, cleanTitle, formatBytes, groupDocuments, guessCategory, missingCategories, thaiDate } from '../lib/contractFiles.js'
+import { DOC_CATEGORIES, categoryLabel, checkDocumentFile, cleanTitle, findDuplicateDocs, formatBytes, groupDocuments, guessCategory, missingCategories, thaiDate } from '../lib/contractFiles.js'
 
 const API = '/api/contract-files'
 const ACCEPT = 'application/pdf,image/jpeg,image/png,.pdf,.jpg,.jpeg,.png'
@@ -42,6 +45,7 @@ export function ContractDocsPanel({ customer }) {
   const customerId = customer?.id
   const contractType = customer?.type || ''
   const fileInput = useRef(null)
+  const [expanded, setExpanded] = useState(false) // ย่อไว้ก่อน (เจ้าของขอ 15 ธ.ค. 2569) · รายการโหลดตั้งแต่แรกเพื่อให้หัวแผงบอกจำนวนไฟล์และเช็กลิสต์ได้
   const [docs, setDocs] = useState(null) // null = ยังไม่โหลด
   const [hiddenDocs, setHiddenDocs] = useState(null)
   const [showHidden, setShowHidden] = useState(false)
@@ -69,7 +73,7 @@ export function ContractDocsPanel({ customer }) {
   useEffect(() => { load() }, [load])
 
   const loadHidden = useCallback(async () => {
-    try { setHiddenDocs((await api(`${API}?customer=${encodeURIComponent(customerId)}&hidden=1`)).documents || []) } catch (err) { setError(errorMessage(err, 'โหลดรายการที่ซ่อนไม่สำเร็จ')) }
+    try { setHiddenDocs((await api(`${API}?customer=${encodeURIComponent(customerId)}&hidden=1`)).documents || []) } catch (err) { setError(errorMessage(err, 'โหลดรายการที่ลบออกไม่สำเร็จ')) }
   }, [customerId])
   useEffect(() => { if (showHidden && hiddenDocs === null) loadHidden() }, [showHidden, hiddenDocs, loadHidden])
 
@@ -147,12 +151,12 @@ export function ContractDocsPanel({ customer }) {
     if (!hiding) return
     setError('')
     try {
-      setBusy('กำลังซ่อน')
+      setBusy('กำลังเอาออก')
       const { document } = await api(API, { action: 'hide', id: hiding.id, version: hiding.version, hidden: true, note: hiding.note })
       setDocs((current) => (current || []).filter((d) => d.id !== document.id))
       setHiddenDocs((current) => (current ? [document, ...current] : current))
       setHiding(null)
-      setNotice('ซ่อนรายการแล้ว (ไฟล์ยังอยู่ เรียกคืนได้จาก แสดงที่ซ่อนไว้)')
+      setNotice('เอาเอกสารออกจากรายการแล้ว (ไฟล์ยังเก็บไว้ เรียกคืนได้จาก แสดงที่ลบออกแล้ว)')
     } catch (err) {
       setError(errorMessage(err, FALLBACK))
       if (err.status === 409) load()
@@ -175,6 +179,7 @@ export function ContractDocsPanel({ customer }) {
   const list = docs || []
   const missing = missingCategories(list, contractType)
   const groups = groupDocuments(list)
+  const duplicates = findDuplicateDocs(list)
   const uploadable = pending.filter((item) => item.status !== 'done' && !item.problems.length).length
   const canUpload = !state.missingTable && state.ready && !busy
 
@@ -184,6 +189,7 @@ export function ContractDocsPanel({ customer }) {
         <div style={{ fontSize: 12, fontWeight: 600, color: BRAND.textPri, overflowWrap: 'anywhere' }}>{doc.title}</div>
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 3, alignItems: 'center' }}>
           {doc.doc_date && <span style={chip(BRAND.teal)}>วันที่เอกสาร {thaiDate(doc.doc_date)}</span>}
+          {!hidden && duplicates.others.has(doc.id) && <span style={chip(BRAND.orange)} title="ชนิดและขนาดไฟล์เท่ากันทุกไบต์ — เปิดดูแล้วตัดสินเอง ระบบไม่เอาออกให้">อาจซ้ำ · ขนาดเท่ากับอีก {duplicates.others.get(doc.id)} ไฟล์</span>}
           <span style={label}>{doc.mime_type === 'application/pdf' ? 'PDF' : 'รูป'} · {formatBytes(doc.size_bytes)} · อัปโหลด {thaiDate(doc.created_at)}</span>
           {doc.note && <span style={{ ...label, overflowWrap: 'anywhere' }}>· {doc.note}</span>}
         </div>
@@ -197,7 +203,7 @@ export function ContractDocsPanel({ customer }) {
           : (
             <>
               <button type="button" disabled={Boolean(busy)} onClick={() => { setHiding(null); setEditing({ id: doc.id, version: doc.version, title: doc.title, category: doc.category, docDate: doc.doc_date || '', note: doc.note || '' }) }} style={button()}>แก้</button>
-              <button type="button" disabled={Boolean(busy)} onClick={() => { setEditing(null); setHiding({ id: doc.id, version: doc.version, note: '' }) }} style={button('danger')}>ซ่อน</button>
+              <button type="button" disabled={Boolean(busy)} onClick={() => { setEditing(null); setHiding({ id: doc.id, version: doc.version, note: '' }) }} style={button('danger')}>ลบออก</button>
             </>
           )}
       </div>
@@ -229,9 +235,9 @@ export function ContractDocsPanel({ customer }) {
       )}
       {hiding?.id === doc.id && (
         <div style={{ flexBasis: '100%', display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center', paddingTop: 6, borderTop: `1px solid ${BRAND.borderLt}` }}>
-          <span style={{ fontSize: 11, color: BRAND.orange }}>ซ่อนออกจากรายการ (ไฟล์ไม่ถูกลบ เรียกคืนได้) — เหตุผล:</span>
-          <input value={hiding.note} onChange={(e) => setHiding((c) => ({ ...c, note: e.target.value }))} style={{ ...input, flex: '1 1 160px' }} placeholder="เช่น อัปโหลดผิดสัญญา" />
-          <button type="button" disabled={Boolean(busy)} onClick={hide} style={button('danger')}>ยืนยันซ่อน</button>
+          <span style={{ fontSize: 11, color: BRAND.orange }}>เอาออกจากรายการ (ไฟล์และรายการยังเก็บไว้ในระบบ เรียกคืนได้) — เหตุผล:</span>
+          <input value={hiding.note} onChange={(e) => setHiding((c) => ({ ...c, note: e.target.value }))} style={{ ...input, flex: '1 1 160px' }} placeholder="เช่น อัปโหลดซ้ำ" />
+          <button type="button" disabled={Boolean(busy)} onClick={hide} style={button('danger')}>ยืนยันลบออก</button>
           <button type="button" onClick={() => setHiding(null)} style={button()}>ยกเลิก</button>
         </div>
       )}
@@ -239,29 +245,39 @@ export function ContractDocsPanel({ customer }) {
   )
 
   return (
-    <div data-panel="contract-docs" style={{ marginBottom: 16, padding: '12px 14px', background: withAlpha(BRAND.teal, '0a'), border: `1px solid ${withAlpha(BRAND.teal, '33')}`, borderRadius: 10 }}>
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8, marginBottom: 8 }}>
-        <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
+    <div data-panel="contract-docs" data-open={expanded ? '1' : '0'} style={{ marginBottom: 16, padding: expanded ? '12px 14px' : '8px 14px', background: withAlpha(BRAND.teal, '0a'), border: `1px solid ${withAlpha(BRAND.teal, '33')}`, borderRadius: 10 }}>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8, marginBottom: expanded ? 8 : 0 }}>
+        {/* หัวแผงเป็นปุ่มย่อ/กาง: ย่อไว้เป็นค่าเริ่มต้น แต่ยังบอกจำนวนไฟล์ เช็กลิสต์ และไฟล์ที่อาจซ้ำ */}
+        <button type="button" aria-expanded={expanded} onClick={() => setExpanded((o) => !o)} style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 6, background: 'transparent', border: 'none', padding: 0, cursor: 'pointer', color: BRAND.textPri, textAlign: 'left', font: 'inherit' }}>
+          <span aria-hidden="true" style={{ fontSize: 10, color: BRAND.textSec, display: 'inline-block', transform: expanded ? 'rotate(180deg)' : 'none', transition: 'transform .15s' }}>▼</span>
           <span style={{ fontSize: 14 }}>📁</span>
           <span style={{ fontWeight: 600, color: BRAND.textPri, fontSize: 13 }}>เอกสารของสัญญา</span>
           {docs && <span style={chip(BRAND.teal)}>{list.length} ไฟล์</span>}
+          {docs && duplicates.count > 0 && <span style={chip(BRAND.orange)}>อาจซ้ำ {duplicates.count} ไฟล์</span>}
           {docs && missing.map((item) => <span key={item.id} style={chip(BRAND.gold)}>ยังไม่มี: {item.label}</span>)}
-        </div>
-        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-          <label style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 11, color: BRAND.textSec, cursor: 'pointer' }}>
-            <input type="checkbox" checked={showHidden} onChange={(e) => setShowHidden(e.target.checked)} /> แสดงที่ซ่อนไว้
-          </label>
+          {!expanded && <span style={label}>{docs ? 'กดเพื่อดูรายการ' : state.loading ? 'กำลังโหลด…' : 'กดเพื่อเปิด'}</span>}
+        </button>
+        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+          {expanded && (
+            <label style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 11, color: BRAND.textSec, cursor: 'pointer' }}>
+              <input type="checkbox" checked={showHidden} onChange={(e) => setShowHidden(e.target.checked)} /> แสดงที่ลบออกแล้ว
+            </label>
+          )}
           <input ref={fileInput} type="file" accept={ACCEPT} multiple style={{ display: 'none' }} onChange={(e) => pick(e.target.files)} />
-          <button type="button" disabled={!canUpload} onClick={() => fileInput.current?.click()} style={{ ...button('solid'), opacity: canUpload ? 1 : 0.5 }}>+ เพิ่มเอกสาร</button>
+          <button type="button" disabled={!canUpload} onClick={() => { setExpanded(true); fileInput.current?.click() }} style={{ ...button('solid'), opacity: canUpload ? 1 : 0.5 }}>+ เพิ่มเอกสาร</button>
         </div>
       </div>
 
+      {/* ข้อความเรื่องตาราง/โหลดไม่สำเร็จแสดงแม้ย่ออยู่ เพราะอธิบายว่าทำไมปุ่มเพิ่มเอกสารถูกปิด */}
       {state.missingTable && (
-        <div style={{ fontSize: 11, color: BRAND.orange, marginBottom: 8, lineHeight: 1.5 }}>
+        <div style={{ fontSize: 11, color: BRAND.orange, marginTop: expanded ? 0 : 6, marginBottom: expanded ? 8 : 0, lineHeight: 1.5 }}>
           {state.error} <button type="button" onClick={load} style={{ ...button(), marginLeft: 6 }}>โหลดใหม่</button>
         </div>
       )}
-      {!state.missingTable && state.error && <div style={{ fontSize: 11, color: 'var(--ax-danger-text)', marginBottom: 8 }}>{state.error} <button type="button" onClick={load} style={{ ...button(), marginLeft: 6 }}>โหลดใหม่</button></div>}
+      {!state.missingTable && state.error && <div style={{ fontSize: 11, color: 'var(--ax-danger-text)', marginTop: expanded ? 0 : 6, marginBottom: expanded ? 8 : 0 }}>{state.error} <button type="button" onClick={load} style={{ ...button(), marginLeft: 6 }}>โหลดใหม่</button></div>}
+
+      {expanded && (
+        <>
       {!state.ready && !state.missingTable && <div style={{ fontSize: 11, color: BRAND.orange, marginBottom: 8 }}>ที่เก็บไฟล์ยังไม่พร้อม เปิดดูได้ แต่ยังอัปโหลดไม่ได้ ลองโหลดใหม่อีกครั้ง</div>}
       {error && <div style={{ fontSize: 11, color: 'var(--ax-danger-text)', marginBottom: 8 }}>{error}</div>}
       {notice && <div style={{ fontSize: 11, color: BRAND.teal, marginBottom: 8 }}>{notice}</div>}
@@ -319,11 +335,13 @@ export function ContractDocsPanel({ customer }) {
 
       {showHidden && (
         <div style={{ marginTop: 12, paddingTop: 8, borderTop: `1px solid ${BRAND.borderLt}` }}>
-          <div style={{ fontSize: 11, fontWeight: 700, color: BRAND.orange, marginBottom: 4 }}>ที่ซ่อนไว้ {hiddenDocs ? `(${hiddenDocs.length})` : ''}</div>
+          <div style={{ fontSize: 11, fontWeight: 700, color: BRAND.orange, marginBottom: 4 }}>ที่ลบออกแล้ว {hiddenDocs ? `(${hiddenDocs.length})` : ''} <span style={{ fontWeight: 400, color: BRAND.textSec }}>— ไฟล์ยังเก็บไว้ กด เรียกคืน ได้</span></div>
           {hiddenDocs === null && <div style={{ fontSize: 11, color: BRAND.textSec }}>กำลังโหลด…</div>}
-          {hiddenDocs && !hiddenDocs.length && <div style={{ fontSize: 11, color: BRAND.textSec }}>ไม่มีรายการที่ซ่อนไว้</div>}
+          {hiddenDocs && !hiddenDocs.length && <div style={{ fontSize: 11, color: BRAND.textSec }}>ไม่มีรายการที่ลบออก</div>}
           {hiddenDocs && hiddenDocs.length > 0 && <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>{hiddenDocs.map((doc) => row({ ...doc, title: `${doc.title} · ${categoryLabel(doc.category)}` }, { hidden: true }))}</div>}
         </div>
+      )}
+        </>
       )}
     </div>
   )

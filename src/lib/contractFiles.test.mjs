@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
   DOC_CATEGORIES, DOC_CATEGORY_IDS, DOC_MAX_BYTES, appendNote, categoryLabel, checkDocumentFile, cleanFileName, cleanTitle,
-  documentPathFor, documentRecord, expectedCategories, formatBytes, groupDocuments, guessCategory, isCustomerId, isDocumentPath,
+  documentPathFor, documentRecord, expectedCategories, findDuplicateDocs, formatBytes, groupDocuments, guessCategory, isCustomerId, isDocumentPath,
   isIsoDate, missingCategories, parseDocumentPath, sortDocuments, thaiDate,
 } from './contractFiles.js'
 
@@ -111,6 +111,32 @@ test('เช็กลิสต์: เอกสารที่ยังไม่
   const docs = [{ category: 'deed' }, { category: 'fee-receipt', hidden_at: '2026-12-10T00:00:00Z' }]
   assert.deepEqual(missingCategories(docs, 'ขายฝาก').map((m) => m.id), ['contract-registered', 'fee-receipt'])
   assert.deepEqual(missingCategories([], 'อื่น'), [])
+})
+
+test('อาจซ้ำ: ชนิดและขนาดเท่ากันทุกไบต์ในสัญญาเดียวกัน ไม่นับที่ซ่อนไว้และขนาด 0 · เป็นคำใบ้ ไม่ตัดสินเอง', () => {
+  const docs = [
+    { id: 1, mime_type: 'application/pdf', size_bytes: 162000 },
+    { id: 2, mime_type: 'application/pdf', size_bytes: 162000 },
+    { id: 3, mime_type: 'application/pdf', size_bytes: 162000, hidden_at: '2026-12-10T00:00:00Z' },
+    { id: 4, mime_type: 'image/png', size_bytes: 162000 },
+    { id: 5, mime_type: 'application/pdf', size_bytes: 81000 },
+    { id: 6, mime_type: 'application/pdf', size_bytes: 0 },
+    { id: 7, mime_type: 'application/pdf', size_bytes: 0 },
+    { id: 8, mime_type: 'image/jpeg', size_bytes: '2048' },
+    { id: 9, mime_type: 'IMAGE/JPEG', size_bytes: 2048 },
+  ]
+  const { others, count } = findDuplicateDocs(docs)
+  assert.equal(count, 4)
+  assert.equal(others.get(1), 1)
+  assert.equal(others.get(2), 1)
+  assert.equal(others.has(3), false, 'ที่ซ่อนไว้ไม่นับ')
+  assert.equal(others.has(4), false, 'ชนิดต่างไม่นับแม้ขนาดเท่า')
+  assert.equal(others.has(5), false)
+  assert.equal(others.has(6), false, 'ขนาด 0 ไม่นับ')
+  assert.equal(others.get(8), 1, 'ขนาดเป็นข้อความและชนิดต่างตัวพิมพ์ยังจับคู่ได้')
+  assert.equal(others.get(9), 1)
+  assert.equal(findDuplicateDocs(null).count, 0)
+  assert.equal(findDuplicateDocs([{ id: 1, mime_type: 'application/pdf', size_bytes: 5 }]).count, 0)
 })
 
 test('documentRecord รับเฉพาะช่องที่รู้จัก และแปลงชนิดให้ตรง', () => {

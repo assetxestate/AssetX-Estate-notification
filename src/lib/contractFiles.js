@@ -164,6 +164,25 @@ export function groupDocuments(documents = []) {
   return groups
 }
 
+// ไฟล์ที่อาจซ้ำกัน (เจ้าของ 15 ธ.ค. 2569: เอกสารถูกอัปโหลดไว้เกินที่จำเป็น) = ชนิดเดียวกันและขนาดเท่ากันทุกไบต์ในสัญญาเดียวกัน
+// เป็นแค่คำใบ้ให้คนเปิดดูแล้วตัดสินเอง ระบบไม่เอาออกเอง · ไม่นับรายการที่ซ่อนไว้ · ขนาด 0 ไม่นับ
+// คืน others: id → จำนวนไฟล์อื่นที่ชนิดและขนาดเท่ากัน · count: จำนวนไฟล์ที่ติดป้าย
+export function findDuplicateDocs(documents = []) {
+  const buckets = new Map()
+  for (const doc of (Array.isArray(documents) ? documents : [])) {
+    if (!doc || doc.hidden_at || !(Number(doc.size_bytes) > 0)) continue
+    const key = `${String(doc.mime_type || '').toLowerCase()}:${Number(doc.size_bytes)}`
+    if (!buckets.has(key)) buckets.set(key, [])
+    buckets.get(key).push(doc)
+  }
+  const others = new Map()
+  for (const items of buckets.values()) {
+    if (items.length < 2) continue
+    for (const doc of items) others.set(doc.id, items.length - 1)
+  }
+  return { others, count: others.size }
+}
+
 // รายการที่หน้าจอใช้: รับเฉพาะช่องที่รู้จักจากแถวในตาราง
 export function documentRecord(row) {
   if (!row || typeof row !== 'object' || !Number.isInteger(Number(row.id))) return null
