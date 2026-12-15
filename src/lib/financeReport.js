@@ -4,7 +4,7 @@
 // กติกา: ตัวเลขทุกตัวมาจาก summary ของ financeSummary.js เท่านั้น ไม่คำนวณใหม่ ไม่ประมาณ · ค่า null (คิดตามงบไม่ได้) แสดง — ห้ามแสดงเป็น 0 ·
 // แสดงเฉพาะส่วนประกอบรายได้ที่ติ๊กนับ สัญญาที่นับ (สัญญาที่ไม่นับบอกแค่ชื่อกับเหตุผล) ยอดค่าใช้จ่ายรายเดือนและผู้รับเงินรายใหญ่ — ไม่มีตารางรายใบ ไม่มีรายการในใบ
 // หน้าต่างพิมพ์ไม่มีตัวแปร CSS ของธีม จึงใช้รหัสสีจริงและสีกลาง (ตามกติกาหน้าพิมพ์ใน CLAUDE.md) · ลิงก์ฟอนต์ไม่บล็อกหน้า
-import { EXPENSE_BASES, INCOME_PARTS, INCOME_TYPE_LABEL, PAYROLL_LABEL, PAYROLL_NOTE, describeFormula, thaiDate, thaiMonth } from './financeSummary.js'
+import { EXPENSE_BASES, INCOME_PARTS, INCOME_TYPE_LABEL, PAYROLL_LABEL, PAYROLL_NOTE, PAYROLL_REASON_BOOKED, describeFormula, thaiDate, thaiMonth } from './financeSummary.js'
 
 // ค่าเดียวกับ BRAND_HEX ใน config.js — ไม่ import config.js เพราะใช้ import.meta.env ทำให้เทสต์บน Node ล้ม (แบบเดียวกับ landDocsPrint.js)
 const BRAND_HEX = Object.freeze({ tealDk: '#0E7490', gold: '#F59E0B', orange: '#F97316', pink: '#EC4899' })
@@ -116,7 +116,8 @@ export function buildManagerReport(summary, { now = new Date(), companyName = CO
     aheadMonths: payrollIncluded ? (pr.aheadMonths || []).slice() : [],
     flowaccountSalaryRemoved: payrollIncluded && pnlMode ? Number(pr.flowaccountSalaryRemoved) || 0 : 0,   // เงินเดือนที่ FlowAccount ลงไว้ซึ่งหักออกจากงบ (15 ธ.ค. 2569)
     months: payrollIncluded
-      ? (pr.rows || []).map((r) => ({ month: r.month, headcount: Number(r.headcount) || 0, gross: Number(r.gross) || 0, net: Number(r.net) || 0, amount: Number(r.amount) || 0, counted: Boolean(r.counted), reason: r.reason || '' }))
+      // คำกำกับเดือน: ผู้จัดการเห็นเฉพาะ "นับล่วงหน้า" — เดือนที่ FlowAccount ลงเงินเดือนไว้ไม่ต้องบอก (เจ้าของสั่ง 15 ธ.ค. 2569: เป็นตัวเลขเดียวกัน) ยอดที่หักออกจากงบอยู่ในหมายเหตุบรรทัดเดียว
+      ? (pr.rows || []).map((r) => ({ month: r.month, headcount: Number(r.headcount) || 0, gross: Number(r.gross) || 0, net: Number(r.net) || 0, amount: Number(r.amount) || 0, counted: Boolean(r.counted), reason: String(r.reason || '').split(' · ').filter((x) => x && x !== PAYROLL_REASON_BOOKED).join(' · ') }))
       : [],
     label: PAYROLL_LABEL,
     note: PAYROLL_NOTE,
@@ -283,15 +284,14 @@ export function renderManagerReportHtml(model, { autoPrint = true, hint = '' } =
   const monthTable = (rows) => `<table><tbody>${rows.map((r) => `<tr><td>${esc(thaiMonth(r.month))}</td>${r.count === null ? '' : `<td class="muted">${r.count} ใบ</td>`}<td class="num">${esc(formatBaht(r.total))}</td></tr>`).join('')}</tbody></table>`
   // ยอดรวมของตารางรายเดือนคือส่วน FlowAccount (ก้อนรายงานรุ่นก่อนไม่มี expenseFlowAccount = ทั้งก้อน) · ค่าจ้างพนักงานมีตารางของตัวเองด้านล่าง
   const flowTotal = m.totals.expenseFlowAccount === undefined ? m.totals.expenses : m.totals.expenseFlowAccount
-  // แถวหักเงินเดือนที่ FlowAccount ลงไว้ออก (หักตามงบ + ติ๊กหักค่าจ้าง · 15 ธ.ค. 2569) และแถวรวม — แสดงแม้ช่วงนี้ไม่มีงบรายเดือนให้ลงตาราง
-  const removalRow = m.payroll && m.payroll.included && m.payroll.flowaccountSalaryRemoved > 0
-    ? `<tr><td class="muted">หักเงินเดือนที่ FlowAccount ลงไว้ออก (ใช้ยอดจากไฟล์เงินเดือนแทน)</td><td class="num muted">${money(-m.payroll.flowaccountSalaryRemoved)}</td></tr>`
-    : ''
-  const totalTable = `<table><tfoot>${removalRow}<tr class="total"><td>รวมค่าใช้จ่าย${m.expenseBasis === 'pnl' ? 'ตามงบ' : ''} FlowAccount${m.pnlEntriesLabel ? ` (${esc(m.pnlEntriesLabel)})` : ''}</td><td class="num">${money(flowTotal)}</td></tr></tfoot></table>`
+  // หักตามงบ + ติ๊กหักค่าจ้าง: ยอดรวมเป็นยอดหลังหักเงินเดือนที่ FlowAccount ลงไว้ออกแล้ว — ไม่มีแถวหักออกในรายงานผู้จัดการ (เจ้าของสั่ง 15 ธ.ค. 2569 "ไม่ต้องใส่ข้อความ เป็นตัวเลขเดียวกัน")
+  // จำนวนที่หักออกบอกครั้งเดียวในหมายเหตุ · แถวรวมยังแสดงแม้ช่วงนี้ไม่มีงบรายเดือนให้ลงตาราง เมื่อมีการหักออก
+  const hasRemoval = Boolean(m.payroll && m.payroll.included && m.payroll.flowaccountSalaryRemoved > 0)
+  const totalTable = `<table><tfoot><tr class="total"><td>รวมค่าใช้จ่าย${m.expenseBasis === 'pnl' ? 'ตามงบ' : ''} FlowAccount${m.pnlEntriesLabel ? ` (${esc(m.pnlEntriesLabel)})` : ''}</td><td class="num">${money(flowTotal)}</td></tr></tfoot></table>`
   const monthsHtml = m.months.length
     ? `<div class="cols" style="grid-template-columns: repeat(${monthChunks.length}, 1fr)">${monthChunks.map(monthTable).join('')}</div>
        ${totalTable}`
-    : `<div class="muted">${m.expenseBasis === 'pnl' ? 'สำเนาไม่มีงบรายเดือนในช่วงนี้' : 'ไม่มีเอกสารค่าใช้จ่ายในช่วงที่เลือก'}</div>${removalRow ? totalTable : ''}`
+    : `<div class="muted">${m.expenseBasis === 'pnl' ? 'สำเนาไม่มีงบรายเดือนในช่วงนี้' : 'ไม่มีเอกสารค่าใช้จ่ายในช่วงที่เลือก'}</div>${hasRemoval ? totalTable : ''}`
   // ค่าจ้างพนักงาน (ไฟล์เงินเดือน นอก FlowAccount): รายเดือน คอลัมน์ละ 6 เดือน เหมือนตาราง FlowAccount · เดือนที่รอวันจ่ายแสดง — ไม่ใช่ 0
   const pay = m.payroll && m.payroll.included ? m.payroll : null
   const payChunks = pay ? chunk(pay.months, Math.max(MONTH_ROWS_PER_COLUMN, Math.ceil(pay.months.length / 4))) : []

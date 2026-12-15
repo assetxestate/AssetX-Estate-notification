@@ -193,7 +193,11 @@ test('รายงานผู้จัดการ: มีส่วนค่า
   assert.equal(mp.payroll.flowaccountSalaryRemoved, 30000)
   assert.ok(mp.notes.some((n) => /หักเงินเดือนที่ FlowAccount ลงไว้ 30,000 บาท \(1 เดือน\) ออกจากงบ/.test(n)))
   const mpHtml = renderManagerReportHtml(mp)
-  assert.ok(mpHtml.includes('หักเงินเดือนที่ FlowAccount ลงไว้ออก') && /[−-]฿30,000/.test(mpHtml) && mpHtml.includes('฿70,000'), 'แถวหักออกและยอดหลังหักในรายงาน')
+  // เจ้าของสั่ง 15 ธ.ค. 2569: รายงานผู้จัดการไม่มีแถว "หักเงินเดือนที่ FlowAccount ลงไว้ออก" และไม่มีคำกำกับเดือนที่ FlowAccount ลงไว้ (เป็นตัวเลขเดียวกัน) — ยอดรวมเป็นยอดหลังหัก และจำนวนที่หักอยู่ในหมายเหตุบรรทัดเดียว
+  assert.ok(!mpHtml.includes('หักเงินเดือนที่ FlowAccount ลงไว้ออก') && !/[−-]฿30,000/.test(mpHtml) && mpHtml.includes('฿70,000'), 'ไม่มีแถวหักออก แต่ยอดหลังหักยังอยู่')
+  assert.ok(!mpHtml.includes('FlowAccount ลงเงินเดือนไว้ด้วย'), 'ไม่มีคำกำกับเดือนที่ FlowAccount ลงไว้ในรายงานผู้จัดการ')
+  assert.ok(mp.payroll.months.every((r) => !r.reason.includes('FlowAccount ลงเงินเดือนไว้ด้วย')) && mp.payroll.months.some((r) => r.reason.includes('นับล่วงหน้าตามไฟล์')), 'ก้อนรายงานเก็บเฉพาะคำกำกับนับล่วงหน้า')
+  assert.ok(mpHtml.includes('หักเงินเดือนที่ FlowAccount ลงไว้ 30,000 บาท (1 เดือน) ออกจากงบ'), 'หมายเหตุยังบอกจำนวนที่หักออกครั้งเดียว')
   assert.equal(validateReportModel(mp).ok, true)
   const paySection = html.slice(html.indexOf('ค่าจ้างพนักงาน · ไฟล์เงินเดือน'), html.indexOf('รวมค่าจ้างพนักงาน ('))
   assert.ok(paySection.includes('28,500') && paySection.includes('47,500'), 'รายเดือนในรายงานผู้จัดการ = จ่ายสุทธิ')

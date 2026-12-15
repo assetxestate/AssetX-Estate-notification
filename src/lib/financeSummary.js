@@ -81,6 +81,9 @@ export const DEFAULT_PREFS = Object.freeze({
 export const PAYROLL_LABEL = 'ค่าจ้างพนักงาน (ไฟล์เงินเดือน นอก FlowAccount)'
 // สั้นตามที่เจ้าของขอ 15 ธ.ค. 2569 ("เอาเฉพาะใจความสำคัญพอ") — เหตุผลเต็มอยู่ใน docs/finance-summary.md
 export const PAYROLL_NOTE = 'หักยอดจ่ายสุทธิตามไฟล์เงินเดือน · ประกันสังคมและ ภ.ง.ด.1 ที่หักไว้อยู่ใน FlowAccount แล้ว ไม่นับซ้ำ · นับทุกเดือนในไฟล์'
+// คำกำกับรายเดือนของค่าจ้าง (rows[].reason คั่นด้วย " · ") — หน้า /finance แสดงทั้งสอง · รายงานผู้จัดการแสดงเฉพาะ AHEAD (เจ้าของสั่ง 15 ธ.ค. 2569)
+export const PAYROLL_REASON_AHEAD = 'นับล่วงหน้าตามไฟล์ (ยังไม่ถึงวันจ่าย)'
+export const PAYROLL_REASON_BOOKED = 'FlowAccount ลงเงินเดือนไว้ด้วย หักออกจากงบแล้ว'
 
 const TITLE_RE = /^(นางสาว|นาง|นาย|น\.ส\.|คุณ|ดร\.|ด\.ช\.|ด\.ญ\.|ว่าที่\s*ร\.?ต\.?|พ\.ต\.ท\.|ร\.ต\.อ\.)\s*/u
 
@@ -380,8 +383,8 @@ export function payrollForPeriod(payroll, period = null, { basis = 'docs', today
       const paidByToday = isoDay(m.pay_date) !== '' && isoDay(m.pay_date) <= today
       const amount = net
       const reason = [
-        !paidByToday ? 'นับล่วงหน้าตามไฟล์ (ยังไม่ถึงวันจ่าย)' : '',
-        basis === 'pnl' && booked ? 'FlowAccount ลงเงินเดือนไว้ด้วย หักออกจากงบแล้ว' : '',
+        !paidByToday ? PAYROLL_REASON_AHEAD : '',
+        basis === 'pnl' && booked ? PAYROLL_REASON_BOOKED : '',
       ].filter(Boolean).join(' · ')
       return {
         month: m.month,
