@@ -181,7 +181,7 @@ const chunk = (arr, size) => {
 }
 
 const CSS = `
-  @page { size: A4 portrait; margin: 12mm 14mm; }
+  @page { size: A4 portrait; margin: 0; }   /* ขอบ 0 = เบราว์เซอร์ไม่พิมพ์วันที่ ชื่อหน้า about:blank และเลขหน้าในขอบกระดาษ (เจ้าของสั่ง 15 ธ.ค. 2569) · ขอบจริงมาจาก .sheet ด้านล่าง */
   * { box-sizing: border-box; }
   html, body { margin: 0; padding: 0; background: #fff; }
   body { font-family: 'Sarabun', 'Leelawadee UI', Tahoma, sans-serif; color: #111; font-size: 11pt; line-height: 1.5; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
@@ -189,6 +189,11 @@ const CSS = `
   .toolbar button { padding: 6px 14px; border-radius: 6px; border: 1px solid ${BRAND_HEX.tealDk}; background: ${BRAND_HEX.tealDk}; color: #fff; font: inherit; font-weight: 700; cursor: pointer; }
   .toolbar .hint { color: #666; }
   .page { max-width: 186mm; margin: 0 auto; padding: 10mm 0 16mm; }
+  /* ตารางห่อทั้งหน้า: thead/tfoot ของตารางซ้ำบนทุกหน้าพิมพ์ จึงใช้เป็นขอบบน/ล่างของทุกหน้าแทน @page margin (หน้า 2 ขึ้นไปก็มีขอบ) · บนจอสูง 0 */
+  .sheet { width: 100%; border-collapse: collapse; }
+  .sheet > thead > tr, .sheet > tbody > tr, .sheet > tfoot > tr { break-inside: auto; }
+  .sheet > thead > tr > td, .sheet > tbody > tr > td, .sheet > tfoot > tr > td { border: 0; padding: 0; vertical-align: top; }
+  .sheet .edge { height: 0; }
   .head { display: flex; justify-content: space-between; align-items: flex-end; gap: 16px; border-bottom: 3px solid ${BRAND_HEX.tealDk}; padding-bottom: 8px; margin-bottom: 12px; }
   .head .company { font-size: 10pt; color: #555; }
   .head h1 { font-size: 18pt; margin: 2px 0 0; line-height: 1.25; }
@@ -223,7 +228,7 @@ const CSS = `
   .notes li { font-size: 9.5pt; color: #333; margin: 3px 0; }
   .warn { border: 1px solid ${BRAND_HEX.gold}; background: #fff8e6; border-radius: 6px; padding: 6px 10px; font-size: 9.5pt; margin-bottom: 10px; }
   .foot { margin-top: 14px; padding-top: 6px; border-top: 1px solid #d9dee5; font-size: 8.5pt; color: #777; display: flex; justify-content: space-between; }
-  @media print { .no-print { display: none !important; } .page { max-width: none; padding: 0; } }
+  @media print { .no-print { display: none !important; } .page { max-width: none; padding: 0 14mm; } .sheet .edge { height: 12mm; } }
 `
 
 // autoPrint = true สำหรับหน้าต่างพิมพ์ของเจ้าของ · false สำหรับหน้าลิงก์ชั่วคราวของผู้จัดการ (แสดงใน iframe ให้กดพิมพ์เอง) · hint = ข้อความบนแถบเครื่องมือ
@@ -321,6 +326,7 @@ export function renderManagerReportHtml(model, { autoPrint = true, hint = '' } =
   <button type="button" onclick="window.print()">พิมพ์ / บันทึกเป็น PDF</button>
   <span class="hint">${esc(hint || 'หน้าสรุปสั้นสำหรับผู้จัดการ · กระดาษ A4 แนวตั้ง · ตัวเลขตามตัวเลือกที่ตั้งไว้ในหน้า รายได้สุทธิ ตอนกดพิมพ์')}</span>
 </div>
+<table class="sheet"><thead><tr><td class="edge"></td></tr></thead><tbody><tr><td>
 <div class="page">
   <div class="head">
     <div>
@@ -328,7 +334,6 @@ export function renderManagerReportHtml(model, { autoPrint = true, hint = '' } =
       <h1>${esc(m.title)}</h1>
       <div class="period">ช่วงเวลา: ${esc(m.periodLabel)}</div>
     </div>
-    <div class="meta">จัดทำ ${esc(m.generatedAt)}<br>${m.snapshotAt ? `ข้อมูล FlowAccount ณ ${esc(m.snapshotAt)}` : 'ยังไม่มีสำเนา FlowAccount'}</div>
   </div>
   ${m.hasSnapshot ? '' : '<div class="warn">ยังไม่มีสำเนาข้อมูล FlowAccount — ตัวเลขค่าบริการและค่าใช้จ่ายในหน้านี้เป็นศูนย์ ไม่ควรส่งผู้จัดการจนกว่าจะซิงก์</div>'}
   <div class="kpis">
@@ -358,6 +363,7 @@ export function renderManagerReportHtml(model, { autoPrint = true, hint = '' } =
 
   <div class="foot"><span>${esc(m.companyName)} · ${esc(m.title)} · ${esc(m.periodLabel)}</span><span>จัดทำจากระบบ AssetX ${esc(m.generatedAt)}</span></div>
 </div>
+</td></tr></tbody><tfoot><tr><td class="edge"></td></tr></tfoot></table>
 ${autoPrint ? `<script>
 // สั่งพิมพ์เองครั้งเดียวเมื่อหน้าพร้อม: รอฟอนต์ไม่เกิน 1.5 วินาทีหลัง load · ถ้า load ไม่มา (เช่น ลิงก์ฟอนต์ค้าง) พิมพ์เองที่ 3 วินาที — หน้าต้องไม่ค้างเพราะเน็ต
 (function () {

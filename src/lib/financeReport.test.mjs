@@ -103,6 +103,11 @@ test('HTML: มีตัวเลขหลัก ชื่อสัญญาท�
   assert.ok(html.includes('window.print()'))
   assert.ok(html.includes('class="toolbar no-print"'))
   assert.ok(html.includes('&display=swap" rel="stylesheet" media="print" onload="this.media=\'all\'"'), 'ลิงก์ฟอนต์ต้องไม่บล็อกหน้า')
+  // เจ้าของสั่ง 15 ธ.ค. 2569 ให้เอาเวลาจัดทำ/วันสำเนาออกจากหัวรายงาน และไม่ให้เบราว์เซอร์พิมพ์วันที่ about:blank เลขหน้าในขอบ (= @page margin 0 + ขอบจากตารางห่อหน้า)
+  assert.ok(!html.includes('ข้อมูล FlowAccount ณ') && !html.includes('class="meta"'), 'หัวรายงานไม่มีบรรทัดจัดทำ/ข้อมูล FlowAccount ณ')
+  assert.ok(/@page\s*\{[^}]*margin:\s*0/.test(html), 'ขอบกระดาษ 0 กันเบราว์เซอร์พิมพ์หัว/ท้ายกระดาษ')
+  assert.ok(html.includes('<table class="sheet"><thead><tr><td class="edge"></td></tr></thead>') && html.includes('<tfoot><tr><td class="edge"></td></tr></tfoot></table>'), 'ตารางห่อหน้าให้ทุกหน้าพิมพ์มีขอบบน/ล่าง')
+  assert.ok(html.includes('จัดทำจากระบบ AssetX 12 ธ.ค. 69 14:05'), 'เวลาจัดทำยังอยู่ท้ายรายงาน')
 })
 
 test('ติ๊กดอกเบี้ยรายงวด: ส่วนนั้นเข้ารายงานพร้อมคอลัมน์ และยอดเพิ่มตาม summary', () => {
