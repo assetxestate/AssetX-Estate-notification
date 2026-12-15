@@ -361,7 +361,7 @@ export function renderManagerReportHtml(model, { autoPrint = true, hint = '' } =
   <h2>หมายเหตุ</h2>
   <ul class="notes">${m.notes.map((n) => `<li>${esc(n)}</li>`).join('')}</ul>
 
-  <div class="foot"><span>${esc(m.companyName)} · ${esc(m.title)} · ${esc(m.periodLabel)}</span><span>จัดทำจากระบบ AssetX ${esc(m.generatedAt)}</span></div>
+  <div class="foot"><span>${esc(m.companyName)} · ${esc(m.title)} · ${esc(m.periodLabel)}</span></div>
 </div>
 </td></tr></tbody><tfoot><tr><td class="edge"></td></tr></tfoot></table>
 ${autoPrint ? `<script>
