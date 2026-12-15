@@ -76,7 +76,11 @@ test('validatePayroll: ไฟล์ดีผ่าน · ไม่ใช่ payr
 test('payrollForPeriod: กรองตามเดือน · เดือนที่ยังไม่ถึงวันจ่ายไม่นับ · หักตามงบไม่นับเดือนที่ FlowAccount ลงแล้ว', () => {
   const all = payrollForPeriod(payroll, null, { today })
   assert.deepEqual(all.rows.map((r) => r.month), ['2025-12', '2026-01', '2026-02', '2026-03', '2026-12'])
-  assert.equal(all.total, 30000 + 30000 + 30000 + 50000)   // แบบเอกสาร: ทุกเดือนที่จ่ายแล้วหักเต็ม · ธ.ค. 69 รอวันจ่าย
+  assert.equal(all.total, 28500 + 28500 + 28500 + 47500)   // แบบเอกสาร: ทุกเดือนที่จ่ายแล้วหักจ่ายสุทธิ (ไม่ใช่รวมรายได้) · ธ.ค. 69 รอวันจ่าย
+  assert.equal(all.rows[2].amount, all.rows[2].net, 'ยอดที่หัก = จ่ายสุทธิ')
+  assert.ok(all.rows[2].amount < all.rows[2].gross, 'ปกส. พนักงาน/ภ.ง.ด.1 ที่หักไว้ไม่ถูกนับ (อยู่ในใบนำส่งของ FlowAccount)')
+  assert.equal(all.rows[2].withheld, 1500)
+  assert.equal(all.rows[3].withheld, 2500)
   assert.equal(all.countedMonths, 4)
   assert.deepEqual(all.pendingMonths, ['2026-12'])
   assert.equal(all.rows[4].counted, false)
@@ -84,16 +88,20 @@ test('payrollForPeriod: กรองตามเดือน · เดือน�
   assert.equal(all.rows[4].reason, 'รอวันจ่าย')
 
   const pnl = payrollForPeriod(payroll, null, { basis: 'pnl', today })
-  assert.equal(pnl.total, 30000 + 50000)   // ธ.ค. 68 และ ม.ค. 69 อยู่ในงบแล้ว
+  assert.equal(pnl.total, 28500 + 47500)   // ธ.ค. 68 และ ม.ค. 69 อยู่ในงบแล้ว
   assert.equal(pnl.rows[0].amount, 0)
   assert.equal(pnl.rows[0].reason, 'อยู่ในงบ FlowAccount แล้ว')
   assert.equal(pnl.rows[0].counted, true)
+  // FlowAccount ลงไว้บางส่วน: หักเฉพาะจ่ายสุทธิส่วนที่เกิน
+  const partialPnl = payrollForPeriod({ ...payroll, months: [month('2026-02', { booked_in_flowaccount: true, flowaccount_salary: 20000 })] }, null, { basis: 'pnl', today })
+  assert.equal(partialPnl.rows[0].amount, 8500)
+  assert.equal(partialPnl.rows[0].reason, 'อยู่ในงบ FlowAccount บางส่วน')
 
   const year = payrollForPeriod(payroll, resolvePeriod({ preset: 'year', year: 2026 }), { today })
   assert.deepEqual(year.rows.map((r) => r.month), ['2026-01', '2026-02', '2026-03', '2026-12'])
   const custom = payrollForPeriod(payroll, resolvePeriod({ preset: 'custom', from: '2026-02', to: '2026-02' }), { today })
   assert.deepEqual(custom.rows.map((r) => r.month), ['2026-02'])
-  assert.equal(custom.total, 30000)
+  assert.equal(custom.total, 28500)
 
   // วันจ่ายวันนี้พอดี = จ่ายแล้ว
   assert.equal(payrollForPeriod(payroll, null, { today: '2026-12-30' }).countedMonths, 5)
@@ -106,9 +114,9 @@ test('buildFinanceSummary: ค่าใช้จ่าย = FlowAccount + ค่
   assert.equal(s.hasPayroll, true)
   assert.equal(s.includePayroll, true)
   assert.equal(s.totals.expenseFlowAccount, 60000)
-  assert.equal(s.totals.payroll, 140000)
-  assert.equal(s.totals.expenses, 200000)
-  assert.equal(s.totals.net, 300000 - 200000)
+  assert.equal(s.totals.payroll, 133000)
+  assert.equal(s.totals.expenses, 193000)
+  assert.equal(s.totals.net, 300000 - 193000)
   assert.equal(s.counts.payrollMonths, 4)
   assert.deepEqual(s.payroll.pendingMonths, ['2026-12'])
   assert.deepEqual(s.payroll.warnings, payroll.warnings)
@@ -118,7 +126,7 @@ test('buildFinanceSummary: ค่าใช้จ่าย = FlowAccount + ค่
   assert.equal(off.totals.payroll, 0)
   assert.equal(off.totals.expenses, 60000)
   assert.equal(off.counts.payrollMonths, 0)
-  assert.equal(off.payroll.total, 140000, 'ยอดในการ์ดยังแสดงให้เห็นแม้ไม่ติ๊ก')
+  assert.equal(off.payroll.total, 133000, 'ยอดในการ์ดยังแสดงให้เห็นแม้ไม่ติ๊ก')
   assert.doesNotMatch(describeFormula(off), /ค่าจ้าง/)
 
   const none = buildFinanceSummary({ ...input, payroll: null }, DEFAULT_PREFS)
@@ -131,8 +139,8 @@ test('buildFinanceSummary: ค่าใช้จ่าย = FlowAccount + ค่
   // หักตามงบปีเต็ม: งบ 100,000 + ค่าจ้างเฉพาะเดือนที่ไม่อยู่ในงบ (ก.พ. + มี.ค. 69 · ม.ค. 69 ลงแล้ว) · ธ.ค. 68 นอกช่วง
   const pnl = buildFinanceSummary(input, { ...DEFAULT_PREFS, expenseBasis: 'pnl', preset: 'year', year: 2026 })
   assert.equal(pnl.totals.expenseFlowAccount, 100000)
-  assert.equal(pnl.totals.payroll, 80000)
-  assert.equal(pnl.totals.expenses, 180000)
+  assert.equal(pnl.totals.payroll, 76000)
+  assert.equal(pnl.totals.expenses, 176000)
   // งบไม่ครบ = null ทั้งก้อน แม้มีค่าจ้าง (ห้ามกลายเป็นตัวเลขค่าจ้างอย่างเดียว)
   const partial = buildFinanceSummary(input, { ...DEFAULT_PREFS, expenseBasis: 'pnl', preset: 'custom', from: '2026-02', to: '2026-03' })
   assert.equal(partial.totals.expenseFlowAccount, null)
@@ -144,15 +152,15 @@ test('รายงานผู้จัดการ: มีส่วนค่า
   const now = new Date(2026, 11, 14, 19, 30)
   const m = buildManagerReport(buildFinanceSummary(input, DEFAULT_PREFS), { now })
   assert.equal(m.payroll.included, true)
-  assert.equal(m.payroll.total, 140000)
+  assert.equal(m.payroll.total, 133000)
   assert.equal(m.payroll.countedMonths, 4)
-  assert.deepEqual(m.payroll.months.map((r) => [r.month, r.amount, r.counted]), [['2025-12', 30000, true], ['2026-01', 30000, true], ['2026-02', 30000, true], ['2026-03', 50000, true], ['2026-12', 0, false]])
+  assert.deepEqual(m.payroll.months.map((r) => [r.month, r.amount, r.counted]), [['2025-12', 28500, true], ['2026-01', 28500, true], ['2026-02', 28500, true], ['2026-03', 47500, true], ['2026-12', 0, false]])
   assert.equal(m.payroll.label, PAYROLL_LABEL)
   assert.equal(m.totals.expenseFlowAccount, 60000)
-  assert.equal(m.totals.payroll, 140000)
-  assert.equal(m.totals.expenses, 200000)
+  assert.equal(m.totals.payroll, 133000)
+  assert.equal(m.totals.expenses, 193000)
   assert.equal(m.counts.payrollMonths, 4)
-  assert.ok(m.notes.some((n) => /ค่าจ้างพนักงาน 140,000 บาท \(4 เดือน\)/.test(n)))
+  assert.ok(m.notes.some((n) => /ค่าจ้างพนักงาน 133,000 บาท \(4 เดือน\)/.test(n)))
   assert.ok(m.notes.some((n) => /ยังไม่ถึงวันจ่าย ธ\.ค\. 69/.test(n)))
   assert.match(m.formula, /− ค่าจ้างพนักงานตามไฟล์เงินเดือน$/)
   assert.equal(validateReportModel(m).ok, true)
@@ -160,12 +168,14 @@ test('รายงานผู้จัดการ: มีส่วนค่า
   const html = renderManagerReportHtml(m)
   assert.ok(html.includes('ค่าจ้างพนักงาน · ไฟล์เงินเดือน (นอก FlowAccount)'))
   assert.ok(html.includes('รวมค่าจ้างพนักงาน (4 เดือน)'))
-  assert.ok(html.includes('฿140,000'))
-  assert.ok(html.includes('FlowAccount 60,000 + ค่าจ้างพนักงาน 140,000'))
+  assert.ok(html.includes('฿133,000'))
+  assert.ok(html.includes('FlowAccount 60,000 + ค่าจ้างพนักงาน 133,000'))
   assert.ok(html.includes('รวมค่าใช้จ่าย FlowAccount'))
-  assert.ok(html.includes('฿200,000'))
+  assert.ok(html.includes('฿193,000'))
   assert.ok(html.includes('รอวันจ่าย'))
-  assert.ok(!html.includes('28,500'), 'ยอดจ่ายสุทธิรายเดือนไม่อยู่ในรายงานผู้จัดการ (มีแต่ยอดที่หัก)')
+  const paySection = html.slice(html.indexOf('ค่าจ้างพนักงาน · ไฟล์เงินเดือน'), html.indexOf('รวมค่าจ้างพนักงาน ('))
+  assert.ok(paySection.includes('28,500') && paySection.includes('47,500'), 'รายเดือนในรายงานผู้จัดการ = จ่ายสุทธิ')
+  assert.ok(!paySection.includes('50,000') && !/\b1,500\b/.test(paySection), 'รวมรายได้และส่วนที่หักไว้ไม่อยู่ในรายงานผู้จัดการ')
 
   // ไม่ติ๊ก: ไม่มีตารางค่าจ้าง แต่หมายเหตุบอกว่ายังไม่รวม
   const off = buildManagerReport(buildFinanceSummary(input, { ...DEFAULT_PREFS, includePayroll: false }), { now })

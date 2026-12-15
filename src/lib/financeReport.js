@@ -115,7 +115,7 @@ export function buildManagerReport(summary, { now = new Date(), companyName = CO
     countedMonths: payrollIncluded ? Number(pr.countedMonths) || 0 : 0,
     pendingMonths: payrollIncluded ? (pr.pendingMonths || []).slice() : [],
     months: payrollIncluded
-      ? (pr.rows || []).map((r) => ({ month: r.month, headcount: Number(r.headcount) || 0, gross: Number(r.gross) || 0, amount: Number(r.amount) || 0, counted: Boolean(r.counted), reason: r.reason || '' }))
+      ? (pr.rows || []).map((r) => ({ month: r.month, headcount: Number(r.headcount) || 0, gross: Number(r.gross) || 0, net: Number(r.net) || 0, amount: Number(r.amount) || 0, counted: Boolean(r.counted), reason: r.reason || '' }))
       : [],
     label: PAYROLL_LABEL,
     note: PAYROLL_NOTE,

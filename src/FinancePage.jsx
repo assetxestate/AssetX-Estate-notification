@@ -743,7 +743,7 @@ export default function FinancePage({ onBack }) {
             )}
           </div>
 
-          {/* ค่าจ้างพนักงาน — ไฟล์เงินเดือนของเจ้าของ (นอก FlowAccount · 14 ธ.ค. 2569) ยอดรวมรายเดือน ไม่มีข้อมูลรายคน */}
+          {/* ค่าจ้างพนักงาน — ไฟล์เงินเดือนของเจ้าของ (นอก FlowAccount · 14 ธ.ค. 2569) ยอดรวมรายเดือน ไม่มีข้อมูลรายคน · หักด้วยจ่ายสุทธิ ส่วนที่หักไว้นำส่งอยู่ใน FlowAccount แล้ว (เจ้าของ 15 ธ.ค. 2569) */}
           <div style={{ ...card, marginBottom: 12, borderColor: summary.includePayroll && summary.hasPayroll ? BRAND.orange : BRAND.border }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
               <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: summary.hasPayroll ? 'pointer' : 'default' }}>
@@ -783,8 +783,7 @@ export default function FinancePage({ onBack }) {
                       <th style={thStyle}>วันจ่าย</th>
                       <th style={{ ...thStyle, textAlign: 'right' }}>พนักงาน</th>
                       <th style={{ ...thStyle, textAlign: 'right' }}>รวมรายได้</th>
-                      <th style={{ ...thStyle, textAlign: 'right' }}>ปกส. พนักงาน</th>
-                      <th style={{ ...thStyle, textAlign: 'right' }}>ภ.ง.ด.1</th>
+                      <th style={{ ...thStyle, textAlign: 'right' }} title="ประกันสังคมส่วนพนักงาน + ภ.ง.ด.1 + หักอื่น ที่หักจากเงินเดือน — ใบนำส่งอยู่ใน FlowAccount แล้ว ไม่นับที่นี่">หักไว้นำส่ง (อยู่ใน FlowAccount)</th>
                       <th style={{ ...thStyle, textAlign: 'right' }}>จ่ายสุทธิ</th>
                       <th style={{ ...thStyle, textAlign: 'right' }}>ที่หัก</th>
                       <th style={thStyle}>หมายเหตุ</th>
@@ -797,18 +796,17 @@ export default function FinancePage({ onBack }) {
                         <td style={{ ...tdStyle, padding: '6px 10px', fontSize: 12 }}>{thaiDate(r.payDate)}</td>
                         <td style={{ ...numStyle, padding: '6px 10px', fontSize: 12 }}>{r.headcount}</td>
                         <td style={{ ...numStyle, padding: '6px 10px', fontSize: 12 }}>{baht(r.gross)}</td>
-                        <td style={{ ...numStyle, padding: '6px 10px', fontSize: 12 }}>{baht(r.ssoEmployee)}</td>
-                        <td style={{ ...numStyle, padding: '6px 10px', fontSize: 12 }}>{baht(r.pnd1)}</td>
+                        <td style={{ ...numStyle, padding: '6px 10px', fontSize: 12, color: BRAND.textMut }}>{baht(r.withheld)}</td>
                         <td style={{ ...numStyle, padding: '6px 10px', fontSize: 12 }}>{baht(r.net)}</td>
                         <td style={{ ...numStyle, padding: '6px 10px', fontSize: 12, fontWeight: 800, color: r.counted && r.amount > 0 ? BRAND.orange : BRAND.textMut }}>{r.counted ? baht(r.amount) : '—'}</td>
                         <td style={{ ...tdStyle, padding: '6px 10px', fontSize: 11, color: BRAND.textSec }}>{r.reason}</td>
                       </tr>
                     ))}
-                    {summary.payroll.rows.length === 0 && <tr><td colSpan={9} style={{ ...tdStyle, color: BRAND.textMut, fontSize: 12 }}>ไม่มีเดือนเงินเดือนในช่วงที่เลือก</td></tr>}
+                    {summary.payroll.rows.length === 0 && <tr><td colSpan={8} style={{ ...tdStyle, color: BRAND.textMut, fontSize: 12 }}>ไม่มีเดือนเงินเดือนในช่วงที่เลือก</td></tr>}
                   </tbody>
                   <tfoot>
                     <tr>
-                      <td colSpan={7} style={{ ...tdStyle, padding: '8px 10px', fontWeight: 800, fontSize: 12 }}>รวมค่าจ้างที่หัก ({summary.payroll.countedMonths} เดือน{summary.payroll.pendingMonths.length ? ` · รอวันจ่าย ${summary.payroll.pendingMonths.length} เดือน` : ''})</td>
+                      <td colSpan={6} style={{ ...tdStyle, padding: '8px 10px', fontWeight: 800, fontSize: 12 }}>รวมค่าจ้างที่หัก ({summary.payroll.countedMonths} เดือน{summary.payroll.pendingMonths.length ? ` · รอวันจ่าย ${summary.payroll.pendingMonths.length} เดือน` : ''})</td>
                       <td style={{ ...numStyle, padding: '8px 10px', fontWeight: 800, fontSize: 12, color: BRAND.orange }}>{baht(summary.payroll.total)}</td>
                       <td style={tdStyle} />
                     </tr>

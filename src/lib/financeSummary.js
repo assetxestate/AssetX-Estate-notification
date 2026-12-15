@@ -13,7 +13,8 @@
 //
 // ค่าจ้างพนักงาน (เจ้าของแจ้ง 14 ธ.ค. 2569 ว่าไม่ได้ลงใน FlowAccount แต่ทำไฟล์แยกไว้): ไฟล์ "รายงานจ่ายเงินเดือน" รายเดือนของเจ้าของ
 // ถูกอ่านเป็นยอดรวมรายเดือน (scripts/finance-payroll-import.py → bucket เดียวกัน โฟลเดอร์ payroll/) แล้วหักเพิ่มจากค่าใช้จ่าย FlowAccount
-// ยอดที่หัก = "รวมรายได้" (gross) ของเดือน เหมือนที่ระบบเงินเดือนของ FlowAccount เคยลงไว้ ก.ย. 2568 – ม.ค. 2569 · นับเฉพาะเดือนที่วันจ่ายผ่านแล้ว
+// ยอดที่หัก = "จ่ายสุทธิ" (net · เงินที่จ่ายให้พนักงานจริง) ของเดือน — เจ้าของสั่ง 15 ธ.ค. 2569: ประกันสังคมส่วนพนักงานและ ภ.ง.ด.1 ที่หักไว้ไม่เอามาคิด
+// เพราะใบนำส่งอยู่ใน FlowAccount ทุกเดือนแล้ว (53012.01 = ส่วนพนักงาน + ส่วนนายจ้าง · ภ.ง.ด.1 ใน 53739) หักจาก gross จะนับส่วนที่หักไว้ซ้ำ · นับเฉพาะเดือนที่วันจ่ายผ่านแล้ว
 // · เมื่อหักตามงบ เดือนที่ FlowAccount ลงเงินเดือนไว้แล้ว (booked_in_flowaccount) ไม่นับซ้ำ · ประกันสังคมส่วนนายจ้างอยู่ใน FlowAccount แล้ว ไม่อยู่ในไฟล์นี้
 //
 // กติกา: ไม่แต่งตัวเลข ทุกยอดมาจากเอกสาร/สลิปจริง · ใบเสร็จที่ยกเลิก (void) ไม่นับ · สัญญาที่ไม่นับยังแสดงพร้อมเหตุผล
@@ -76,7 +77,7 @@ export const DEFAULT_PREFS = Object.freeze({
 
 // ไฟล์เงินเดือน (ยอดรวมรายเดือนจาก scripts/finance-payroll-import.py) — คำอธิบายที่หน้าเว็บและรายงานใช้ร่วมกัน
 export const PAYROLL_LABEL = 'ค่าจ้างพนักงาน (ไฟล์เงินเดือน นอก FlowAccount)'
-export const PAYROLL_NOTE = 'ยอดรวมรายได้ (เงินเดือน + OT + เงินได้อื่น) ต่อเดือนจากรายงานจ่ายเงินเดือนของบริษัท · นับเฉพาะเดือนที่วันจ่ายผ่านแล้ว · ประกันสังคมส่วนนายจ้างอยู่ใน FlowAccount แล้ว ไม่นับซ้ำที่นี่'
+export const PAYROLL_NOTE = 'ยอดจ่ายสุทธิ (เงินที่จ่ายให้พนักงานจริง) ต่อเดือนจากรายงานจ่ายเงินเดือนของบริษัท · ประกันสังคมส่วนพนักงานและ ภ.ง.ด.1 ที่หักไว้ไม่นับที่นี่ เพราะใบนำส่งอยู่ใน FlowAccount ทุกเดือนแล้ว (ประกันสังคมส่วนนายจ้างก็อยู่ใน FlowAccount) · นับเฉพาะเดือนที่วันจ่ายผ่านแล้ว'
 
 const TITLE_RE = /^(นางสาว|นาง|นาย|น\.ส\.|คุณ|ดร\.|ด\.ช\.|ด\.ญ\.|ว่าที่\s*ร\.?ต\.?|พ\.ต\.ท\.|ร\.ต\.อ\.)\s*/u
 
@@ -357,7 +358,8 @@ function localToday() {
 
 // ค่าจ้างพนักงานในช่วงที่เลือก จากไฟล์เงินเดือน (ผ่าน validatePayroll แล้ว)
 // - เดือนของงวดเงินเดือน (month) ต้องอยู่ในช่วง · นับ (counted) เฉพาะเดือนที่วันจ่าย ≤ วันนี้ เดือนที่ยังไม่ถึงวันจ่ายแสดงเป็น "รอวันจ่าย" ยอด 0
-// - basis 'pnl': เดือนที่ FlowAccount ลงเงินเดือนไว้แล้ว หักเฉพาะส่วนที่เกิน (gross − flowaccount_salary) กันนับซ้ำกับงบ · basis 'docs': หักเต็ม gross
+// - ยอดที่หัก = จ่ายสุทธิ (net) ไม่ใช่รวมรายได้ (เจ้าของ 15 ธ.ค. 2569) · withheld = gross − net (ปกส. พนักงาน + ภ.ง.ด.1 + หักอื่น) แสดงไว้ให้รู้ว่าทำไมไม่เท่ากัน
+// - basis 'pnl': เดือนที่ FlowAccount ลงเงินเดือนไว้แล้ว หักเฉพาะส่วนที่เกิน (net − flowaccount_salary) กันนับซ้ำกับงบ · basis 'docs': หักเต็ม net
 // - ไม่มีไฟล์ = rows ว่าง total 0 (ค่าใช้จ่าย FlowAccount ยังคิดได้ตามเดิม) — หน้าเว็บบอกว่ายังไม่มีไฟล์เงินเดือน
 export function payrollForPeriod(payroll, period = null, { basis = 'docs', today = localToday() } = {}) {
   const months = Array.isArray(payroll?.months) ? payroll.months : []
@@ -369,10 +371,11 @@ export function payrollForPeriod(payroll, period = null, { basis = 'docs', today
     .sort((a, b) => String(a.month).localeCompare(String(b.month)))
     .map((m) => {
       const gross = round2(Number(m.gross) || 0)
+      const net = round2(Number(m.net) || 0)
       const booked = Boolean(m.booked_in_flowaccount)
       const flowaccountSalary = booked ? round2(Number(m.flowaccount_salary) || 0) : 0
       const paid = isoDay(m.pay_date) !== '' && isoDay(m.pay_date) <= today
-      const base = basis === 'pnl' ? round2(Math.max(0, gross - flowaccountSalary)) : gross
+      const base = basis === 'pnl' ? round2(Math.max(0, net - flowaccountSalary)) : net
       const amount = paid ? base : 0
       const reason = !paid ? 'รอวันจ่าย' : basis === 'pnl' && booked ? (base > 0 ? 'อยู่ในงบ FlowAccount บางส่วน' : 'อยู่ในงบ FlowAccount แล้ว') : ''
       return {
@@ -382,7 +385,8 @@ export function payrollForPeriod(payroll, period = null, { basis = 'docs', today
         gross,
         ssoEmployee: round2(Number(m.sso_employee) || 0),
         pnd1: round2(Number(m.pnd1) || 0),
-        net: round2(Number(m.net) || 0),
+        withheld: round2(gross - net),
+        net,
         bookedInFlowAccount: booked,
         flowaccountSalary,
         counted: paid,
