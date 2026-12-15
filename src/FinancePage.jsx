@@ -346,6 +346,14 @@ export default function FinancePage({ onBack }) {
   const pnlMode = summary?.expenseBasis === 'pnl'
   const expenseUsed = summary ? summary.totals.expenses : 0
   const net = summary ? summary.totals.net : 0
+  // เงินเดือนที่ FlowAccount ลงไว้ซึ่งถูกหักออกจากงบ (หักตามงบ + ติ๊กค่าจ้าง) ยุบเข้าแถวเดือนของตารางตามงบรายเดือน — เจ้าของเลือก 15 ธ.ค. 2569 แทนแถว "หักเงินเดือนที่ FlowAccount ลงไว้ออก"
+  // เดือนที่ถูกหักแต่ไม่มีงบรายเดือนในตาราง (ยุบไม่ได้) ยังต้องมีแถวหักออกต่างหาก ไม่งั้นผลบวกของตารางไม่เท่าแถวรวม
+  const removedByMonth = new Map()
+  if (summary && pnlMode && summary.payroll?.flowaccountSalaryRemoved > 0) {
+    for (const r of summary.payroll.rows || []) if (r.bookedInFlowAccount && r.flowaccountSalary > 0) removedByMonth.set(r.month, r.flowaccountSalary)
+  }
+  const foldedRemoval = (summary?.pnlMonthly || []).reduce((s, p) => s + (removedByMonth.get(p.period) || 0), 0)
+  const unfoldedRemoval = summary ? Math.round(((summary.payroll?.flowaccountSalaryRemoved || 0) - foldedRemoval) * 100) / 100 : 0
   const basisInfo = EXPENSE_BASES.find((b) => b.key === (summary?.expenseBasis || 'docs')) || EXPENSE_BASES[0]
   const pnlEntriesLabel = (() => {
     const b = summary?.pnlBasis
@@ -599,19 +607,25 @@ export default function FinancePage({ onBack }) {
                     <div style={{ fontSize: 11, fontWeight: 700, color: BRAND.textSec, marginBottom: 6 }}>ค่าใช้จ่ายตามงบ รายเดือน</div>
                     <table style={{ width: '100%', borderCollapse: 'collapse' }}>
                       <tbody>
-                        {summary.pnlMonthly.map((p) => (
-                          <tr key={p.period}>
-                            <td style={{ ...tdStyle, padding: '5px 8px', fontSize: 12 }}>{thaiMonth(p.period)}</td>
-                            <td style={{ ...numStyle, padding: '5px 8px', fontSize: 12 }}>{baht(p.totalExpenses)}</td>
-                          </tr>
-                        ))}
+                        {summary.pnlMonthly.map((p) => {
+                          const removed = removedByMonth.get(p.period) || 0
+                          return (
+                            <tr key={p.period}>
+                              <td style={{ ...tdStyle, padding: '5px 8px', fontSize: 12 }}>
+                                {thaiMonth(p.period)}
+                                {removed > 0 && <div style={{ fontSize: 11, color: BRAND.textMut }}>งบ {baht(p.totalExpenses)} − เงินเดือนที่ FlowAccount ลงไว้ {baht(removed)}</div>}
+                              </td>
+                              <td style={{ ...numStyle, padding: '5px 8px', fontSize: 12 }}>{baht(removed > 0 ? Math.round((p.totalExpenses - removed) * 100) / 100 : p.totalExpenses)}</td>
+                            </tr>
+                          )
+                        })}
                         {summary.pnlMonthly.length === 0 && <tr><td style={{ ...tdStyle, color: BRAND.textMut, fontSize: 12 }}>สำเนาไม่มีงบรายเดือนในช่วงนี้</td></tr>}
                       </tbody>
                       <tfoot>
-                        {summary.payroll.flowaccountSalaryRemoved > 0 && (
+                        {unfoldedRemoval > 0 && (
                           <tr>
-                            <td style={{ ...tdStyle, padding: '6px 8px', fontSize: 11, color: BRAND.textSec }}>หักเงินเดือนที่ FlowAccount ลงไว้ออก (ใช้ยอดจากไฟล์เงินเดือนแทน)</td>
-                            <td style={{ ...numStyle, padding: '6px 8px', fontSize: 12, color: BRAND.textSec }}>−{baht(summary.payroll.flowaccountSalaryRemoved)}</td>
+                            <td style={{ ...tdStyle, padding: '6px 8px', fontSize: 11, color: BRAND.textSec }}>หักเงินเดือนที่ FlowAccount ลงไว้ออก (เดือนที่ไม่มีงบรายเดือนในตาราง)</td>
+                            <td style={{ ...numStyle, padding: '6px 8px', fontSize: 12, color: BRAND.textSec }}>−{baht(unfoldedRemoval)}</td>
                           </tr>
                         )}
                         {/* ตารางนี้เป็นส่วนของ FlowAccount: ผลบวกรายเดือน (− เงินเดือนที่ลงไว้) = แถวนี้ · ค่าจ้างพนักงานแยกบรรทัดแล้วค่อยรวมเป็น "รวมที่หัก" (เจ้าของ 15 ธ.ค. 2569: แถวรวมเดิมโชว์ยอดรวมค่าจ้างใต้ตารางรายเดือน อ่านแล้วบวกไม่ลง) */}
