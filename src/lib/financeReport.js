@@ -11,6 +11,8 @@ const BRAND_HEX = Object.freeze({ tealDk: '#0E7490', gold: '#F59E0B', orange: '#
 
 export const COMPANY_NAME = 'บริษัท แอสเสท เอ็กซ์ เอสเตท จำกัด'
 export const REPORT_TITLE = 'สรุปรายได้สุทธิของบริษัท'
+// หัวคอลัมน์ใบเสร็จในตารางสัญญาที่นับ — เจ้าของสั่ง 15 ธ.ค. 2569 ให้ใช้คำนี้แทน "ใบเสร็จ FlowAccount" (หน้า /finance ยังใช้ชื่อเดิม เพราะโชว์เลขที่ใบเสร็จ)
+export const FEE_COLUMN_LABEL = 'ค่านายหน้า+Adv2%'
 export const TOP_VENDORS = 5
 export const MONTH_ROWS_PER_COLUMN = 6   // ตารางรายเดือนแบ่งคอลัมน์ละ 6 เดือน (ปีเต็ม = 2 คอลัมน์) ให้ส่วนค่าใช้จ่ายเตี้ยพอจบในหน้าแรก
 
@@ -60,6 +62,9 @@ export function buildManagerReport(summary, { now = new Date(), companyName = CO
     principal: Number(r.principalWithTopups ?? r.principal) || 0,
     receipts: (r.feeDocs || []).map((d) => ({ serial: d.serial, date: d.date, total: Number(d.total) || 0 })),
     fee: Number(r.fee) || 0,
+    // แยกค่านายหน้า / Advance 2% ต่อสัญญา (เจ้าของสั่ง 15 ธ.ค. 2569 ให้คืนบรรทัดนี้ในรายงาน) — ตัวเลขจาก summary ไม่คำนวณใหม่ · สัญญาที่ไม่มี Advance = advance 0
+    advance: Number(r.advanceEstimate) || 0,
+    service: Number(r.serviceEstimate) || 0,
     upfront: Number(r.upfront) || 0,
     interest: Number(r.interest) || 0,
     counted: Number(r.counted) || 0,
@@ -73,7 +78,7 @@ export function buildManagerReport(summary, { now = new Date(), companyName = CO
   const columns = [
     { key: 'contract', label: 'สัญญา' },
     { key: 'principal', label: 'วงเงิน', num: true },
-    ...(parts.fee ? [{ key: 'fee', label: 'ใบเสร็จ FlowAccount', num: true }] : []),
+    ...(parts.fee ? [{ key: 'fee', label: FEE_COLUMN_LABEL, num: true }] : []),
     ...(parts.upfront ? [{ key: 'upfront', label: 'หักล่วงหน้าวันทำสัญญา', num: true }] : []),
     ...(parts.interest ? [{ key: 'interest', label: 'ดอกเบี้ยตามสลิป', num: true }] : []),
     { key: 'counted', label: 'นับเป็นรายได้', num: true },
@@ -238,6 +243,8 @@ export function renderManagerReportHtml(model, { autoPrint = true, hint = '' } =
   const netColor = m.totals.net === null ? '#777' : m.totals.net < 0 ? BRAND_HEX.pink : BRAND_HEX.tealDk
   // ติดลบพิมพ์ −฿1,234 (เครื่องหมายลบหน้าสกุลเงิน) · null = — ไม่ใช่ศูนย์
   const money = (n) => (n === null ? '—' : n < 0 ? `−฿${formatBaht(Math.abs(n))}` : `฿${formatBaht(n)}`)
+  // บรรทัดแยก ค่านายหน้า / Advance 2% ใต้ยอดใบเสร็จ (เจ้าของสั่ง 15 ธ.ค. 2569 "เคยมีแล้วหายไป") — แสดงเฉพาะเมื่อมี Advance
+  const feeSplit = (service, advance) => advance > 0 ? `<div class="muted">ค่านายหน้า ${esc(formatBaht(service))} + Advance 2% ${esc(formatBaht(advance))}</div>` : ''
 
   const partsHtml = m.incomeParts.length
     ? `<div class="parts">${m.incomeParts.map((p) => `<div class="part"><span>${esc(p.label)}</span><b>฿${esc(formatBaht(p.amount))}</b></div>`).join('')}</div>`
@@ -247,7 +254,7 @@ export function renderManagerReportHtml(model, { autoPrint = true, hint = '' } =
     if (c.key === 'contract') return `<td><div>${esc(r.name)}</div>${r.sub ? `<div class="muted">${esc(r.sub)}</div>` : ''}</td>`
     if (c.key === 'fee') {
       const docs = r.receipts.map((d) => `<div class="muted">${esc(d.serial)} · ${esc(thaiDate(d.date))}</div>`).join('')
-      return `<td class="num"><div>${esc(formatBaht(r.fee))}</div>${docs}</td>`
+      return `<td class="num"><div>${esc(formatBaht(r.fee))}</div>${docs}${feeSplit(r.service, r.advance)}</td>`
     }
     if (c.key === 'counted') return `<td class="num"><b>${esc(formatBaht(r.counted))}</b></td>`
     return `<td class="num">${esc(formatBaht(r[c.key]))}</td>`
@@ -257,7 +264,9 @@ export function renderManagerReportHtml(model, { autoPrint = true, hint = '' } =
     if (c.key === 'principal') return '<td></td>'
     if (c.key === 'counted') return `<td class="num">฿${esc(formatBaht(m.totals.income))}</td>`
     const sum = m.included.reduce((s, r) => s + (Number(r[c.key]) || 0), 0) + (c.key === 'fee' ? m.unmatchedRows.reduce((s, r) => s + r.total, 0) : 0)
-    return `<td class="num">${esc(formatBaht(sum))}</td>`
+    // แถวรวมของคอลัมน์ค่านายหน้า+Adv2% แยกยอดรวมเช่นกัน (Advance รวม = ผลบวกของรายสัญญา · ส่วนที่เหลือเป็นค่านายหน้า)
+    const advanceSum = c.key === 'fee' ? m.included.reduce((s, r) => s + (Number(r.advance) || 0), 0) : 0
+    return `<td class="num">${esc(formatBaht(sum))}${feeSplit(sum - advanceSum, advanceSum)}</td>`
   }
   const unmatchedHtml = m.unmatchedRows.map((r) => `<tr>${m.columns.map((c) => {
     if (c.key === 'contract') return `<td><div>${esc(r.contact)}</div><div class="muted">ใบเสร็จ FlowAccount ที่ไม่ตรงกับสัญญาในระบบ</div></td>`
