@@ -4,7 +4,7 @@
 // กติกา: ตัวเลขทุกตัวมาจาก summary ของ financeSummary.js เท่านั้น ไม่คำนวณใหม่ ไม่ประมาณ · ค่า null (คิดตามงบไม่ได้) แสดง — ห้ามแสดงเป็น 0 ·
 // แสดงเฉพาะส่วนประกอบรายได้ที่ติ๊กนับ สัญญาที่นับ (สัญญาที่ไม่นับบอกแค่ชื่อกับเหตุผล) ยอดค่าใช้จ่ายรายเดือนและผู้รับเงินรายใหญ่ — ไม่มีตารางรายใบ ไม่มีรายการในใบ
 // หน้าต่างพิมพ์ไม่มีตัวแปร CSS ของธีม จึงใช้รหัสสีจริงและสีกลาง (ตามกติกาหน้าพิมพ์ใน CLAUDE.md) · ลิงก์ฟอนต์ไม่บล็อกหน้า
-import { EXPENSE_BASES, INCOME_PARTS, INCOME_TYPE_LABEL, PAYROLL_LABEL, PAYROLL_NOTE, PAYROLL_REASON_BOOKED, describeFormula, thaiDate, thaiMonth } from './financeSummary.js'
+import { EXPENSE_BASES, INCOME_PARTS, PAYROLL_LABEL, PAYROLL_NOTE, PAYROLL_REASON_BOOKED, describeFormula, thaiDate, thaiMonth } from './financeSummary.js'
 
 // ค่าเดียวกับ BRAND_HEX ใน config.js — ไม่ import config.js เพราะใช้ import.meta.env ทำให้เทสต์บน Node ล้ม (แบบเดียวกับ landDocsPrint.js)
 const BRAND_HEX = Object.freeze({ tealDk: '#0E7490', gold: '#F59E0B', orange: '#F97316', pink: '#EC4899' })
@@ -32,12 +32,12 @@ export function formatGeneratedAt(date) {
 }
 
 // ชื่อสัญญา + บรรทัดย่อย (ประเภท/ชื่อเต็ม · ประเภทรายได้) — ชื่อเต็มที่มีประเภทอยู่แล้วไม่พิมพ์ประเภทซ้ำ · สัญญาที่ไม่นับไม่ใส่ประเภทรายได้ เพราะเหตุผลที่ไม่นับบอกอยู่แล้ว
-function contractDisplay(r, { withIncomeType = true } = {}) {
+// ช่องสัญญา = ชื่อ + ประเภท/ชื่อเต็ม เท่านั้น — ไม่ใส่ประเภทรายได้ ("รับค่าคอมมิชชั่น (มี Advance 2%)" ฯลฯ) เพราะเจ้าของสั่ง 15 ธ.ค. 2569 ว่ายาวจนช่องแคบ และคอลัมน์ ค่านายหน้า+Adv2% แยกให้เห็นอยู่แล้ว
+function contractDisplay(r) {
   const name = r.name || r.label || r.id
   const label = r.label && r.label !== r.name ? r.label : ''
   const kind = label ? (r.type && label.includes(r.type) ? label : [r.type, label].filter(Boolean).join(' ')) : r.type
-  const sub = [kind, withIncomeType ? (INCOME_TYPE_LABEL[r.incomeType] || r.incomeType) : ''].filter(Boolean).join(' · ')
-  return { name, sub }
+  return { name, sub: kind || '' }
 }
 
 // ก้อนข้อมูลของรายงาน — ทุกค่าอ้างกลับไปที่ summary ได้ (เทสต์เทียบตรง ๆ)
@@ -70,7 +70,7 @@ export function buildManagerReport(summary, { now = new Date(), companyName = CO
     counted: Number(r.counted) || 0,
     note: r.note || '',
   }))
-  const excluded = rows.filter((r) => !r.included).map((r) => ({ ...contractDisplay(r, { withIncomeType: false }), reason: r.excludeReason || 'ไม่นับ' }))
+  const excluded = rows.filter((r) => !r.included).map((r) => ({ ...contractDisplay(r), reason: r.excludeReason || 'ไม่นับ' }))
   const reasonMap = new Map()
   for (const e of excluded) reasonMap.set(e.reason, (reasonMap.get(e.reason) || 0) + 1)
   const excludedByReason = [...reasonMap.entries()].map(([reason, count]) => ({ reason, count }))
