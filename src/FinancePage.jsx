@@ -762,8 +762,8 @@ export default function FinancePage({ onBack }) {
               </span>
             </div>
             <div style={{ fontSize: 11, color: BRAND.textMut, marginTop: 6 }}>
-              {PAYROLL_NOTE}{pnlMode ? ' · หักตามงบ: เดือนที่ FlowAccount ลงเงินเดือนไว้ หักเงินเดือนนั้นออกจากงบแล้วใช้ยอดจากไฟล์แทน' : ''}
-              {summary.payroll.generatedAt ? ` · ไฟล์เงินเดือนนำเข้าเมื่อ ${thaiDate(summary.payroll.generatedAt)}` : ''}
+              {PAYROLL_NOTE}{pnlMode ? ' · หักตามงบ: ใช้ยอดจากไฟล์แทนเงินเดือนที่ FlowAccount ลงไว้' : ''}
+              {summary.payroll.generatedAt ? ` · นำเข้า ${thaiDate(summary.payroll.generatedAt)}` : ''}
             </div>
             {!summary.hasPayroll && (
               <div style={{ marginTop: 10 }}>
@@ -777,7 +777,7 @@ export default function FinancePage({ onBack }) {
             )}
             {summary.payroll.warnings.length > 0 && (
               <div className="fin-no-print" style={{ marginTop: 10 }}>
-                <Notice tone="warn">ข้อสังเกตจากตอนนำเข้าไฟล์: {summary.payroll.warnings.join(' · ')}</Notice>
+                <Notice tone="warn">ไฟล์เงินเดือน: {summary.payroll.warnings.join(' · ')}</Notice>
               </div>
             )}
             {summary.hasPayroll && (

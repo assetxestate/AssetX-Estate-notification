@@ -173,7 +173,7 @@ test('รายงานผู้จัดการ: มีส่วนค่า
   assert.equal(m.totals.expenses, 221500)
   assert.equal(m.counts.payrollMonths, 5)
   assert.ok(m.notes.some((n) => /ค่าจ้างพนักงาน 161,500 บาท \(5 เดือน\)/.test(n)))
-  assert.ok(m.notes.some((n) => /ธ\.ค\. 69 ยังไม่ถึงวันจ่าย นับตามไฟล์/.test(n)))
+  assert.ok(m.notes.some((n) => /ธ\.ค\. 69 นับล่วงหน้าตามไฟล์/.test(n)))
   assert.match(m.formula, /− ค่าจ้างพนักงานตามไฟล์เงินเดือน$/)
   assert.equal(validateReportModel(m).ok, true)
 
@@ -191,7 +191,7 @@ test('รายงานผู้จัดการ: มีส่วนค่า
   const mp = buildManagerReport(buildFinanceSummary(input, { ...DEFAULT_PREFS, expenseBasis: 'pnl', preset: 'year', year: 2026 }), { now })
   assert.equal(mp.totals.expenseFlowAccount, 70000)
   assert.equal(mp.payroll.flowaccountSalaryRemoved, 30000)
-  assert.ok(mp.notes.some((n) => /เงินเดือนที่ FlowAccount ลงไว้แล้ว 30,000 บาท \(1 เดือน\) หักออกจากงบ/.test(n)))
+  assert.ok(mp.notes.some((n) => /หักเงินเดือนที่ FlowAccount ลงไว้ 30,000 บาท \(1 เดือน\) ออกจากงบ/.test(n)))
   const mpHtml = renderManagerReportHtml(mp)
   assert.ok(mpHtml.includes('หักเงินเดือนที่ FlowAccount ลงไว้ออก') && /[−-]฿30,000/.test(mpHtml) && mpHtml.includes('฿70,000'), 'แถวหักออกและยอดหลังหักในรายงาน')
   assert.equal(validateReportModel(mp).ok, true)

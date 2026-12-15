@@ -36,6 +36,20 @@ NUM_COLS = {  # คอลัมน์ตัวเลขในตารางพ�
 }
 
 
+THAI_MONTH_SHORT = ['ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.', 'พ.ค.', 'มิ.ย.', 'ก.ค.', 'ส.ค.', 'ก.ย.', 'ต.ค.', 'พ.ย.', 'ธ.ค.']
+
+
+def thai_month(ym):
+    """'2026-01' → 'ม.ค. 69' (พ.ศ. สองหลัก ตามที่หน้าเว็บใช้)"""
+    y, m = int(ym[:4]), int(ym[5:7])
+    return f'{THAI_MONTH_SHORT[m - 1]} {(y + 543) % 100:02d}'
+
+
+def thai_date(iso):
+    """'2025-01-30' → '30 ม.ค. 68'"""
+    return f'{int(iso[8:10])} {thai_month(iso[:7])}'
+
+
 def die(msg):
     print(f'หยุด: {msg}', file=sys.stderr)
     sys.exit(1)
@@ -186,7 +200,8 @@ def main(argv):
         y, mo = int(row['month'][:4]), int(row['month'][5:])
         next_month = f'{y + (1 if mo == 12 else 0):04d}-{(1 if mo == 12 else mo + 1):02d}'
         if pay_month not in (row['month'], next_month):
-            warnings.append(f'{p.name}: วันที่จ่าย {row["pay_date"]} ไม่อยู่ในเดือน {row["month"]} (น่าจะพิมพ์ผิดในไฟล์ต้นทาง — ระบบใช้ตามที่เขียน)')
+            # ข้อความสั้น (เจ้าของขอ 15 ธ.ค. 2569) — หน้าเว็บแสดงตรง ๆ ไม่ต้องบอกชื่อไฟล์
+            warnings.append(f'{thai_month(row["month"])} วันจ่ายในไฟล์เป็น {thai_date(row["pay_date"])} ไม่ตรงเดือน (ใช้ตามที่เขียน)')
         booked = bool(booked_through and row['month'] <= booked_through)
         row['booked_in_flowaccount'] = booked
         row['flowaccount_salary'] = row['gross'] if booked else 0.0

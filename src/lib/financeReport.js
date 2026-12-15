@@ -134,7 +134,7 @@ export function buildManagerReport(summary, { now = new Date(), companyName = CO
   if (expenses === null) notes.push(`คิดค่าใช้จ่ายตามงบในช่วงนี้ไม่ได้ จึงไม่แสดงตัวเลข (ไม่ใช่ศูนย์): ${summary.expenseReason || ''}`.trim())
   if (payrollIncluded) {
     const booked = (pr.rows || []).filter((r) => r.bookedInFlowAccount).length
-    notes.push(`ค่าจ้างพนักงาน ${formatBaht(payroll.total)} บาท (${payroll.countedMonths} เดือน) หักจากไฟล์รายงานจ่ายเงินเดือนของบริษัท ซึ่งอยู่นอก FlowAccount · ${PAYROLL_NOTE}${payroll.flowaccountSalaryRemoved > 0 ? ` · เงินเดือนที่ FlowAccount ลงไว้แล้ว ${formatBaht(payroll.flowaccountSalaryRemoved)} บาท (${booked} เดือน) หักออกจากงบ ใช้ยอดจากไฟล์แทน` : ''}${payroll.aheadMonths.length ? ` · ${payroll.aheadMonths.map(thaiMonth).join(', ')} ยังไม่ถึงวันจ่าย นับตามไฟล์เงินเดือนที่เตรียมไว้` : ''}`)
+    notes.push(`ค่าจ้างพนักงาน ${formatBaht(payroll.total)} บาท (${payroll.countedMonths} เดือน) จากไฟล์เงินเดือนนอก FlowAccount · ${PAYROLL_NOTE}${payroll.flowaccountSalaryRemoved > 0 ? ` · หักเงินเดือนที่ FlowAccount ลงไว้ ${formatBaht(payroll.flowaccountSalaryRemoved)} บาท (${booked} เดือน) ออกจากงบ` : ''}${payroll.aheadMonths.length ? ` · ${payroll.aheadMonths.map(thaiMonth).join(', ')} นับล่วงหน้าตามไฟล์` : ''}`)
   } else if (summary.hasPayroll) {
     notes.push('ยังไม่รวมค่าจ้างพนักงานจากไฟล์เงินเดือน (ไม่ได้ติ๊กหักในหน้า รายได้สุทธิ)')
   } else {
