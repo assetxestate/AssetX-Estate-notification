@@ -87,9 +87,10 @@
     },
     {
       "id": "finance-payroll-ask-accountant",
-      "done": false,
+      "done": true,
       "text": "ถามบัญชีว่าทำไมใบสำคัญเงินเดือนใน FlowAccount หยุดที่ ม.ค. 2569 (ตั้งแต่ ก.พ. มีแต่ประกันสังคมส่วนนายจ้าง) — ถ้าบัญชีจะลงย้อนหลัง ต้องบอก Claude เพื่อปรับเดือนที่ติดป้าย \"อยู่ในงบ FlowAccount แล้ว\"",
-      "owner": "you"
+      "owner": "you",
+      "done_at": "2026-12-15T08:28:50.909Z"
     },
     {
       "id": "finance-share-recreate-after-payroll",
