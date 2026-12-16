@@ -825,9 +825,12 @@ export default function FinancePage({ onBack }) {
                 <span style={{ fontSize: 13, fontWeight: 800, color: BRAND.textPri }}>{PAYROLL_LABEL}</span>
               </label>
               <div style={{ flex: 1 }} />
-              <span style={{ fontSize: 13, fontWeight: 800, color: summary.includePayroll && summary.hasPayroll ? BRAND.orange : BRAND.textMut, fontVariantNumeric: 'tabular-nums' }}>
-                {summary.hasPayroll ? `฿${baht(summary.payroll.total)}` : '—'}
-              </span>
+              {/* ยอดที่บวกเพิ่มจากไฟล์ · หักตามงบที่ทุกเดือนอยู่ในงบแล้วไม่บวกอะไร = ซ่อน (เจ้าของสั่ง 16 ธ.ค. 2569: ฿0 อ่านแล้วเหมือนค่าจ้างเป็นศูนย์) */}
+              {!(summary.hasPayroll && summary.payroll.rows.length > 0 && summary.payroll.inPnlMonths.length === summary.payroll.rows.length) && (
+                <span style={{ fontSize: 13, fontWeight: 800, color: summary.includePayroll && summary.hasPayroll ? BRAND.orange : BRAND.textMut, fontVariantNumeric: 'tabular-nums' }}>
+                  {summary.hasPayroll ? `฿${baht(summary.payroll.total)}` : '—'}
+                </span>
+              )}
             </div>
             <div style={{ fontSize: 11, color: BRAND.textMut, marginTop: 6 }}>
               {PAYROLL_NOTE}{pnlMode ? (summary.payroll.inPnlMonths?.length ? ' · หักตามงบ: เดือนที่โมดูลเงินเดือนลงงบไว้แล้วใช้ยอดในงบ ไม่หักจากไฟล์ซ้ำ' : ' · หักตามงบ: ใช้ยอดจากไฟล์แทนเงินเดือนที่ FlowAccount ลงไว้') : ''}
