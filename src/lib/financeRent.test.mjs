@@ -102,7 +102,7 @@ test('สำเนาเก่าไม่มีรายการในใบ: 
   assert.equal(on.totals.expenses, null)
   assert.equal(on.totals.net, null)
   assert.equal(on.rent.unknownDocs, 5)
-  assert.match(on.expenseReason, /ไม่มีรายการในใบ/)
+  assert.match(on.expenseReason, /ไม่มีรายการในเอกสาร/)
   const off = buildFinanceSummary({ ...input, snapshot: old }, prefs())
   assert.equal(off.totals.expenses, 99700)
   // ตรวจตรง: ใบที่ไม่มีค่าเช่าเลยแต่มีรายการ ไม่ทำให้ null
@@ -124,7 +124,7 @@ test('รายงานผู้จัดการ: ติ๊กไม่นั
   assert.deepEqual(on.months.map((m) => m.total), [8000, 500, 200])
   assert.equal(on.months.reduce((s, m) => s + m.total, 0), on.totals.expenseFlowAccount, 'ผลบวกรายเดือน = ยอดรวม FlowAccount')
   assert.equal(on.topVendors.find((v) => v.vendor === LANDLORD).total, 8000)
-  assert.ok(on.notes.some((n) => n.includes(`ไม่นับ${RENT_LABEL} 91,000 บาท (3 ใบ)`)))
+  assert.ok(on.notes.some((n) => n.includes(`ไม่นับ${RENT_LABEL} 91,000 บาท (3 ฉบับ)`)))
   const html = renderManagerReportHtml(on, { autoPrint: false })
   assert.ok(html.includes(`ไม่นับ${RENT_LABEL}`))
   assert.ok(html.includes('8,700'))

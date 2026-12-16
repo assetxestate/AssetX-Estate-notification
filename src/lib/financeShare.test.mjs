@@ -67,9 +67,11 @@ test('describeReportOptions สรุปช่วง ส่วนรายได
   const d = describeReportOptions(model)
   assert.equal(d.period, model.periodLabel)
   assert.deepEqual(d.income, ['ค่าบริการตามใบเสร็จ'])
-  assert.equal(d.basis, 'เอกสารค่าใช้จ่าย EXP ทุกใบ')
+  assert.equal(d.basis, 'เอกสารค่าใช้จ่าย EXP ทุกฉบับ')
+  // ลิงก์เก่าเก็บป้าย "ทุกใบ" ไว้ในก้อน: ชื่อวิธีหักมาจากรหัส ลิงก์เก่าจึงยังเทียบกับหน้าได้ ไม่ขึ้นเตือนเอง (16 ธ.ค. 2569)
+  assert.equal(sameReportOptions({ ...model, expenseBasisLabel: 'เอกสารค่าใช้จ่าย EXP ทุกใบ' }, { ...model, expenseBasisLabel: 'เอกสารค่าใช้จ่าย EXP ทุกฉบับ' }), true)
   assert.equal(d.payroll, false)
-  assert.equal(d.text, `ช่วง ${model.periodLabel} · รายได้: ค่าบริการตามใบเสร็จ · ค่าใช้จ่าย: เอกสารค่าใช้จ่าย EXP ทุกใบ · ไม่หักค่าจ้างพนักงาน`)
+  assert.equal(d.text, `ช่วง ${model.periodLabel} · รายได้: ค่าบริการตามใบเสร็จ · ค่าใช้จ่าย: เอกสารค่าใช้จ่าย EXP ทุกฉบับ · ไม่หักค่าจ้างพนักงาน`)
 
   const other = {
     ...model,

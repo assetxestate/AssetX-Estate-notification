@@ -92,7 +92,8 @@ const INCOME_SHORT = Object.freeze({ fee: 'ค่าบริการตาม�
 export function describeReportOptions(model) {
   const m = isPlainObject(model) ? model : {}
   const income = (Array.isArray(m.incomeParts) ? m.incomeParts : []).map((p) => INCOME_SHORT[p?.key] || String(p?.label || p?.key || '')).filter(Boolean)
-  const basis = m.expenseBasisLabel || (m.expenseBasis === 'pnl' ? 'ตามงบกำไรขาดทุน' : 'เอกสารค่าใช้จ่าย EXP ทุกใบ')
+  // ชื่อวิธีหักมาจากรหัส ไม่ใช่ป้ายที่เก็บในลิงก์: ป้ายเปลี่ยนคำได้ (16 ธ.ค. 2569 ทุกใบ → ทุกฉบับ) ลิงก์เก่าต้องยังเทียบกับหน้าได้
+  const basis = m.expenseBasis === 'pnl' ? 'ตามงบกำไรขาดทุน' : 'เอกสารค่าใช้จ่าย EXP ทุกฉบับ'
   const payroll = isPlainObject(m.payroll) ? Boolean(m.payroll.included) : false
   const period = m.periodLabel || '—'
   // ไม่นับค่าเช่า (16 ธ.ค. 2569): ต่อท้ายเฉพาะเมื่อติ๊ก — ลิงก์รุ่นก่อน (ไม่มีช่อง rent) กับหน้าที่ไม่ติ๊กจึงยังได้ข้อความเดิม ไม่ถูกเตือนว่าต่างกัน

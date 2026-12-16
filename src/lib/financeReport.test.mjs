@@ -71,9 +71,9 @@ test('ค่าเริ่มต้น: รายงานแสดงเฉพ
   assert.deepEqual(m.topVendors, [{ vendor: 'ค่าเช่า', total: 60000, count: 2, share: 97.4 }, { vendor: 'ค่าโทรศัพท์', total: 1603.93, count: 1, share: 2.6 }])
   assert.deepEqual(m.pnlGroups, [])
   assert.ok(m.notes.some((n) => /ยังไม่รวม: ดอกเบี้ย\/ค่าตอบแทนที่หักล่วงหน้า/.test(n)))
-  assert.ok(m.notes.some((n) => /ไม่นับ 2 สัญญา/.test(n)))
+  assert.ok(m.notes.some((n) => /ไม่นับสัญญา 2 ฉบับ/.test(n)))
   assert.ok(m.notes.some((n) => /เทียบงบกำไรขาดทุนใน FlowAccount ปี 2569: ค่าใช้จ่ายตามงบ 65,000/.test(n)))
-  assert.ok(m.notes.some((n) => /ดึงเมื่อ 12 ธ.ค. 69/.test(n)))
+  assert.ok(m.notes.some((n) => /ข้อมูล FlowAccount ณ วันที่ 12 ธ.ค. 69/.test(n)))
   assert.equal(m.formula, 'รายได้สุทธิ = ค่าบริการตามใบเสร็จ FlowAccount − ค่าใช้จ่ายตามเอกสาร EXP ใน FlowAccount')
 })
 
@@ -116,7 +116,8 @@ test('HTML: มีตัวเลขหลัก ชื่อสัญญาท�
   assert.ok(html.includes('class="toolbar no-print"'))
   assert.ok(html.includes('&display=swap" rel="stylesheet" media="print" onload="this.media=\'all\'"'), 'ลิงก์ฟอนต์ต้องไม่บล็อกหน้า')
   // เจ้าของสั่ง 15 ธ.ค. 2569 ให้เอาเวลาจัดทำ/วันสำเนาออกจากหัวรายงาน และไม่ให้เบราว์เซอร์พิมพ์วันที่ about:blank เลขหน้าในขอบ (= @page margin 0 + ขอบจากตารางห่อหน้า)
-  assert.ok(!html.includes('ข้อมูล FlowAccount ณ') && !html.includes('class="meta"'), 'หัวรายงานไม่มีบรรทัดจัดทำ/ข้อมูล FlowAccount ณ')
+  const headBlock = html.slice(html.indexOf('<div class="head">'), html.indexOf('</h1>') + 400)   // ถ้อยคำ 16 ธ.ค. 2569: วันที่ของข้อมูลอยู่ในหมายเหตุ ที่มา ท้ายรายงาน ไม่อยู่ในหัว
+  assert.ok(!headBlock.includes('ข้อมูล FlowAccount ณ') && !headBlock.includes('ดึงเมื่อ') && !html.includes('class="meta"'), 'หัวรายงานไม่มีบรรทัดจัดทำ/วันที่ของข้อมูล FlowAccount')
   assert.ok(/@page\s*\{[^}]*margin:\s*0/.test(html), 'ขอบกระดาษ 0 กันเบราว์เซอร์พิมพ์หัว/ท้ายกระดาษ')
   assert.ok(html.includes('<table class="sheet"><thead><tr><td class="edge"></td></tr></thead>') && html.includes('<tfoot><tr><td class="edge"></td></tr></tfoot></table>'), 'ตารางห่อหน้าให้ทุกหน้าพิมพ์มีขอบบน/ล่าง')
   assert.ok(!html.includes('จัดทำจากระบบ AssetX') && !html.includes('12 ธ.ค. 69 14:05'), 'เวลาจัดทำไม่อยู่ในรายงานเลย (เจ้าของสั่งเอาบรรทัดท้ายออกด้วย) — ยังอยู่ในก้อน generatedAt สำหรับแถบของหน้าลิงก์')

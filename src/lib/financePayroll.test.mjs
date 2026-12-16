@@ -181,7 +181,7 @@ test('รายงานผู้จัดการ: มีส่วนค่า
   assert.equal(validateReportModel(m).ok, true)
 
   const html = renderManagerReportHtml(m)
-  assert.ok(html.includes('ค่าจ้างพนักงาน · ไฟล์เงินเดือน (นอก FlowAccount)'))
+  assert.ok(html.includes('ค่าจ้างพนักงาน · ตามไฟล์รายงานจ่ายเงินเดือน'))
   assert.ok(html.includes('รวมค่าจ้างพนักงาน (5 เดือน)'))
   assert.ok(html.includes('฿161,500'))
   assert.ok(html.includes('FlowAccount 60,000 + ค่าจ้างพนักงาน 161,500'))
@@ -202,7 +202,7 @@ test('รายงานผู้จัดการ: มีส่วนค่า
   assert.ok(mp.payroll.months.every((r) => !r.reason.includes('FlowAccount ลงเงินเดือนไว้ด้วย')) && mp.payroll.months.some((r) => r.reason.includes('นับล่วงหน้าตามไฟล์')), 'ก้อนรายงานเก็บเฉพาะคำกำกับนับล่วงหน้า')
   assert.ok(mpHtml.includes('หักเงินเดือนที่ FlowAccount ลงไว้ 30,000 บาท (1 เดือน) ออกจากงบ'), 'หมายเหตุยังบอกจำนวนที่หักออกครั้งเดียว')
   assert.equal(validateReportModel(mp).ok, true)
-  const paySection = html.slice(html.indexOf('ค่าจ้างพนักงาน · ไฟล์เงินเดือน'), html.indexOf('รวมค่าจ้างพนักงาน ('))
+  const paySection = html.slice(html.indexOf('ค่าจ้างพนักงาน · ตามไฟล์รายงานจ่ายเงินเดือน'), html.indexOf('รวมค่าจ้างพนักงาน ('))
   assert.ok(paySection.includes('28,500') && paySection.includes('47,500'), 'รายเดือนในรายงานผู้จัดการ = จ่ายสุทธิ')
   assert.ok(!paySection.includes('50,000') && !/\b1,500\b/.test(paySection), 'รวมรายได้และส่วนที่หักไว้ไม่อยู่ในรายงานผู้จัดการ')
 

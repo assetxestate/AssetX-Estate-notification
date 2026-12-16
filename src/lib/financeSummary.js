@@ -35,14 +35,14 @@ export const INCOME_PARTS = Object.freeze([
     key: 'fee',
     label: 'ค่าบริการตามใบเสร็จ FlowAccount',
     source: 'FlowAccount',
-    note: 'ใบเสร็จรับเงินที่บริษัทออกให้ลูกค้าวันทำสัญญา (ค่าบริการนายหน้าและประสานงาน) · สัญญาประเภทรับค่าคอมมิชชั่นแยกส่วน Advance 2% ของวงเงินให้ดู',
+    note: 'ใบเสร็จรับเงินที่บริษัทออกให้ลูกค้าวันทำสัญญา (ค่าบริการนายหน้าและประสานงาน) · สัญญาที่รับค่าคอมมิชชั่นแสดงส่วน Advance 2% ของวงเงินแยกไว้',
     defaultOn: true,
   },
   {
     key: 'upfront',
     label: 'ดอกเบี้ย/ค่าตอบแทนที่หักล่วงหน้าวันทำสัญญา',
     source: 'ระบบ',
-    note: 'งวดที่ติดธงหักล่วงหน้าในตารางชำระ และยอดหักล่วงหน้าที่บันทึกในใบเบิกจ่าย · เงินส่วนนี้โดยปกติเป็นของนายทุน ติ๊กเมื่อผู้จัดการให้นับ',
+    note: 'งวดที่ระบุว่าหักล่วงหน้าในตารางชำระ และยอดหักล่วงหน้าที่บันทึกในใบเบิกจ่าย · เงินส่วนนี้โดยปกติเป็นของนายทุน ติ๊กเมื่อผู้จัดการให้นับ',
     defaultOn: false,
   },
   {
@@ -58,7 +58,7 @@ export const INCOME_PARTS = Object.freeze([
 export const EXPENSE_BASES = Object.freeze([
   {
     key: 'docs',
-    label: 'เอกสารค่าใช้จ่าย EXP ทุกใบ',
+    label: 'เอกสารค่าใช้จ่าย EXP ทุกฉบับ',
     note: 'เงินที่จ่ายออกจริงตามเอกสารที่ไม่ถูกยกเลิก รวมรายการที่บัญชีจัดเป็นทรัพย์สิน',
   },
   {
@@ -89,7 +89,7 @@ export const RENT_LABEL = 'ค่าเช่าอาคารสำนัก�
 export const RENT_NOTE = 'บัญชีค่าเช่าออฟฟิศ 53032.02 · ในบัญชีของบริษัทยังเป็นค่าใช้จ่ายตามปกติ · ค่าน้ำค่าไฟยังนับ'
 
 // ไฟล์เงินเดือน (ยอดรวมรายเดือนจาก scripts/finance-payroll-import.py) — คำอธิบายที่หน้าเว็บและรายงานใช้ร่วมกัน
-export const PAYROLL_LABEL = 'ค่าจ้างพนักงาน (ไฟล์เงินเดือน นอก FlowAccount)'
+export const PAYROLL_LABEL = 'ค่าจ้างพนักงาน (ตามไฟล์รายงานจ่ายเงินเดือน)'
 // สั้นตามที่เจ้าของขอ 15 ธ.ค. 2569 ("เอาเฉพาะใจความสำคัญพอ") — เหตุผลเต็มอยู่ใน docs/finance-summary.md
 export const PAYROLL_NOTE = 'หักยอดจ่ายสุทธิตามไฟล์เงินเดือน · ประกันสังคมและ ภ.ง.ด.1 ที่หักไว้อยู่ใน FlowAccount แล้ว ไม่นับซ้ำ · นับทุกเดือนในไฟล์'
 // คำกำกับรายเดือนของค่าจ้าง (rows[].reason คั่นด้วย " · ") — หน้า /finance แสดงทั้งสอง · รายงานผู้จัดการแสดงเฉพาะ AHEAD (เจ้าของสั่ง 15 ธ.ค. 2569)
@@ -302,7 +302,7 @@ export function rentForPeriod(expenses = [], { basis = 'docs', pnlBasis = null }
     unknownDocs: unknown,
     reason: '',
   }
-  if (unknown > 0) return { ...out, total: null, reason: `สำเนา FlowAccount มีใบค่าใช้จ่าย ${unknown} ใบที่ไม่มีรายการในใบ จึงบอกไม่ได้ว่าส่วนไหนเป็นค่าเช่า — บอก Claude ว่า "ซิงก์ FlowAccount"` }
+  if (unknown > 0) return { ...out, total: null, reason: `ข้อมูล FlowAccount มีเอกสารค่าใช้จ่าย ${unknown} ฉบับที่ไม่มีรายการในเอกสาร จึงบอกไม่ได้ว่าส่วนไหนเป็นค่าเช่า — บอก Claude ว่า "ซิงก์ FlowAccount"` }
   if (basis === 'pnl' && pnlBasis && pnlBasis.total !== null && docs.length) {
     const annual = pnlBasis.basis === 'annual'
     const entries = new Map((pnlBasis.entries || []).map((p) => [String(p.period), p]))
@@ -340,7 +340,7 @@ export function expenseDocTags(doc) {
 // แถวที่ซ่อนในระบบ (is_cancelled ไม่มีสถานะ) = ไม่ใช่สัญญาที่มีผล — เจ้าของยืนยัน 12 ธ.ค. 2569 ว่ารายการแบบนี้คือดีลที่ไม่ได้ทำจริง
 // แม้ FlowAccount ยังมีใบเสร็จก็ไม่นับ (เอกสารนั้นต้องไปยกเลิกใน FlowAccount)
 export function defaultExcludeReason(contract) {
-  if (contract.incomeType === 'company') return 'เงินทุนของบริษัท — ผู้จัดการให้ไม่นับ'
+  if (contract.incomeType === 'company') return 'เงินทุนของบริษัท'
   if (contract.status === 'voided') return 'สัญญายกเลิก'
   if (contract.status === 'hidden') return 'ซ่อน/ยกเลิกในระบบ — ไม่ใช่สัญญาที่มีผล'
   return ''
