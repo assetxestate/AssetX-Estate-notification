@@ -61,6 +61,12 @@ test('ค่าเริ่มต้น: รายงานแสดงเฉพ
   assert.deepEqual(m.unmatchedRows.map((r) => r.serial), ['RE9'])
   assert.deepEqual(m.excluded.map((e) => e.name).sort(), ['ยกเลิก จริง', 'สมชาย ทุนบริษัท'])
   assert.ok(m.excluded.every((e) => e.reason))
+  const companyRow = summary.rows.find((r) => r.id === 'B')
+  const companyEx = m.excluded.find((e) => e.name === 'สมชาย ทุนบริษัท')
+  assert.equal(companyEx.principal, companyRow.principalWithTopups)
+  assert.equal(companyEx.fee, companyRow.fee)
+  assert.deepEqual(companyEx.receipts.map((d) => d.serial), companyRow.feeDocs.map((d) => d.serial))
+  assert.ok(m.excluded.every((e) => e.counted === 0), 'สัญญาที่ไม่นับ นับเป็นรายได้ 0 เสมอ')
   assert.equal(m.excludedByReason.reduce((s, x) => s + x.count, 0), 2)
   assert.equal(m.totals.income, summary.totals.income)
   assert.equal(m.totals.income, 355000)
@@ -77,7 +83,7 @@ test('ค่าเริ่มต้น: รายงานแสดงเฉพ
   assert.equal(m.formula, 'รายได้สุทธิ = ค่าบริการตามใบเสร็จ FlowAccount − ค่าใช้จ่ายตามเอกสาร EXP ใน FlowAccount')
 })
 
-test('HTML: มีตัวเลขหลัก ชื่อสัญญาที่นับ และหนีอักขระ · ไม่มียอดของสัญญาที่ไม่นับ ส่วนที่ไม่ติ๊ก ตารางรายใบ หรือช่องติ๊ก', () => {
+test('HTML: มีตัวเลขหลัก ชื่อสัญญาที่นับ และหนีอักขระ · สัญญาที่ไม่นับเป็นแถวสีเทาใต้แถวรวม · ไม่มีส่วนที่ไม่ติ๊ก ตารางรายใบ หรือช่องติ๊ก', () => {
   const summary = buildFinanceSummary(input, DEFAULT_PREFS)
   const html = renderManagerReportHtml(buildManagerReport(summary, { now }))
   assert.ok(html.startsWith('<!doctype html>'))
@@ -96,9 +102,20 @@ test('HTML: มีตัวเลขหลัก ชื่อสัญญาท�
   assert.ok(html.includes('ค่านายหน้า 215,000 + Advance 2% 140,000'), 'แถวรวมแยกเช่นกัน')
   assert.ok(html.includes('ชื่อ &lt;b&gt;แปลก&lt;/b&gt;'), 'ชื่อที่มีแท็กต้องถูกหนีอักขระ')
   assert.ok(!html.includes('<b>แปลก</b>'))
-  // สัญญาที่ไม่นับ: บอกชื่อและเหตุผล แต่ไม่โชว์ยอดใบเสร็จของมัน
-  assert.ok(html.includes('สมชาย ทุนบริษัท'))
-  assert.ok(!html.includes('70,000'), 'ยอดใบเสร็จของสัญญาเงินทุนบริษัทต้องไม่อยู่ในรายงาน')
+  // สัญญาที่ไม่นับ (เจ้าของสั่ง 16 ธ.ค. 2569): แถวสีเทาอ่อนใต้แถวรวม พร้อมวงเงิน ใบเสร็จ และเหตุผล · ช่องนับเป็นรายได้เขียน "ไม่นับ" · ยอดรวมไม่เปลี่ยน
+  const exclStart = html.indexOf('<tbody class="excl">')
+  assert.ok(exclStart > 0, 'มีส่วนแถวสีเทาของสัญญาที่ไม่นับ')
+  assert.ok(html.indexOf('<tr class="total">') < exclStart, 'แถวสีเทาอยู่ใต้แถวรวม')
+  const exclBlock = html.slice(exclStart, html.indexOf('</tbody>', exclStart))
+  assert.ok(exclBlock.includes('ไม่นับสัญญา 2 ฉบับ'), 'หัวส่วนบอกจำนวนสัญญาที่ไม่นับ')
+  assert.ok(exclBlock.includes('ไม่รวมในยอดข้างบน'))
+  assert.ok(exclBlock.includes('สมชาย ทุนบริษัท') && exclBlock.includes('จำนอง · เงินทุนของบริษัท'), 'ชื่อ ประเภท และเหตุผล')
+  assert.ok(exclBlock.includes('3,500,000'), 'วงเงินของสัญญาที่ไม่นับ')
+  assert.ok(exclBlock.includes('70,000') && exclBlock.includes('RE3 · 20 พ.ย. 68'), 'ใบเสร็จของสัญญาที่ไม่นับแสดงในแถวสีเทา')
+  assert.equal((exclBlock.match(/<td class="num">ไม่นับ<\/td>/g) || []).length, 2, 'ช่องนับเป็นรายได้ของทุกแถวสีเทาเขียน ไม่นับ')
+  assert.ok(!html.slice(0, exclStart).includes('70,000'), 'ยอดของสัญญาที่ไม่นับไม่อยู่ในส่วนที่นับ')
+  assert.ok(!html.includes('<div class="excluded">'), 'มีแถวสีเทาแล้วไม่ต้องมีรายชื่อซ้ำใต้ตาราง')
+  assert.ok(/tbody\.excl td \{ color: #9a9a9a; \}/.test(html), 'แถวสีเทาอ่อน')
   // ส่วนที่ไม่ติ๊ก (ดอกเบี้ยตามสลิป 75,000 ของ A) ไม่โชว์ตัวเลข มีแต่บรรทัด "ยังไม่รวม"
   assert.ok(!html.includes('75,000'))
   assert.ok(html.includes('ยังไม่รวม: ดอกเบี้ย/ค่าตอบแทนที่หักล่วงหน้าวันทำสัญญา'))
@@ -185,6 +202,16 @@ test('สุทธิติดลบพิมพ์ −฿ และบรรท
   const company = all.excluded.find((e) => e.name === 'สมชาย ทุนบริษัท')
   assert.equal(company.sub, 'จำนอง')                                                  // สัญญาที่ไม่นับก็ประเภทอย่างเดียว (เหตุผลบอกแล้ว)
   assert.match(company.reason, /เงินทุนของบริษัท/)
+})
+
+test('ลิงก์ผู้จัดการรุ่นก่อน 16 ธ.ค. 2569 (สัญญาที่ไม่นับมีแค่ชื่อ): ยังแสดงเป็นรายชื่อใต้ตาราง ไม่มีแถวสีเทา', () => {
+  const m = buildManagerReport(buildFinanceSummary(input, DEFAULT_PREFS), { now })
+  const old = { ...m, excluded: m.excluded.map((e) => ({ name: e.name, sub: e.sub, reason: e.reason })) }
+  const html = renderManagerReportHtml(old)
+  assert.ok(!html.includes('<tbody class="excl">'))
+  assert.ok(html.includes('<div class="excluded"><b>ไม่นับสัญญา 2 ฉบับ</b>'))
+  assert.ok(html.includes('<li>สมชาย ทุนบริษัท'))
+  assert.ok(html.includes('฿355,000'))
 })
 
 test('ไม่มีสำเนา FlowAccount: เตือนชัดในรายงาน', () => {

@@ -55,7 +55,7 @@ export function buildManagerReport(summary, { now = new Date(), companyName = CO
   const notCounted = INCOME_PARTS.filter((p) => !parts[p.key]).map((p) => p.label)
 
   const rows = Array.isArray(summary.rows) ? summary.rows : []
-  const included = rows.filter((r) => r.included).map((r) => ({
+  const contractRow = (r) => ({
     ...contractDisplay(r),
     principal: Number(r.principalWithTopups ?? r.principal) || 0,
     receipts: (r.feeDocs || []).map((d) => ({ serial: d.serial, date: d.date, total: Number(d.total) || 0 })),
@@ -67,8 +67,10 @@ export function buildManagerReport(summary, { now = new Date(), companyName = CO
     interest: Number(r.interest) || 0,
     counted: Number(r.counted) || 0,
     note: r.note || '',
-  }))
-  const excluded = rows.filter((r) => !r.included).map((r) => ({ ...contractDisplay(r), reason: r.excludeReason || 'ไม่นับ' }))
+  })
+  const included = rows.filter((r) => r.included).map(contractRow)
+  // สัญญาที่ไม่นับมีตัวเลขชุดเดียวกับที่นับ (เจ้าของสั่ง 16 ธ.ค. 2569: เห็นรายละเอียดในรายงานด้วย แต่เป็นแถวสีเทาอ่อนใต้แถวรวม) · counted ของแถวที่ไม่นับเป็น 0 เสมอ ยอดรวมไม่เปลี่ยน
+  const excluded = rows.filter((r) => !r.included).map((r) => ({ ...contractRow(r), reason: r.excludeReason || 'ไม่นับ' }))
   const reasonMap = new Map()
   for (const e of excluded) reasonMap.set(e.reason, (reasonMap.get(e.reason) || 0) + 1)
   const excludedByReason = [...reasonMap.entries()].map(([reason, count]) => ({ reason, count }))
@@ -255,6 +257,10 @@ const CSS = `
   .cols { display: grid; gap: 12px; align-items: start; }
   .cols td { white-space: nowrap; padding: 3px 5px; font-size: 9.5pt; }
   .keep { break-inside: avoid; }
+  tbody.excl td { color: #9a9a9a; }
+  tbody.excl .muted { color: #a6a6a6; }
+  tbody.excl b { font-weight: 400; }
+  tr.excl-head td { padding-top: 10px; font-size: 8.5pt; font-weight: 700; }
   .excluded { font-size: 9pt; color: #444; margin-top: 8px; }
   .excluded li { margin: 1px 0; }
   ul { margin: 4px 0 0; padding-left: 18px; }
@@ -301,15 +307,29 @@ export function renderManagerReportHtml(model, { autoPrint = true, hint = '' } =
     if (c.key === 'counted') return `<td class="num"><b>${esc(formatBaht(r.total))}</b></td>`
     return '<td class="num">—</td>'
   }).join('')}</tr>`).join('')
-  const contractsHtml = m.included.length || m.unmatchedRows.length
+  // สัญญาที่ไม่นับ: แถวสีเทาอ่อนในตารางเดียวกัน ใต้แถวรวม (เจ้าของสั่ง 16 ธ.ค. 2569) คอลัมน์ชุดเดียวกับที่นับ ช่องนับเป็นรายได้เขียน "ไม่นับ"
+  // ลิงก์ผู้จัดการที่สร้างก่อนหน้านี้แช่แข็งรายการไม่นับแบบชื่ออย่างเดียว (ไม่มีตัวเลข) → แสดงเป็นรายชื่อใต้ตารางแบบเดิม
+  const excludedRows = m.excluded.filter((e) => typeof e.principal === 'number')
+  const excludedLabel = `ไม่นับสัญญา ${m.excluded.length} ฉบับ`
+  const excludedReasons = `(${m.excludedByReason.map((x) => `${esc(x.reason)} ${x.count} ฉบับ`).join(' · ')})`
+  const excludedCell = (r, c) => {
+    if (c.key === 'contract') return `<td><div>${esc(r.name)}</div><div class="muted">${esc([r.sub, r.reason].filter(Boolean).join(' · '))}</div></td>`
+    if (c.key === 'counted') return '<td class="num">ไม่นับ</td>'
+    return cell(r, c)
+  }
+  const excludedBody = excludedRows.length
+    ? `<tbody class="excl"><tr class="excl-head"><td colspan="${m.columns.length}">${excludedLabel} ${excludedReasons} · ไม่รวมในยอดข้างบน</td></tr>${excludedRows.map((r) => `<tr>${m.columns.map((c) => excludedCell(r, c)).join('')}</tr>`).join('')}</tbody>`
+    : ''
+  // แถวรวมอยู่ใน tbody (ไม่ใช่ tfoot) เพราะ tfoot ถูกวาดไว้ล่างสุดของตารางเสมอ แถวสีเทาจะไปอยู่เหนือแถวรวม
+  const contractsHtml = m.included.length || m.unmatchedRows.length || excludedRows.length
     ? `<table>
       <thead><tr>${m.columns.map((c) => `<th${c.num ? ' class="num"' : ''}>${esc(c.label)}</th>`).join('')}</tr></thead>
       <tbody>${m.included.map((r) => `<tr>${m.columns.map((c) => cell(r, c)).join('')}</tr>`).join('')}${unmatchedHtml}</tbody>
-      <tfoot><tr class="total">${m.columns.map(totalCell).join('')}</tr></tfoot>
+      <tbody><tr class="total">${m.columns.map(totalCell).join('')}</tr></tbody>${excludedBody}
     </table>`
     : '<div class="muted">ไม่มีสัญญาที่นับในช่วงที่เลือก</div>'
-  const excludedHtml = m.excluded.length
-    ? `<div class="excluded"><b>ไม่นับสัญญา ${m.excluded.length} ฉบับ</b> (${m.excludedByReason.map((x) => `${esc(x.reason)} ${x.count} ฉบับ`).join(' · ')})
+  const excludedHtml = m.excluded.length && !excludedRows.length
+    ? `<div class="excluded"><b>${excludedLabel}</b> ${excludedReasons}
       <ul>${m.excluded.map((e) => `<li>${esc(e.name)}${e.sub ? ` <span class="muted">${esc(e.sub)}</span>` : ''} — ${esc(e.reason)}</li>`).join('')}</ul></div>`
     : ''
 
