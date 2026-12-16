@@ -15,7 +15,9 @@ export const MAX_LABEL_LENGTH = 60
 export const MODEL_STRING_KEYS = Object.freeze(['companyName', 'title', 'periodLabel', 'generatedAt', 'snapshotAt', 'formula', 'expenseBasis', 'expenseBasisLabel', 'expenseReason', 'pnlEntriesLabel'])
 export const MODEL_ARRAY_KEYS = Object.freeze(['incomeParts', 'notCounted', 'columns', 'included', 'unmatchedRows', 'excluded', 'excludedByReason', 'months', 'topVendors', 'pnlGroups', 'notes'])
 export const MODEL_OBJECT_KEYS = Object.freeze(['totals', 'counts', 'payroll'])   // payroll = ส่วนค่าจ้างพนักงาน (14 ธ.ค. 2569)
-export const MODEL_KEYS = Object.freeze([...MODEL_STRING_KEYS, ...MODEL_ARRAY_KEYS, ...MODEL_OBJECT_KEYS, 'hasSnapshot'])
+// ช่องที่ไม่บังคับ (ก้อนรุ่นก่อนไม่มี) แต่ถ้ามีต้องเป็นก้อนข้อมูล — rent = ไม่นับค่าเช่าอาคารสำนักงาน (16 ธ.ค. 2569)
+export const MODEL_OPTIONAL_OBJECT_KEYS = Object.freeze(['rent'])
+export const MODEL_KEYS = Object.freeze([...MODEL_STRING_KEYS, ...MODEL_ARRAY_KEYS, ...MODEL_OBJECT_KEYS, ...MODEL_OPTIONAL_OBJECT_KEYS, 'hasSnapshot'])
 
 export const STATUS_LABEL = Object.freeze({
   active: 'ใช้ได้',
@@ -93,8 +95,10 @@ export function describeReportOptions(model) {
   const basis = m.expenseBasisLabel || (m.expenseBasis === 'pnl' ? 'ตามงบกำไรขาดทุน' : 'เอกสารค่าใช้จ่าย EXP ทุกใบ')
   const payroll = isPlainObject(m.payroll) ? Boolean(m.payroll.included) : false
   const period = m.periodLabel || '—'
-  const text = `ช่วง ${period} · รายได้: ${income.length ? income.join(' + ') : 'ไม่มีส่วนที่ติ๊ก'} · ค่าใช้จ่าย: ${basis} · ${payroll ? 'หักค่าจ้างพนักงาน' : 'ไม่หักค่าจ้างพนักงาน'}`
-  return { period, income, basis, payroll, text }
+  // ไม่นับค่าเช่า (16 ธ.ค. 2569): ต่อท้ายเฉพาะเมื่อติ๊ก — ลิงก์รุ่นก่อน (ไม่มีช่อง rent) กับหน้าที่ไม่ติ๊กจึงยังได้ข้อความเดิม ไม่ถูกเตือนว่าต่างกัน
+  const rentExcluded = isPlainObject(m.rent) ? Boolean(m.rent.excluded) : false
+  const text = `ช่วง ${period} · รายได้: ${income.length ? income.join(' + ') : 'ไม่มีส่วนที่ติ๊ก'} · ค่าใช้จ่าย: ${basis} · ${payroll ? 'หักค่าจ้างพนักงาน' : 'ไม่หักค่าจ้างพนักงาน'}${rentExcluded ? ' · ไม่นับค่าเช่าอาคาร' : ''}`
+  return { period, income, basis, payroll, rentExcluded, text }
 }
 
 // ลิงก์ (หรือรายการจาก ?list=1 ที่มี options) ใช้ตัวเลือกชุดเดียวกับก้อนปัจจุบันไหม — เทียบข้อความจาก describeReportOptions
@@ -112,6 +116,7 @@ export function validateReportModel(model) {
   for (const k of MODEL_STRING_KEYS) if (typeof model[k] !== 'string') return { ok: false, error: `ช่อง ${k} ต้องเป็นข้อความ` }
   for (const k of MODEL_ARRAY_KEYS) if (!Array.isArray(model[k])) return { ok: false, error: `ช่อง ${k} ต้องเป็นรายการ` }
   for (const k of MODEL_OBJECT_KEYS) if (!isPlainObject(model[k])) return { ok: false, error: `ช่อง ${k} ต้องเป็นก้อนข้อมูล` }
+  for (const k of MODEL_OPTIONAL_OBJECT_KEYS) if (k in model && !isPlainObject(model[k])) return { ok: false, error: `ช่อง ${k} ต้องเป็นก้อนข้อมูล` }
   if (typeof model.hasSnapshot !== 'boolean') return { ok: false, error: 'ช่อง hasSnapshot ต้องเป็นจริง/เท็จ' }
   if (!model.title || !model.companyName || !model.periodLabel) return { ok: false, error: 'ก้อนรายงานขาดหัวเรื่อง' }
   const t = model.totals

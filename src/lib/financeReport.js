@@ -4,7 +4,7 @@
 // กติกา: ตัวเลขทุกตัวมาจาก summary ของ financeSummary.js เท่านั้น ไม่คำนวณใหม่ ไม่ประมาณ · ค่า null (คิดตามงบไม่ได้) แสดง — ห้ามแสดงเป็น 0 ·
 // แสดงเฉพาะส่วนประกอบรายได้ที่ติ๊กนับ สัญญาที่นับ (สัญญาที่ไม่นับบอกแค่ชื่อกับเหตุผล) ยอดค่าใช้จ่ายรายเดือนและผู้รับเงินรายใหญ่ — ไม่มีตารางรายใบ ไม่มีรายการในใบ
 // หน้าต่างพิมพ์ไม่มีตัวแปร CSS ของธีม จึงใช้รหัสสีจริงและสีกลาง (ตามกติกาหน้าพิมพ์ใน CLAUDE.md) · ลิงก์ฟอนต์ไม่บล็อกหน้า
-import { EXPENSE_BASES, INCOME_PARTS, PAYROLL_LABEL, PAYROLL_NOTE, PAYROLL_REASON_BOOKED, describeFormula, thaiDate, thaiMonth } from './financeSummary.js'
+import { EXPENSE_BASES, INCOME_PARTS, PAYROLL_LABEL, PAYROLL_NOTE, PAYROLL_REASON_BOOKED, RENT_LABEL, RENT_NOTE, describeFormula, thaiDate, thaiMonth } from './financeSummary.js'
 
 // ค่าเดียวกับ BRAND_HEX ใน config.js — ไม่ import config.js เพราะใช้ import.meta.env ทำให้เทสต์บน Node ล้ม (แบบเดียวกับ landDocsPrint.js)
 const BRAND_HEX = Object.freeze({ tealDk: '#0E7490', gold: '#F59E0B', orange: '#F97316', pink: '#EC4899' })
@@ -82,17 +82,31 @@ export function buildManagerReport(summary, { now = new Date(), companyName = CO
     { key: 'counted', label: 'นับเป็นรายได้', num: true },
   ]
 
+  // ค่าเช่าอาคารสำนักงานที่ไม่นับ (ติ๊กในหน้า /finance · 16 ธ.ค. 2569): ยุบเข้าแถวเดือนและยอดผู้รับเงินเลย ไม่มีแถวหักออก — ผู้จัดการเห็นตัวเลขเดียว จำนวนที่ไม่นับอยู่ในหมายเหตุ
+  const rs = summary.rent || {}
+  const rentRemoved = summary.excludeRent ? (rs.removed === null || rs.removed === undefined ? null : Number(rs.removed) || 0) : 0
+  const rentByMonth = new Map(rentRemoved > 0 ? (rs.byMonth || []).map((r) => [r.month, Number(r.amount) || 0]) : [])
+  const cut = (n, r) => Math.round(((Number(n) || 0) - (r || 0)) * 100) / 100
+  const rent = {
+    excluded: Boolean(summary.excludeRent),
+    removed: rentRemoved,
+    docs: rentRemoved > 0 ? (rs.docs || []).length : 0,
+    label: RENT_LABEL,
+    note: RENT_NOTE,
+  }
+
   // ค่าใช้จ่าย: รายเดือนตามวิธีที่เลือก · แบบเอกสารมีผู้รับเงินรายใหญ่ · แบบงบมีกลุ่มบัญชี
   const months = pnlMode
-    ? (summary.pnlMonthly || []).map((p) => ({ month: p.period, total: Number(p.totalExpenses) || 0, count: null }))
-    : (summary.expensesByMonth || []).map((m) => ({ month: m.month, total: Number(m.total) || 0, count: m.count }))
+    ? (summary.pnlMonthly || []).map((p) => ({ month: p.period, total: cut(p.totalExpenses, rentByMonth.get(p.period)), count: null }))
+    : (summary.expensesByMonth || []).map((m) => ({ month: m.month, total: cut(m.total, rentRemoved > 0 ? m.rent : 0), count: m.count }))
   const expenseDocsTotal = Number(totals.expenseDocs) || 0
-  const topVendors = pnlMode ? [] : (summary.expensesByVendor || []).slice(0, TOP_VENDORS).map((v) => ({
-    vendor: v.vendor,
-    total: Number(v.total) || 0,
-    count: v.count,
-    share: expenseDocsTotal > 0 ? Math.round((Number(v.total) / expenseDocsTotal) * 1000) / 10 : null,
-  }))
+  const vendorBase = cut(expenseDocsTotal, rentRemoved > 0 ? rentRemoved : 0)
+  const topVendors = pnlMode ? [] : (summary.expensesByVendor || [])
+    .map((v) => ({ vendor: v.vendor, total: cut(v.total, rentRemoved > 0 ? v.rent : 0), count: v.count }))
+    .filter((v) => v.total > 0)
+    .sort((a, b) => b.total - a.total)
+    .slice(0, TOP_VENDORS)
+    .map((v) => ({ ...v, share: vendorBase > 0 ? Math.round((v.total / vendorBase) * 1000) / 10 : null }))
   const pnlGroups = pnlMode ? (summary.pnlBasis?.groups || []).map((g) => ({ code: g.code, name: g.name, value: Number(g.value) || 0 })) : []
   const pnlEntries = pnlMode ? (summary.pnlBasis?.entries || []) : []
   const pnlEntriesLabel = !pnlEntries.length ? ''
@@ -136,7 +150,12 @@ export function buildManagerReport(summary, { now = new Date(), companyName = CO
   if (notCounted.length) notes.push(`ยังไม่รวม: ${notCounted.join(' · ')} (เงินส่วนนี้โดยปกติเป็นของนายทุน — นับเพิ่มได้เมื่อผู้จัดการให้นับ)`)
   if (excluded.length) notes.push(`ไม่นับ ${excluded.length} สัญญา: ${excludedByReason.map((x) => `${x.reason} ${x.count}`).join(' · ')}`)
   notes.push(`ค่าใช้จ่ายหักแบบ ${basis.label}: ${basis.note}${pnlMode ? (pnlEntriesLabel ? ` · ${pnlEntriesLabel}` : '') : ` · ${counts.expenses ?? 0} ใบ`}`)
-  if (expenses === null) notes.push(`คิดค่าใช้จ่ายตามงบในช่วงนี้ไม่ได้ จึงไม่แสดงตัวเลข (ไม่ใช่ศูนย์): ${summary.expenseReason || ''}`.trim())
+  if (expenses === null) notes.push(`${pnlMode && totals.expensePnl === null ? 'คิดค่าใช้จ่ายตามงบในช่วงนี้ไม่ได้' : `คิดค่าใช้จ่ายโดยไม่นับ${RENT_LABEL}ไม่ได้`} จึงไม่แสดงตัวเลข (ไม่ใช่ศูนย์): ${summary.expenseReason || ''}`.trim())
+  if (rent.excluded && rentRemoved !== null) {
+    notes.push(rentRemoved > 0
+      ? `ไม่นับ${RENT_LABEL} ${formatBaht(rentRemoved)} บาท (${rent.docs} ใบ) เป็นค่าใช้จ่ายในรายงานนี้ ยอดรายเดือนและยอดรวมหักออกแล้ว · ${RENT_NOTE}`
+      : `เลือกไม่นับ${RENT_LABEL} แต่ช่วงนี้ไม่มีใบค่าเช่า`)
+  }
   if (payrollIncluded) {
     const booked = (pr.rows || []).filter((r) => r.removed > 0 || (r.removed === undefined && r.bookedInFlowAccount)).length
     if (payroll.inPnlMonths.length) {
@@ -169,9 +188,10 @@ export function buildManagerReport(summary, { now = new Date(), companyName = CO
     expenseBasisLabel: basis.label,
     expenseReason: summary.expenseReason || '',
     pnlEntriesLabel,
-    totals: { income, expenses, expenseFlowAccount, payroll: payroll.total, net, advanceEstimate, expenseDocs: expenseDocsTotal },
+    totals: { income, expenses, expenseFlowAccount, payroll: payroll.total, net, advanceEstimate, expenseDocs: expenseDocsTotal, rent: rentRemoved },
     counts: { contracts: counts.contracts ?? rows.length, included: counts.included ?? included.length, receipts: counts.receipts ?? 0, expenses: counts.expenses ?? 0, payrollMonths: payroll.countedMonths },
     payroll,
+    rent,   // ไม่นับค่าเช่าอาคารสำนักงาน (16 ธ.ค. 2569) — ก้อนลิงก์รุ่นก่อนไม่มีช่องนี้ = นับค่าเช่าตามเดิม
     incomeParts,
     notCounted,
     columns,
@@ -301,8 +321,11 @@ export function renderManagerReportHtml(model, { autoPrint = true, hint = '' } =
   const flowTotal = m.totals.expenseFlowAccount === undefined ? m.totals.expenses : m.totals.expenseFlowAccount
   // หักตามงบ + ติ๊กหักค่าจ้าง: ยอดรวมเป็นยอดหลังหักเงินเดือนที่ FlowAccount ลงไว้ออกแล้ว — ไม่มีแถวหักออกในรายงานผู้จัดการ (เจ้าของสั่ง 15 ธ.ค. 2569 "ไม่ต้องใส่ข้อความ เป็นตัวเลขเดียวกัน")
   // จำนวนที่หักออกบอกครั้งเดียวในหมายเหตุ · แถวรวมยังแสดงแม้ช่วงนี้ไม่มีงบรายเดือนให้ลงตาราง เมื่อมีการหักออก
-  const hasRemoval = Boolean(m.payroll && m.payroll.included && m.payroll.flowaccountSalaryRemoved > 0)
-  const totalTable = `<table><tfoot><tr class="total"><td>รวมค่าใช้จ่าย${m.expenseBasis === 'pnl' ? 'ตามงบ' : ''} FlowAccount${m.pnlEntriesLabel ? ` (${esc(m.pnlEntriesLabel)})` : ''}</td><td class="num">${money(flowTotal)}</td></tr></tfoot></table>`
+  // ไม่นับค่าเช่าอาคารสำนักงาน (16 ธ.ค. 2569): แถวเดือนหักค่าเช่าแล้วตั้งแต่ buildManagerReport · ป้ายแถวรวมบอกว่าไม่นับ (ก้อนลิงก์รุ่นก่อนไม่มี m.rent = นับตามเดิม)
+  const rentOff = Boolean(m.rent && m.rent.excluded && m.rent.removed > 0)
+  const hasRemoval = Boolean((m.payroll && m.payroll.included && m.payroll.flowaccountSalaryRemoved > 0) || rentOff)
+  const totalTags = [m.pnlEntriesLabel || '', rentOff ? `ไม่นับ${m.rent.label || RENT_LABEL}` : ''].filter(Boolean)
+  const totalTable = `<table><tfoot><tr class="total"><td>รวมค่าใช้จ่าย${m.expenseBasis === 'pnl' ? 'ตามงบ' : ''} FlowAccount${totalTags.length ? ` (${esc(totalTags.join(' · '))})` : ''}</td><td class="num">${money(flowTotal)}</td></tr></tfoot></table>`
   const monthsHtml = m.months.length
     ? `<div class="cols" style="grid-template-columns: repeat(${monthChunks.length}, 1fr)">${monthChunks.map(monthTable).join('')}</div>
        ${totalTable}`
@@ -353,8 +376,8 @@ export function renderManagerReportHtml(model, { autoPrint = true, hint = '' } =
   ${m.hasSnapshot ? '' : '<div class="warn">ยังไม่มีสำเนาข้อมูล FlowAccount — ตัวเลขค่าบริการและค่าใช้จ่ายในหน้านี้เป็นศูนย์ ไม่ควรส่งผู้จัดการจนกว่าจะซิงก์</div>'}
   <div class="kpis">
     <div class="kpi" style="border-top-color:${BRAND_HEX.gold}"><div class="label">รายได้ที่นับ</div><div class="value">${money(m.totals.income)}</div><div class="sub">${m.counts.included} สัญญา · ใบเสร็จ ${m.counts.receipts} ใบ</div></div>
-    <div class="kpi" style="border-top-color:${BRAND_HEX.orange}"><div class="label">ค่าใช้จ่ายบริษัท</div><div class="value">${money(m.totals.expenses)}</div><div class="sub">${esc(m.totals.expenses === null ? 'คิดตามงบในช่วงนี้ไม่ได้' : pay && pay.total > 0 ? `FlowAccount ${formatBaht(flowTotal)} + ค่าจ้างพนักงาน ${formatBaht(pay.total)}` : m.expenseBasis === 'pnl' ? (m.pnlEntriesLabel || 'ตามงบกำไรขาดทุน') : `เอกสารค่าใช้จ่าย ${m.counts.expenses} ใบ`)}</div></div>
-    <div class="kpi" style="border-top-color:${netColor}"><div class="label">รายได้สุทธิ</div><div class="value" style="color:${netColor}">${money(m.totals.net)}</div><div class="sub">${esc(m.totals.net === null ? 'คิดไม่ได้: ค่าใช้จ่ายตามงบในช่วงนี้ไม่ครบ' : m.totals.net < 0 ? 'ติดลบ: ค่าใช้จ่ายมากกว่ารายได้ที่นับ' : 'รายได้ที่นับ − ค่าใช้จ่าย')}</div></div>
+    <div class="kpi" style="border-top-color:${BRAND_HEX.orange}"><div class="label">ค่าใช้จ่ายบริษัท</div><div class="value">${money(m.totals.expenses)}</div><div class="sub">${esc(m.totals.expenses === null ? (m.rent && m.rent.excluded && m.rent.removed === null ? 'คิดโดยไม่นับค่าเช่าไม่ได้' : 'คิดตามงบในช่วงนี้ไม่ได้') : (pay && pay.total > 0 ? `FlowAccount ${formatBaht(flowTotal)} + ค่าจ้างพนักงาน ${formatBaht(pay.total)}` : m.expenseBasis === 'pnl' ? (m.pnlEntriesLabel || 'ตามงบกำไรขาดทุน') : `เอกสารค่าใช้จ่าย ${m.counts.expenses} ใบ`) + (rentOff ? ` · ไม่นับ${m.rent.label || RENT_LABEL}` : ''))}</div></div>
+    <div class="kpi" style="border-top-color:${netColor}"><div class="label">รายได้สุทธิ</div><div class="value" style="color:${netColor}">${money(m.totals.net)}</div><div class="sub">${esc(m.totals.net === null ? (m.rent && m.rent.excluded && m.rent.removed === null ? 'คิดไม่ได้: แยกค่าเช่าออกจากค่าใช้จ่ายไม่ได้' : 'คิดไม่ได้: ค่าใช้จ่ายตามงบในช่วงนี้ไม่ครบ') : m.totals.net < 0 ? 'ติดลบ: ค่าใช้จ่ายมากกว่ารายได้ที่นับ' : 'รายได้ที่นับ − ค่าใช้จ่าย')}</div></div>
   </div>
   <div class="formula">${esc(m.formula)}</div>
 
@@ -365,7 +388,7 @@ export function renderManagerReportHtml(model, { autoPrint = true, hint = '' } =
 
   <div class="keep">
     <h2>ค่าใช้จ่ายบริษัท · ${esc(m.expenseBasisLabel)}</h2>
-    ${m.totals.expenses === null ? `<div class="warn">คิดค่าใช้จ่ายตามงบในช่วงนี้ไม่ได้ จึงไม่แสดงตัวเลข (ไม่ใช่ศูนย์): ${esc(m.expenseReason)}</div>` : ''}
+    ${m.totals.expenses === null ? `<div class="warn">${m.rent && m.rent.excluded && m.rent.removed === null ? `คิดค่าใช้จ่ายโดยไม่นับ${esc(m.rent.label || RENT_LABEL)}ไม่ได้` : 'คิดค่าใช้จ่ายตามงบในช่วงนี้ไม่ได้'} จึงไม่แสดงตัวเลข (ไม่ใช่ศูนย์): ${esc(m.expenseReason)}</div>` : ''}
     <div class="${wideMonths ? 'wide' : 'two'}">
       <div>${monthsHtml}</div>
       <div>${breakdownHtml}</div>

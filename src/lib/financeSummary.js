@@ -78,7 +78,15 @@ export const DEFAULT_PREFS = Object.freeze({
   includeUnmatched: true,       // ใบเสร็จที่ไม่ตรงกับสัญญาในระบบ ยังนับเป็นรายได้บริษัท
   expenseBasis: 'docs',         // docs | pnl (ดู EXPENSE_BASES)
   includePayroll: true,         // หักค่าจ้างพนักงานจากไฟล์เงินเดือน (นอก FlowAccount) ด้วย — เจ้าของแจ้ง 14 ธ.ค. 2569 ว่าเป็นต้นทุนที่ลืมบอก
+  excludeRent: false,           // ไม่นับค่าเช่าอาคารสำนักงานเป็นค่าใช้จ่ายในหน้านี้ (เจ้าของขอ 16 ธ.ค. 2569 · ติ๊กเลือกได้ · ค่าเริ่มต้น = นับตามบัญชี)
 })
+
+// ค่าเช่าอาคารสำนักงาน (เจ้าของขอ 16 ธ.ค. 2569): ติ๊กแล้วไม่นับเป็นค่าใช้จ่ายของหน้านี้ · ในบัญชีของบริษัทยังเป็นค่าใช้จ่ายตามปกติ
+// ระบุจากบัญชีของรายการในใบ (ค่าเช่าออฟฟิศ 53032.02 ในผังบัญชี FlowAccount) ไม่ใช่จากชื่อผู้รับเงิน — ค่าน้ำค่าไฟ (53031.xx) ของผู้รับเงินรายเดียวกันยังนับ
+export const RENT_ACCOUNT = '53032.02'
+export const RENT_PNL_GROUP = '53030'   // กลุ่มในงบที่ค่าเช่าอยู่ (ค่าใช้จ่ายสำนักงาน) — ใช้ตรวจว่างบในสำเนามีค่าเช่าก้อนนั้นจริงก่อนหักออก
+export const RENT_LABEL = 'ค่าเช่าอาคารสำนักงาน'
+export const RENT_NOTE = 'บัญชีค่าเช่าออฟฟิศ 53032.02 · ในบัญชีของบริษัทยังเป็นค่าใช้จ่ายตามปกติ · ค่าน้ำค่าไฟยังนับ'
 
 // ไฟล์เงินเดือน (ยอดรวมรายเดือนจาก scripts/finance-payroll-import.py) — คำอธิบายที่หน้าเว็บและรายงานใช้ร่วมกัน
 export const PAYROLL_LABEL = 'ค่าจ้างพนักงาน (ไฟล์เงินเดือน นอก FlowAccount)'
@@ -264,6 +272,58 @@ export const PAYMENT_LABEL = Object.freeze({
 
 // ใบนี้มีรายการในใบมากับสำเนาไหม (สำเนาที่ซิงก์ก่อน 12 ธ.ค. 2569 ไม่มี)
 export const hasExpenseItems = (doc) => Array.isArray(doc?.items) && doc.items.length > 0
+
+// ค่าเช่าในใบนี้ = ผลบวกยอดรายการที่บัญชีเป็นค่าเช่าออฟฟิศ · null = ใบไม่มีรายการในใบ (สำเนาเก่า) จึงบอกไม่ได้
+export function rentOfDoc(doc) {
+  if (!hasExpenseItems(doc)) return null
+  return round2(doc.items.reduce((s, it) => s + (String(it?.account || '').trim() === RENT_ACCOUNT ? Number(it?.total) || 0 : 0), 0))
+}
+
+// ค่าเช่าในใบค่าใช้จ่ายของช่วง (ใบที่ไม่ยกเลิก ผ่าน inPeriod แล้ว)
+// - total null + reason เมื่อบอกไม่ได้: มีใบที่ไม่มีรายการในใบ · หรือหักตามงบแต่งบในสำเนาไม่มีค่าเช่าก้อนนั้น (ใบอยู่นอกงวดงบที่ใช้ หรือกลุ่ม 53030 ของงวดน้อยกว่าค่าเช่าตามใบ = สำเนาไม่ตรงกัน)
+// - หักตามงบ: งบลงค่าเช่าตามวันที่ของใบ (ตรวจกับสำเนา 16 ธ.ค. 2569: ค่าเช่า เม.ย. 69 ที่ลงใบวันที่ 2 พ.ค. อยู่ในงบ พ.ค.) จึงจัดงวดด้วยวันที่ใบ
+// - ห้ามเดา: ไม่หักค่าเช่าที่หาในใบไม่เจอ และไม่หักจากงบเมื่อยืนยันไม่ได้ว่างบมีค่าเช่าก้อนนั้น
+export function rentForPeriod(expenses = [], { basis = 'docs', pnlBasis = null } = {}) {
+  const docs = []
+  const byMonth = new Map()
+  let unknown = 0
+  for (const e of Array.isArray(expenses) ? expenses : []) {
+    const rent = rentOfDoc(e)
+    if (rent === null) { unknown += 1; continue }
+    if (!(rent > 0)) continue
+    const month = isoDay(e.date).slice(0, 7)
+    docs.push({ serial: e.serial, date: isoDay(e.date), month, contact: e.contact, amount: rent })
+    byMonth.set(month, round2((byMonth.get(month) || 0) + rent))
+  }
+  const out = {
+    total: round2(docs.reduce((s, d) => s + d.amount, 0)),
+    docs,
+    byMonth: [...byMonth.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([month, amount]) => ({ month, amount })),
+    unknownDocs: unknown,
+    reason: '',
+  }
+  if (unknown > 0) return { ...out, total: null, reason: `สำเนา FlowAccount มีใบค่าใช้จ่าย ${unknown} ใบที่ไม่มีรายการในใบ จึงบอกไม่ได้ว่าส่วนไหนเป็นค่าเช่า — บอก Claude ว่า "ซิงก์ FlowAccount"` }
+  if (basis === 'pnl' && pnlBasis && pnlBasis.total !== null && docs.length) {
+    const annual = pnlBasis.basis === 'annual'
+    const entries = new Map((pnlBasis.entries || []).map((p) => [String(p.period), p]))
+    const perEntry = new Map()
+    for (const d of docs) {
+      const key = annual ? d.month.slice(0, 4) : d.month
+      if (!entries.has(key)) {
+        return { ...out, total: null, reason: `ใบค่าเช่า ${d.serial} อยู่นอกงวดงบที่ใช้ — สำเนาไม่ตรงกัน ซิงก์ FlowAccount ใหม่หรือหักแบบเอกสาร EXP` }
+      }
+      perEntry.set(key, round2((perEntry.get(key) || 0) + d.amount))
+    }
+    for (const [key, amount] of perEntry) {
+      const group = (entries.get(key).expenses || []).find((g) => String(g?.code) === RENT_PNL_GROUP)
+      if ((Number(group?.value) || 0) + 0.005 < amount) {
+        const label = annual ? `ปี ${Number(key) + 543}` : thaiMonth(key)
+        return { ...out, total: null, reason: `งบ${label}ในสำเนามีกลุ่มค่าใช้จ่ายสำนักงาน (${RENT_PNL_GROUP}) น้อยกว่าค่าเช่าตามใบ — สำเนาไม่ตรงกัน ซิงก์ FlowAccount ใหม่หรือหักแบบเอกสาร EXP` }
+      }
+    }
+  }
+  return out
+}
 
 // ป้ายสั้น ๆ ของเอกสารค่าใช้จ่ายหนึ่งใบ (VAT · หัก ณ ที่จ่าย · ช่องทางจ่าย · เลขอ้างอิง) — ทุกค่ามาจากสำเนา ไม่คำนวณเพิ่ม
 export function expenseDocTags(doc) {
@@ -477,6 +537,7 @@ export function buildFinanceSummary(input = {}, prefs = DEFAULT_PREFS) {
   const include = prefs.include || {}
   const includeUnmatched = prefs.includeUnmatched !== false
   const includePayroll = prefs.includePayroll !== false
+  const excludeRent = prefs.excludeRent === true
   const snapshot = input.snapshot || null
   const payrollFile = input.payroll && typeof input.payroll === 'object' ? input.payroll : null
   const today = isoDay(input.today) || localToday()
@@ -592,12 +653,14 @@ export function buildFinanceSummary(input = {}, prefs = DEFAULT_PREFS) {
     const ym = isoDay(e.date).slice(0, 7)
     const m = byMonthMap.get(ym) || { month: ym, total: 0, count: 0, docs: [] }
     m.total = round2(m.total + (Number(e.total) || 0))
+    m.rent = round2((m.rent || 0) + (rentOfDoc(e) || 0))   // ค่าเช่าในใบของเดือนนี้ (หน้าเว็บ/รายงานหักออกเมื่อติ๊กไม่นับค่าเช่า)
     m.count += 1
     m.docs.push(e)
     byMonthMap.set(ym, m)
     const vendor = String(e.contact || '').replace(/\s+/g, ' ').trim() || '(ไม่ระบุ)'
     const v = byVendorMap.get(vendor) || { vendor, total: 0, count: 0, docs: [] }
     v.total = round2(v.total + (Number(e.total) || 0))
+    v.rent = round2((v.rent || 0) + (rentOfDoc(e) || 0))
     v.count += 1
     v.docs.push(e)
     byVendorMap.set(vendor, v)
@@ -625,16 +688,22 @@ export function buildFinanceSummary(input = {}, prefs = DEFAULT_PREFS) {
   const payrollCounted = payrollOn ? payrollBasis.total : 0
   // หักตามงบ: เงินเดือนที่ FlowAccount ลงไว้แล้ว (ก.ย. 68 – ม.ค. 69 · flowaccount_salary) เอาออกจากงบ เพราะหักจากไฟล์เงินเดือนแทน (เจ้าของ 15 ธ.ค. 2569) · ไม่ติ๊ก = งบตามเดิม
   const flowaccountSalaryRemoved = payrollOn && expenseBasis === 'pnl' && pnlBasis.total !== null ? payrollBasis.bookedInFlowAccountTotal : 0
-  const expenseFlowAccount = expenseBasis === 'pnl' ? (pnlBasis.total === null ? null : round2(pnlBasis.total - flowaccountSalaryRemoved)) : expenseTotal
+  // ค่าเช่าอาคารสำนักงาน: ติ๊กไม่นับ = หักออกจากส่วน FlowAccount ทั้งสองวิธี · บอกไม่ได้ (rentBasis.total null) = ค่าใช้จ่ายเป็น null ห้ามเดา
+  const rentBasis = rentForPeriod(expenses, { basis: expenseBasis, pnlBasis })
+  const rentRemoved = excludeRent ? rentBasis.total : 0
+  const flowBase = expenseBasis === 'pnl' ? (pnlBasis.total === null ? null : round2(pnlBasis.total - flowaccountSalaryRemoved)) : expenseTotal
+  const expenseFlowAccount = flowBase === null || rentRemoved === null ? null : round2(flowBase - rentRemoved)
   const expenseUsed = expenseFlowAccount === null ? null : round2(expenseFlowAccount + payrollCounted)
+  const expenseReason = expenseBasis === 'pnl' && pnlBasis.total === null ? pnlBasis.reason : rentRemoved === null ? rentBasis.reason : ''
 
   return {
     period,
     parts,
     includeUnmatched,
     includePayroll,
+    excludeRent,
     expenseBasis,
-    expenseReason: expenseBasis === 'pnl' ? pnlBasis.reason : '',
+    expenseReason,
     snapshotAt: snapshot?.fetched_at || null,
     hasSnapshot: Boolean(snapshot),
     hasPayroll: Boolean(payrollFile),
@@ -649,6 +718,11 @@ export function buildFinanceSummary(input = {}, prefs = DEFAULT_PREFS) {
       flowaccountSalaryRemoved,   // เงินเดือนที่ FlowAccount ลงไว้ซึ่งถูกหักออกจากงบ (เฉพาะหักตามงบ + ติ๊กหักค่าจ้าง)
       today,
     },
+    rent: {
+      ...rentBasis,
+      excluded: excludeRent,
+      removed: rentRemoved,   // ค่าเช่าที่หักออกจากค่าใช้จ่ายจริง (0 เมื่อไม่ติ๊ก · null เมื่อติ๊กแต่บอกไม่ได้)
+    },
     rows,
     unmatchedReceipts,
     unmatchedTotal,
@@ -660,7 +734,8 @@ export function buildFinanceSummary(input = {}, prefs = DEFAULT_PREFS) {
       unmatched: unmatchedCounted,
       income,
       expenses: expenseUsed,          // FlowAccount ตามวิธีที่เลือก + ค่าจ้างพนักงาน (เมื่อติ๊ก) · null = คิดตามงบไม่ได้ในช่วงนี้
-      expenseFlowAccount,             // ส่วนของ FlowAccount อย่างเดียว (null เมื่องบไม่ครบ · หักตามงบ = งบ − เงินเดือนที่ FlowAccount ลงไว้)
+      expenseFlowAccount,             // ส่วนของ FlowAccount อย่างเดียว (null เมื่องบไม่ครบหรือติ๊กไม่นับค่าเช่าแต่บอกไม่ได้ · หักตามงบ = งบ − เงินเดือนที่ FlowAccount ลงไว้ · ติ๊กไม่นับค่าเช่า = − ค่าเช่า)
+      rent: rentRemoved,              // ค่าเช่าที่ไม่นับ (0 เมื่อไม่ติ๊ก · null เมื่อติ๊กแต่บอกไม่ได้)
       payroll: payrollCounted,        // ค่าจ้างพนักงานที่หักจริง (0 เมื่อไม่ติ๊กหรือไม่มีไฟล์)
       expenseDocs: expenseTotal,      // เอกสาร EXP ในช่วง (มีเสมอ)
       expensePnl: pnlBasis.total,     // ตามงบในช่วง (null เมื่องบไม่ครบ)
@@ -672,6 +747,7 @@ export function buildFinanceSummary(input = {}, prefs = DEFAULT_PREFS) {
       receipts: rows.reduce((s, r) => s + (r.included ? r.feeDocs.length : 0), 0) + (includeUnmatched ? unmatchedReceipts.length : 0),
       expenses: expenses.length,
       expensesWithItems: expenses.filter(hasExpenseItems).length,   // 0 ทั้งที่มีใบ = สำเนาเก่าที่ยังไม่ได้ดึงรายการในใบ
+      rentDocs: rentBasis.docs.length,   // ใบที่มีค่าเช่าอาคารสำนักงานในช่วง (นับเสมอ ไม่ขึ้นกับช่องติ๊ก)
       payrollMonths: includePayroll && payrollFile ? payrollBasis.countedMonths : 0,
     },
     expenses: expensesSorted,
@@ -697,7 +773,8 @@ export function describeFormula(summary) {
   // ทุกเดือนในช่วงอยู่ในงบแล้ว (ไม่มีเดือนที่หักจากไฟล์) = ไม่มีเทอมค่าจ้างแยก
   const counted = summary.payroll?.countedMonths === undefined ? true : summary.payroll.countedMonths > 0
   const payroll = on && counted ? ' − ค่าจ้างพนักงานตามไฟล์เงินเดือน' : ''
-  return `รายได้สุทธิ = ${income} − ${expense}${inPnl ? ' (รวมเงินเดือนที่ลงผ่านโมดูลเงินเดือน)' : ''}${payroll}`
+  const expenseNotes = [inPnl ? 'รวมเงินเดือนที่ลงผ่านโมดูลเงินเดือน' : '', summary.excludeRent ? `ไม่นับ${RENT_LABEL}` : ''].filter(Boolean)
+  return `รายได้สุทธิ = ${income} − ${expense}${expenseNotes.length ? ` (${expenseNotes.join(' · ')})` : ''}${payroll}`
 }
 
 // ตรวจไฟล์เงินเดือน (ยอดรวมรายเดือนจาก scripts/finance-payroll-import.py) ก่อนใช้ — คืนรายการข้อผิดพลาด ว่าง = ใช้ได้

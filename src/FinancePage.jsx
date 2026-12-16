@@ -9,7 +9,7 @@ import { BRAND } from './lib/config.js'
 import { withAlpha } from './lib/theme.js'
 import { getAllTopups, getContractStatuses, getCustomers, getPaymentAdditions, getPaymentRecords } from './lib/api.js'
 import {
-  DEFAULT_PREFS, EXPENSE_BASES, INCOME_PARTS, INCOME_TYPE_LABEL, PAYROLL_LABEL, PAYROLL_NOTE, buildFinanceSummary, describeFormula, docsVsPnlNote, expenseDocTags, hasExpenseItems, isoDay, thaiDate, thaiMonth, validatePayroll, validateSnapshot,
+  DEFAULT_PREFS, EXPENSE_BASES, INCOME_PARTS, INCOME_TYPE_LABEL, PAYROLL_LABEL, PAYROLL_NOTE, RENT_LABEL, RENT_NOTE, buildFinanceSummary, describeFormula, docsVsPnlNote, expenseDocTags, hasExpenseItems, rentOfDoc, isoDay, thaiDate, thaiMonth, validatePayroll, validateSnapshot,
 } from './lib/financeSummary.js'
 import { openManagerReport } from './lib/financeReport.js'
 import FinanceSharePanel from './components/FinanceSharePanel.jsx'
@@ -121,7 +121,7 @@ function ExpenseDocDetail({ doc }) {
 
 // เอกสารทุกใบของเดือนหรือผู้รับเงินที่กดเลือก พร้อมรายการในใบ — ตารางเต็มความกว้างใต้ตารางสรุป (กดครั้งเดียวเห็นครบ — เจ้าของขอ 12 ธ.ค. 2569)
 // ไม่กางในคอลัมน์สรุปเพราะกว้างแค่ ~260px รายการถูกบีบจนอ่านไม่ออก · หนึ่งใบ = แถวหัวใบ (เลขที่ วันที่ ผู้รับเงิน ยอดใบ) ครอบแถวรายการด้วย rowSpan
-function ExpenseDocSheet({ title, docs, onClose }) {
+function ExpenseDocSheet({ title, docs, onClose, rentExcluded = false }) {
   const ref = useRef(null)
   useEffect(() => { ref.current?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' }) }, [])
   const cell = { ...tdStyle, padding: '5px 8px', fontSize: 12 }
@@ -149,7 +149,9 @@ function ExpenseDocSheet({ title, docs, onClose }) {
         </thead>
         <tbody>
           {docs.map((e) => {
-            const tags = expenseDocTags(e)
+            // ไม่นับค่าเช่า (ติ๊กในการ์ดค่าใช้จ่าย): บอกที่ใบว่าส่วนไหนไม่นับ · ยอดใบยังแสดงตามเอกสาร
+            const rent = rentExcluded ? rentOfDoc(e) : null
+            const tags = [...(rent > 0 ? [`ไม่นับ: ${RENT_LABEL} ${baht(rent)}`] : []), ...expenseDocTags(e)]
             const rows = hasExpenseItems(e) ? e.items : [null]
             const hasFoot = tags.length > 0 || Boolean(e.note)
             const span = rows.length + (hasFoot ? 1 : 0)
@@ -357,6 +359,11 @@ export default function FinancePage({ onBack }) {
   }
   const foldedRemoval = (summary?.pnlMonthly || []).reduce((s, p) => s + (removedByMonth.get(p.period) || 0), 0)
   const unfoldedRemoval = summary ? Math.round(((summary.payroll?.flowaccountSalaryRemoved || 0) - foldedRemoval) * 100) / 100 : 0
+  // ค่าเช่าอาคารสำนักงานที่ไม่นับ (ติ๊กในการ์ดค่าใช้จ่าย · 16 ธ.ค. 2569): ยุบเข้าแถวเดือนแบบเดียวกับเงินเดือนข้างบน · หักไม่ได้ (null) = ไม่ยุบ ตัวเลขรวมเป็น — อยู่แล้ว
+  const rentOff = Boolean(summary?.excludeRent) && summary?.rent?.removed > 0
+  const rentByMonth = new Map(rentOff ? (summary.rent.byMonth || []).map((r) => [r.month, r.amount]) : [])
+  const foldedRent = (summary?.pnlMonthly || []).reduce((s, p) => s + (rentByMonth.get(p.period) || 0), 0)
+  const unfoldedRent = rentOff ? Math.round((summary.rent.removed - foldedRent) * 100) / 100 : 0
   const basisInfo = EXPENSE_BASES.find((b) => b.key === (summary?.expenseBasis || 'docs')) || EXPENSE_BASES[0]
   const pnlEntriesLabel = (() => {
     const b = summary?.pnlBasis
@@ -443,15 +450,15 @@ export default function FinancePage({ onBack }) {
               value={expenseUsed === null ? '—' : `฿${baht(expenseUsed)}`}
               sub={expenseUsed === null
                 ? summary.expenseReason
-                : summary.totals.payroll > 0
+                : (summary.totals.payroll > 0
                   ? `FlowAccount ฿${baht(summary.totals.expenseFlowAccount)} · ค่าจ้างพนักงาน ฿${baht(summary.totals.payroll)} (${summary.counts.payrollMonths} เดือน)`
-                  : pnlMode ? pnlEntriesLabel : `${summary.counts.expenses} ใบ จาก FlowAccount`}
+                  : pnlMode ? pnlEntriesLabel : `${summary.counts.expenses} ใบ จาก FlowAccount`) + (rentOff ? ` · ไม่นับ${RENT_LABEL} ฿${baht(summary.rent.removed)}` : '')}
               color={BRAND.orange}
             />
             <Kpi
               label="รายได้สุทธิ"
               value={net === null ? '—' : `฿${baht(net)}`}
-              sub={net === null ? 'คิดไม่ได้: ค่าใช้จ่ายตามงบในช่วงนี้ไม่ครบ (ดูการ์ดค่าใช้จ่าย)' : net < 0 ? 'ติดลบ: ค่าใช้จ่ายมากกว่ารายได้ที่นับ' : 'รายได้ที่นับ − ค่าใช้จ่าย'}
+              sub={net === null ? `คิดไม่ได้: ${summary.expenseReason || 'ค่าใช้จ่ายในช่วงนี้คิดไม่ได้'} (ดูการ์ดค่าใช้จ่าย)` : net < 0 ? 'ติดลบ: ค่าใช้จ่ายมากกว่ารายได้ที่นับ' : 'รายได้ที่นับ − ค่าใช้จ่าย'}
               color={net === null ? BRAND.textSec : net < 0 ? BRAND.pink : BRAND.teal}
             />
             <Kpi label="สัญญาที่ไม่นับ" value={`${summary.counts.contracts - summary.counts.included}`} sub="เงินทุนของบริษัท / ยกเลิก" color={BRAND.textSec} />
@@ -593,9 +600,24 @@ export default function FinancePage({ onBack }) {
             <div style={{ fontSize: 11, color: BRAND.textMut, marginTop: 6 }}>
               หักแบบ <b style={{ color: BRAND.textSec }}>{basisInfo.label}</b> · {basisInfo.note} · ในช่วงที่เลือก
             </div>
-            {pnlMode && expenseUsed === null && (
+            {/* ค่าเช่าอาคารสำนักงาน (เจ้าของขอ 16 ธ.ค. 2569): ติ๊กแล้วไม่นับเป็นค่าใช้จ่ายของหน้านี้ ทั้งสองวิธีหัก · ไม่ติ๊กไม่พิมพ์ในหน้าเต็ม */}
+            <label className={summary.excludeRent ? '' : 'fin-no-print'} style={{ display: 'flex', gap: 10, alignItems: 'flex-start', marginTop: 10, padding: '8px 12px', borderRadius: 10, border: `1px solid ${summary.excludeRent ? BRAND.teal : BRAND.border}`, background: summary.excludeRent ? withAlpha(BRAND.teal, '0F') : 'transparent', cursor: 'pointer' }}>
+              <input className="fin-no-print" type="checkbox" checked={summary.excludeRent} onChange={(e) => setPrefs((p) => ({ ...p, excludeRent: e.target.checked }))} style={{ marginTop: 3 }} />
+              <div style={{ flex: 1 }}>
+                <div style={{ fontSize: 12, fontWeight: 700, color: BRAND.textPri }}>ไม่นับ{RENT_LABEL}เป็นค่าใช้จ่าย</div>
+                <div style={{ fontSize: 11, color: BRAND.textMut, marginTop: 2 }}>
+                  {summary.rent.total === null ? 'บอกไม่ได้ว่าส่วนไหนเป็นค่าเช่า' : `${summary.counts.rentDocs} ใบในช่วงนี้`} · {RENT_NOTE}
+                </div>
+              </div>
+              <span style={{ fontSize: 13, fontWeight: 800, color: summary.excludeRent ? BRAND.teal : BRAND.textMut, fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
+                {summary.rent.total === null ? '—' : summary.excludeRent ? `−฿${baht(summary.rent.total)}` : `฿${baht(summary.rent.total)}`}
+              </span>
+            </label>
+            {expenseUsed === null && (
               <div style={{ marginTop: 10 }}>
-                <Notice tone="warn">คิดค่าใช้จ่ายตามงบในช่วงนี้ไม่ได้ จึงไม่แสดงตัวเลข (ไม่ใช่ศูนย์): {summary.expenseReason}</Notice>
+                <Notice tone="warn">
+                  {pnlMode && summary.totals.expensePnl === null ? 'คิดค่าใช้จ่ายตามงบในช่วงนี้ไม่ได้' : `คิดค่าใช้จ่ายโดยไม่นับ${RENT_LABEL}ไม่ได้`} จึงไม่แสดงตัวเลข (ไม่ใช่ศูนย์): {summary.expenseReason}
+                </Notice>
               </div>
             )}
             {!pnlMode && summary.counts.expenses > 0 && summary.counts.expensesWithItems === 0 && (
@@ -612,13 +634,15 @@ export default function FinancePage({ onBack }) {
                       <tbody>
                         {summary.pnlMonthly.map((p) => {
                           const removed = removedByMonth.get(p.period) || 0
+                          const rent = rentByMonth.get(p.period) || 0
+                          const cuts = [removed > 0 ? `เงินเดือนที่ FlowAccount ลงไว้ ${baht(removed)}` : '', rent > 0 ? `${RENT_LABEL} ${baht(rent)}` : ''].filter(Boolean)
                           return (
                             <tr key={p.period}>
                               <td style={{ ...tdStyle, padding: '5px 8px', fontSize: 12 }}>
                                 {thaiMonth(p.period)}
-                                {removed > 0 && <div style={{ fontSize: 11, color: BRAND.textMut }}>งบ {baht(p.totalExpenses)} − เงินเดือนที่ FlowAccount ลงไว้ {baht(removed)}</div>}
+                                {cuts.length > 0 && <div style={{ fontSize: 11, color: BRAND.textMut }}>งบ {baht(p.totalExpenses)} − {cuts.join(' − ')}</div>}
                               </td>
-                              <td style={{ ...numStyle, padding: '5px 8px', fontSize: 12 }}>{baht(removed > 0 ? Math.round((p.totalExpenses - removed) * 100) / 100 : p.totalExpenses)}</td>
+                              <td style={{ ...numStyle, padding: '5px 8px', fontSize: 12 }}>{baht(cuts.length ? Math.round((p.totalExpenses - removed - rent) * 100) / 100 : p.totalExpenses)}</td>
                             </tr>
                           )
                         })}
@@ -631,9 +655,15 @@ export default function FinancePage({ onBack }) {
                             <td style={{ ...numStyle, padding: '6px 8px', fontSize: 12, color: BRAND.textSec }}>−{baht(unfoldedRemoval)}</td>
                           </tr>
                         )}
+                        {unfoldedRent > 0 && (
+                          <tr>
+                            <td style={{ ...tdStyle, padding: '6px 8px', fontSize: 11, color: BRAND.textSec }}>ไม่นับ{RENT_LABEL} (เดือนที่ไม่มีงบรายเดือนในตาราง)</td>
+                            <td style={{ ...numStyle, padding: '6px 8px', fontSize: 12, color: BRAND.textSec }}>−{baht(unfoldedRent)}</td>
+                          </tr>
+                        )}
                         {/* ตารางนี้เป็นส่วนของ FlowAccount: ผลบวกรายเดือน (− เงินเดือนที่ลงไว้) = แถวนี้ · ค่าจ้างพนักงานแยกบรรทัดแล้วค่อยรวมเป็น "รวมที่หัก" (เจ้าของ 15 ธ.ค. 2569: แถวรวมเดิมโชว์ยอดรวมค่าจ้างใต้ตารางรายเดือน อ่านแล้วบวกไม่ลง) */}
                         <tr>
-                          <td style={{ ...tdStyle, padding: '6px 8px', fontWeight: 800, fontSize: 12 }}>{summary.totals.payroll > 0 ? 'รวมค่าใช้จ่าย FlowAccount' : 'รวมที่หัก'}{pnlEntriesLabel ? ` (${pnlEntriesLabel})` : ''}</td>
+                          <td style={{ ...tdStyle, padding: '6px 8px', fontWeight: 800, fontSize: 12 }}>{summary.totals.payroll > 0 ? 'รวมค่าใช้จ่าย FlowAccount' : 'รวมที่หัก'}{(() => { const tags = [pnlEntriesLabel, summary.excludeRent ? `ไม่นับ${RENT_LABEL}` : ''].filter(Boolean); return tags.length ? ` (${tags.join(' · ')})` : '' })()}</td>
                           <td style={{ ...numStyle, padding: '6px 8px', fontWeight: 800, fontSize: 12, color: summary.totals.payroll > 0 ? BRAND.textPri : BRAND.orange }}>{summary.totals.expenseFlowAccount === null ? '—' : baht(summary.totals.expenseFlowAccount)}</td>
                         </tr>
                         {summary.totals.payroll > 0 && (
@@ -678,18 +708,22 @@ export default function FinancePage({ onBack }) {
                         {summary.expensesByMonth.map((m) => (
                           <React.Fragment key={m.month}>
                             <tr {...toggleRowProps(Boolean(openMonths[m.month]), () => toggleMonth(m.month), 'กดเพื่อดูเอกสารและรายการในใบของเดือนนี้')}>
-                              <td style={{ ...tdStyle, padding: '5px 8px', fontSize: 12 }}>{chevron(Boolean(openMonths[m.month]))}{thaiMonth(m.month)}</td>
+                              <td style={{ ...tdStyle, padding: '5px 8px', fontSize: 12 }}>
+                                {chevron(Boolean(openMonths[m.month]))}{thaiMonth(m.month)}
+                                {rentOff && m.rent > 0 && <div style={{ fontSize: 11, color: BRAND.textMut }}>เอกสาร {baht(m.total)} − {RENT_LABEL} {baht(m.rent)}</div>}
+                              </td>
                               <td style={{ ...tdStyle, padding: '5px 8px', fontSize: 11, color: BRAND.textMut }}>{m.count} ใบ</td>
-                              <td style={{ ...numStyle, padding: '5px 8px', fontSize: 12 }}>{baht(m.total)}</td>
+                              <td style={{ ...numStyle, padding: '5px 8px', fontSize: 12 }}>{baht(rentOff && m.rent > 0 ? Math.round((m.total - m.rent) * 100) / 100 : m.total)}</td>
                             </tr>
                           </React.Fragment>
                         ))}
                         {summary.expensesByMonth.length === 0 && <tr><td style={{ ...tdStyle, color: BRAND.textMut, fontSize: 12 }}>ไม่มีเอกสารค่าใช้จ่ายในช่วงนี้</td></tr>}
                       </tbody>
                       <tfoot>
+                        {/* ไม่นับค่าเช่า: แถวรายเดือนหักค่าเช่าแล้ว แถวรวมจึงเป็นยอดหลังหัก (expenseFlowAccount) · ไม่ติ๊ก = เอกสาร EXP ทุกใบ */}
                         <tr>
-                          <td style={{ ...tdStyle, padding: '6px 8px', fontWeight: 800, fontSize: 12 }} colSpan={2}>รวม</td>
-                          <td style={{ ...numStyle, padding: '6px 8px', fontWeight: 800, fontSize: 12, color: BRAND.orange }}>{baht(summary.totals.expenseDocs)}</td>
+                          <td style={{ ...tdStyle, padding: '6px 8px', fontWeight: 800, fontSize: 12 }} colSpan={2}>{summary.excludeRent ? `รวม (ไม่นับ${RENT_LABEL})` : 'รวม'}</td>
+                          <td style={{ ...numStyle, padding: '6px 8px', fontWeight: 800, fontSize: 12, color: BRAND.orange }}>{summary.excludeRent ? (summary.totals.expenseFlowAccount === null ? '—' : baht(summary.totals.expenseFlowAccount)) : baht(summary.totals.expenseDocs)}</td>
                         </tr>
                       </tfoot>
                     </table>
@@ -703,9 +737,12 @@ export default function FinancePage({ onBack }) {
                         {summary.expensesByVendor.slice(0, showExpenses ? 50 : 8).map((v) => (
                           <React.Fragment key={v.vendor}>
                             <tr {...toggleRowProps(Boolean(openVendors[v.vendor]), () => toggleVendor(v.vendor), 'กดเพื่อดูเอกสารและรายการในใบของผู้รับเงินรายนี้')}>
-                              <td style={{ ...tdStyle, padding: '5px 8px', fontSize: 12 }}>{chevron(Boolean(openVendors[v.vendor]))}{v.vendor}</td>
+                              <td style={{ ...tdStyle, padding: '5px 8px', fontSize: 12 }}>
+                                {chevron(Boolean(openVendors[v.vendor]))}{v.vendor}
+                                {rentOff && v.rent > 0 && <div style={{ fontSize: 11, color: BRAND.textMut }}>เอกสาร {baht(v.total)} − {RENT_LABEL} {baht(v.rent)}</div>}
+                              </td>
                               <td style={{ ...tdStyle, padding: '5px 8px', fontSize: 11, color: BRAND.textMut, whiteSpace: 'nowrap' }}>{v.count} ใบ</td>
-                              <td style={{ ...numStyle, padding: '5px 8px', fontSize: 12 }}>{baht(v.total)}</td>
+                              <td style={{ ...numStyle, padding: '5px 8px', fontSize: 12 }}>{baht(rentOff && v.rent > 0 ? Math.round((v.total - v.rent) * 100) / 100 : v.total)}</td>
                             </tr>
                           </React.Fragment>
                         ))}
@@ -738,10 +775,10 @@ export default function FinancePage({ onBack }) {
             {!pnlMode && (summary.expensesByMonth.some((m) => openMonths[m.month]) || summary.expensesByVendor.some((v) => openVendors[v.vendor])) && (
               <div style={{ marginTop: 14, display: 'grid', gap: 12 }}>
                 {summary.expensesByMonth.filter((m) => openMonths[m.month]).map((m) => (
-                  <ExpenseDocSheet key={`m-${m.month}`} title={`${thaiMonth(m.month)} · ${m.count} ใบ · ฿${baht(m.total)}`} docs={m.docs} onClose={() => toggleMonth(m.month)} />
+                  <ExpenseDocSheet key={`m-${m.month}`} title={`${thaiMonth(m.month)} · ${m.count} ใบ · ฿${baht(m.total)}`} docs={m.docs} rentExcluded={summary.excludeRent} onClose={() => toggleMonth(m.month)} />
                 ))}
                 {summary.expensesByVendor.filter((v) => openVendors[v.vendor]).map((v) => (
-                  <ExpenseDocSheet key={`v-${v.vendor}`} title={`${v.vendor} · ${v.count} ใบ · ฿${baht(v.total)}`} docs={v.docs} onClose={() => toggleVendor(v.vendor)} />
+                  <ExpenseDocSheet key={`v-${v.vendor}`} title={`${v.vendor} · ${v.count} ใบ · ฿${baht(v.total)}`} docs={v.docs} rentExcluded={summary.excludeRent} onClose={() => toggleVendor(v.vendor)} />
                 ))}
               </div>
             )}
@@ -865,7 +902,7 @@ export default function FinancePage({ onBack }) {
               <div style={{ fontSize: 13, fontWeight: 800, color: BRAND.textPri }}>รายได้สุทธิ{summary.period ? ` ${summary.period.label}` : ' ทั้งหมด'}</div>
               <div style={{ fontSize: 26, fontWeight: 800, color: net === null ? BRAND.textSec : net < 0 ? BRAND.pink : BRAND.teal, fontVariantNumeric: 'tabular-nums' }}>{net === null ? '—' : `฿${baht(net)}`}</div>
               <div style={{ fontSize: 12, color: BRAND.textSec }}>
-                = รายได้ที่นับ ฿{baht(summary.totals.income)} − ค่าใช้จ่าย{pnlMode ? 'ตามงบ' : ''} FlowAccount {summary.totals.expenseFlowAccount === null ? '(คิดตามงบไม่ได้ในช่วงนี้)' : `฿${baht(summary.totals.expenseFlowAccount)}`}
+                = รายได้ที่นับ ฿{baht(summary.totals.income)} − ค่าใช้จ่าย{pnlMode ? 'ตามงบ' : ''} FlowAccount{summary.excludeRent ? ` (ไม่นับ${RENT_LABEL})` : ''} {summary.totals.expenseFlowAccount === null ? (summary.excludeRent && summary.totals.rent === null ? '(แยกค่าเช่าออกไม่ได้ในช่วงนี้)' : '(คิดตามงบไม่ได้ในช่วงนี้)') : `฿${baht(summary.totals.expenseFlowAccount)}`}
                 {summary.totals.payroll > 0 ? ` − ค่าจ้างพนักงาน ฿${baht(summary.totals.payroll)}` : ''}
               </div>
             </div>
