@@ -194,6 +194,46 @@ test('รายการลิงก์: ต้องล็อกอิน · �
   assert.ok(!('model' in s) && !('pin' in s) && !('pin_hash' in s))
 })
 
+test('ดูเนื้อหาของเจ้าของ (16 ธ.ค. 2569): ต้องล็อกอิน · ไม่ใช้ PIN · ไม่เขียนไฟล์ใด ๆ ไม่ลดจำนวนครั้ง · ดูได้แม้หมดอายุหรือยกเลิก', async () => {
+  const { store, clock, call } = setup()
+  await call('POST', { auth: true, body: { action: 'create', model: sampleModel(), label: 'ส่งผู้จัดการ', days: 1 } })
+
+  let res = await call('POST', { body: { action: 'preview', token: TOKEN } })
+  assert.equal(res.code, 401, 'คนไม่ล็อกอินดูเนื้อหาโดยไม่ใส่ PIN ไม่ได้')
+  assert.ok(!res.body.model)
+
+  const callsBefore = store.calls.length
+  res = await call('POST', { auth: true, body: { action: 'preview', token: 'bad token' } })
+  assert.equal(res.code, 404)
+  assert.equal(store.calls.length, callsBefore, 'รหัสผิดรูปไม่แตะที่เก็บ')
+
+  res = await call('POST', { auth: true, body: { action: 'preview', token: 'tokBBBBBBBBBBBBBBBBBBBBBBBBBBBBB' } })
+  assert.equal(res.code, 404)
+
+  const filesBefore = [...store.files.keys()].sort()
+  const uploads = () => store.calls.filter(([op]) => op === 'upload').length
+  const uploadsBefore = uploads()
+  res = await call('POST', { auth: true, body: { action: 'preview', token: TOKEN } })
+  assert.equal(uploads(), uploadsBefore, 'ดูเนื้อหาไม่เรียก upload')
+  assert.equal(res.code, 200)
+  assert.deepEqual(res.body.model, sampleModel())
+  assert.equal(res.body.status, 'active')
+  assert.equal(res.body.label, 'ส่งผู้จัดการ')
+  assert.ok(!('pin' in res.body) && !('pin_hash' in res.body))
+  assert.deepEqual([...store.files.keys()].sort(), filesBefore, 'ดูเนื้อหาไม่เขียนไฟล์ (ไม่มี fail-*)')
+  res = await call('GET', { query: `?token=${TOKEN}` })
+  assert.equal(res.body.attemptsLeft, MAX_PIN_ATTEMPTS, 'จำนวนครั้งที่ผู้จัดการเหลือไม่ลด')
+
+  clock.now = T0 + 86400000 + 1
+  res = await call('POST', { auth: true, body: { action: 'preview', token: TOKEN } })
+  assert.equal(res.code, 200)
+  assert.equal(res.body.status, 'expired', 'ลิงก์หมดอายุยังดูเนื้อหาได้ พร้อมบอกสถานะ')
+  await call('POST', { auth: true, body: { action: 'revoke', token: TOKEN } })
+  res = await call('POST', { auth: true, body: { action: 'preview', token: TOKEN } })
+  assert.equal(res.code, 200)
+  assert.equal(res.body.status, 'revoked')
+})
+
 test('เมธอดอื่น 405 · action ไม่รู้จัก 400 · ไม่มีฐานข้อมูล 503', async () => {
   const { call } = setup()
   let res = await call('PUT', { auth: true })

@@ -9,6 +9,8 @@
 //          POST /api/finance-share { action: 'open', token, pin }      สาธารณะ · ตรวจ PIN แล้วคืนก้อนรายงาน
 //          POST /api/finance-share { action: 'create', model, days, label }   ล็อกอิน · สร้างลิงก์ คืน token + PIN ครั้งเดียว
 //          POST /api/finance-share { action: 'revoke', token }         ล็อกอิน · ยกเลิกลิงก์
+//          POST /api/finance-share { action: 'preview', token }        ล็อกอิน · เจ้าของดูก้อนรายงานในลิงก์โดยไม่ใส่ PIN (เจ้าของขอ 16 ธ.ค. 2569)
+//                                                                       ไม่เขียนไฟล์ fail-* ไม่แตะจำนวนครั้งที่ผู้จัดการเหลือ · ดูได้ทุกสถานะ (หมดอายุ/ยกเลิก/ล็อก)
 // ห้าม log รหัสในลิงก์ PIN หรือเนื้อรายงาน (มีชื่อลูกค้าและยอดเงิน)
 import { createClient } from '@supabase/supabase-js'
 import { createHash, randomBytes, randomInt, timingSafeEqual } from 'node:crypto'
@@ -94,7 +96,7 @@ export function createFinanceShareHandler({ authorized = verifySession, database
     if (!isPublic && !authorized(req)) return res.status(401).json({ error: 'กรุณาเข้าสู่ระบบก่อนใช้งาน' })
 
     // ตรวจรูปแบบรหัสก่อนแตะที่เก็บ — รหัสผิดรูปไม่ต้องไปถามที่เก็บ
-    if (action === 'status' || action === 'open' || action === 'revoke') {
+    if (action === 'status' || action === 'open' || action === 'revoke' || action === 'preview') {
       const t = method === 'GET' ? url.searchParams.get('token') : body.token
       if (!isValidToken(t)) {
         if (action === 'status') return res.status(200).json({ status: 'missing' })
@@ -159,6 +161,13 @@ export function createFinanceShareHandler({ authorized = verifySession, database
           if (error && !/already exists|duplicate/i.test(String(error.message || ''))) return res.status(500).json({ error: 'ยกเลิกลิงก์ไม่สำเร็จ กรุณาลองใหม่' })
         }
         return res.status(200).json({ ok: true, status: 'revoked' })
+      }
+
+      if (action === 'preview') {
+        const found = await readShare(db, body.token)
+        if (found.missing) return res.status(404).json({ error: 'ไม่พบลิงก์นี้', status: 'missing' })
+        const info = publicStatus(found, now())
+        return res.status(200).json({ status: info.status, model: found.share.model, expires_at: found.share.expires_at, created_at: found.share.created_at, label: found.share.label || '' })
       }
 
       if (action === 'list') {

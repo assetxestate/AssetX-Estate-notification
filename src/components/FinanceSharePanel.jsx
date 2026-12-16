@@ -1,10 +1,12 @@
 // แผง "ลิงก์ให้ผู้จัดการ" บนหน้า /finance (เจ้าของสั่ง 14 ธ.ค. 2569) — สร้างลิงก์ชั่วคราวที่เปิดได้โดยไม่ล็อกอิน
 // ก้อนที่ส่งไปแช่แข็ง = buildManagerReport(summary) ชุดเดียวกับปุ่ม พิมพ์ / PDF ตามตัวเลือกที่ตั้งอยู่ตอนกด
 // PIN แสดงครั้งเดียวตอนสร้าง (เซิร์ฟเวอร์เก็บแค่แฮช) · รายการลิงก์เดิมดูสถานะและยกเลิกได้ · ตรรกะล้วนอยู่ใน src/lib/financeShare.js
+// ลิงก์เดิม (เจ้าของขอ 16 ธ.ค. 2569): "คัดลอกลิงก์" เฉพาะที่ยังใช้ได้ · "ดูเนื้อหา" ทุกสถานะ เปิดหน้าต่างใหม่ด้วยตัวเรนเดอร์เดียวกับหน้าของผู้จัดการ
+//   ผ่าน action preview (ล็อกอินเท่านั้น ไม่ใช้ PIN ไม่นับครั้งที่ผิด) · PIN เดิมยังขอดูไม่ได้ เพราะเซิร์ฟเวอร์เก็บแค่แฮช
 import React, { useCallback, useEffect, useMemo, useState } from 'react'
 import { BRAND } from '../lib/config.js'
 import { withAlpha } from '../lib/theme.js'
-import { buildManagerReport, formatBaht } from '../lib/financeReport.js'
+import { buildManagerReport, formatBaht, renderManagerReportHtml } from '../lib/financeReport.js'
 import { MAX_PIN_ATTEMPTS, SHARE_DAY_OPTIONS, SHARE_DEFAULT_DAYS, STATUS_LABEL, cleanLabel, describeReportOptions, sameReportOptions, shareUrl } from '../lib/financeShare.js'
 import { thaiDate } from '../lib/financeSummary.js'
 
@@ -100,6 +102,26 @@ export default function FinanceSharePanel({ summary, onClose }) {
     try { await navigator.clipboard.writeText(text); setCopied(what) } catch { setCopied('') ; setError('คัดลอกไม่ได้ กรุณาเลือกข้อความแล้วคัดลอกเอง') }
   }
 
+  // ดูเนื้อหาในลิงก์เดิม — เปิดหน้าต่างทันทีตอนกด (ไม่งั้นเบราว์เซอร์บล็อก pop-up) แล้วค่อยเขียนรายงานลงไปเมื่อได้ข้อมูล
+  const openPreview = async (s) => {
+    setError('')
+    const win = window.open('', '_blank')
+    if (!win) { setError('เบราว์เซอร์บล็อกหน้าต่างใหม่ — อนุญาต pop-up ของเว็บนี้แล้วกดอีกครั้ง'); return }
+    win.document.open()
+    win.document.write('<!doctype html><html lang="th"><head><meta charset="utf-8"><title>กำลังโหลด…</title></head><body style="font-family:sans-serif;padding:24px;color:#333">กำลังโหลดเนื้อหาในลิงก์…</body></html>')
+    win.document.close()
+    try {
+      const body = await callApi({ action: 'preview', token: s.token })
+      const hint = `ตัวอย่างสำหรับเจ้าของ · เนื้อหาเดียวกับที่ผู้จัดการเห็นในลิงก์ …${s.token.slice(-6)} · สถานะ ${STATUS_LABEL[body.status] || body.status} · หมดอายุ ${stamp(body.expires_at)} · เปิดโดยไม่ใส่ PIN และไม่นับครั้งที่ใส่ผิด`
+      win.document.open()
+      win.document.write(renderManagerReportHtml(body.model, { autoPrint: false, hint }))
+      win.document.close()
+    } catch (err) {
+      try { win.close() } catch { /* หน้าต่างถูกปิดไปแล้ว */ }
+      setError(err?.message || String(err))
+    }
+  }
+
   const periodLabel = summary?.period?.label || 'ทั้งหมดตั้งแต่เริ่มบันทึก'
 
   return (
@@ -154,7 +176,8 @@ export default function FinanceSharePanel({ summary, onClose }) {
         </div>
       )}
 
-      <div style={{ fontSize: 12, fontWeight: 700, color: BRAND.textSec, marginBottom: 6 }}>ลิงก์ที่เคยสร้าง</div>
+      <div style={{ fontSize: 12, fontWeight: 700, color: BRAND.textSec, marginBottom: 2 }}>ลิงก์ที่เคยสร้าง</div>
+      <div style={{ fontSize: 11, color: BRAND.textMut, marginBottom: 6 }}>ดูเนื้อหา = เห็นแบบเดียวกับผู้จัดการ ไม่ต้องใส่ PIN · คัดลอกลิงก์เดิมไปส่งซ้ำได้ แต่ PIN ดูย้อนหลังไม่ได้ ลืม PIN ให้สร้างลิงก์ใหม่</div>
       {listError && <div style={{ fontSize: 12, color: BRAND.pink }}>{listError}</div>}
       {shares === null && !listError && <div style={{ fontSize: 12, color: BRAND.textMut }}>กำลังโหลด...</div>}
       {Array.isArray(shares) && shares.length === 0 && !listError && <div style={{ fontSize: 12, color: BRAND.textMut }}>ยังไม่มี</div>}
@@ -184,8 +207,14 @@ export default function FinanceSharePanel({ summary, onClose }) {
                 <td style={{ padding: '6px', whiteSpace: 'nowrap' }}>{stamp(s.created_at)}</td>
                 <td style={{ padding: '6px', whiteSpace: 'nowrap' }}>{stamp(s.expires_at)}</td>
                 <td style={{ padding: '6px', color: s.status === 'active' ? BRAND.teal : BRAND.textSec }}>{STATUS_LABEL[s.status] || s.status}{s.status === 'active' && s.attemptsLeft < MAX_PIN_ATTEMPTS ? ` · ใส่ PIN ผิดแล้ว ${MAX_PIN_ATTEMPTS - s.attemptsLeft} ครั้ง` : ''}</td>
-                <td style={{ padding: '6px', textAlign: 'right' }}>
-                  {s.status === 'active' && <button type="button" style={btn(false, BRAND.pink)} onClick={() => revoke(s.token)}>ยกเลิก</button>}
+                <td style={{ padding: '6px' }}>
+                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+                    <button type="button" style={btn(false)} onClick={() => openPreview(s)} title="เปิดหน้าต่างใหม่ ดูสิ่งที่ผู้จัดการเห็นในลิงก์นี้ (ไม่ต้องใส่ PIN ไม่นับครั้งที่ใส่ผิด)">ดูเนื้อหา</button>
+                    {s.status === 'active' && (
+                      <button type="button" style={btn(copied === `row:${s.token}`)} onClick={() => copy(shareUrl(window.location.origin, s.token), `row:${s.token}`)} title="คัดลอกลิงก์เดิมไปส่งซ้ำ · PIN ยังเป็นตัวเดิม ระบบไม่มี PIN ให้ดูย้อนหลัง">{copied === `row:${s.token}` ? 'คัดลอกแล้ว' : 'คัดลอกลิงก์'}</button>
+                    )}
+                    {s.status === 'active' && <button type="button" style={btn(false, BRAND.pink)} onClick={() => revoke(s.token)}>ยกเลิก</button>}
+                  </div>
                 </td>
               </tr>
             ))}
