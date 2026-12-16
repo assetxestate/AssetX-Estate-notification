@@ -350,7 +350,7 @@ export default function FinancePage({ onBack }) {
   // เดือนที่ถูกหักแต่ไม่มีงบรายเดือนในตาราง (ยุบไม่ได้) ยังต้องมีแถวหักออกต่างหาก ไม่งั้นผลบวกของตารางไม่เท่าแถวรวม
   const removedByMonth = new Map()
   if (summary && pnlMode && summary.payroll?.flowaccountSalaryRemoved > 0) {
-    for (const r of summary.payroll.rows || []) if (r.bookedInFlowAccount && r.flowaccountSalary > 0) removedByMonth.set(r.month, r.flowaccountSalary)
+    for (const r of summary.payroll.rows || []) if (r.removed > 0) removedByMonth.set(r.month, r.removed)
   }
   const foldedRemoval = (summary?.pnlMonthly || []).reduce((s, p) => s + (removedByMonth.get(p.period) || 0), 0)
   const unfoldedRemoval = summary ? Math.round(((summary.payroll?.flowaccountSalaryRemoved || 0) - foldedRemoval) * 100) / 100 : 0
@@ -790,7 +790,7 @@ export default function FinancePage({ onBack }) {
               </span>
             </div>
             <div style={{ fontSize: 11, color: BRAND.textMut, marginTop: 6 }}>
-              {PAYROLL_NOTE}{pnlMode ? ' · หักตามงบ: ใช้ยอดจากไฟล์แทนเงินเดือนที่ FlowAccount ลงไว้' : ''}
+              {PAYROLL_NOTE}{pnlMode ? (summary.payroll.inPnlMonths?.length ? ' · หักตามงบ: เดือนที่โมดูลเงินเดือนลงงบไว้แล้วใช้ยอดในงบ ไม่หักจากไฟล์ซ้ำ' : ' · หักตามงบ: ใช้ยอดจากไฟล์แทนเงินเดือนที่ FlowAccount ลงไว้') : ''}
               {summary.payroll.generatedAt ? ` · นำเข้า ${thaiDate(summary.payroll.generatedAt)}` : ''}
             </div>
             {!summary.hasPayroll && (
@@ -806,6 +806,16 @@ export default function FinancePage({ onBack }) {
             {summary.payroll.warnings.length > 0 && (
               <div className="fin-no-print" style={{ marginTop: 10 }}>
                 <Notice tone="warn">ไฟล์เงินเดือน: {summary.payroll.warnings.join(' · ')}</Notice>
+              </div>
+            )}
+            {summary.includePayroll && pnlMode && summary.payroll.inPnlMonths?.length > 0 && (
+              <div style={{ marginTop: 10 }}>
+                <Notice tone="info">เงินเดือน {summary.payroll.inPnlMonths.length} เดือน (รวมรายได้ ฿{baht(summary.payroll.inPnlGross)}) ลงผ่านโมดูลเงินเดือนของ FlowAccount อยู่ในค่าใช้จ่ายตามงบด้านบนแล้ว พร้อมประกันสังคมส่วนนายจ้าง — ไม่หักจากไฟล์ซ้ำ</Notice>
+              </div>
+            )}
+            {summary.includePayroll && pnlMode && summary.payroll.pnlMissingMonths?.length > 0 && (
+              <div style={{ marginTop: 10 }}>
+                <Notice tone="warn">งบรายเดือนในสำเนายังไม่มีเงินเดือนของ {summary.payroll.pnlMissingMonths.map(thaiMonth).join(', ')} จึงหักจ่ายสุทธิจากไฟล์แทน — บอก Claude ว่า "ซิงก์ FlowAccount"</Notice>
               </div>
             )}
             {summary.hasPayroll && (
@@ -832,7 +842,7 @@ export default function FinancePage({ onBack }) {
                         <td style={{ ...numStyle, padding: '6px 10px', fontSize: 12 }}>{baht(r.gross)}</td>
                         <td style={{ ...numStyle, padding: '6px 10px', fontSize: 12, color: BRAND.textMut }}>{baht(r.withheld)}</td>
                         <td style={{ ...numStyle, padding: '6px 10px', fontSize: 12 }}>{baht(r.net)}</td>
-                        <td style={{ ...numStyle, padding: '6px 10px', fontSize: 12, fontWeight: 800, color: r.amount > 0 ? BRAND.orange : BRAND.textMut }}>{baht(r.amount)}</td>
+                        <td style={{ ...numStyle, padding: '6px 10px', fontSize: 12, fontWeight: 800, color: r.amount > 0 ? BRAND.orange : BRAND.textMut }}>{r.inPnl ? 'ในงบ' : baht(r.amount)}</td>
                         <td style={{ ...tdStyle, padding: '6px 10px', fontSize: 11, color: BRAND.textSec }}>{r.reason}</td>
                       </tr>
                     ))}

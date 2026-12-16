@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """อ่าน "รายงานจ่ายเงินเดือน" รายเดือนของเจ้าของ (Google Sheets ส่งออกเป็น .xlsx) ให้เป็นยอดรวมรายเดือนสำหรับหน้า /finance
 
-    python -I scripts/finance-payroll-import.py <โฟลเดอร์ที่มี .xlsx (ค้นทุกโฟลเดอร์ย่อย)> <ไฟล์ออก .json> [--booked-through YYYY-MM]
+    python -I scripts/finance-payroll-import.py <โฟลเดอร์ที่มี .xlsx (ค้นทุกโฟลเดอร์ย่อย)> <ไฟล์ออก .json> [--booked-through YYYY-MM] [--in-pnl YYYY-MM:YYYY-MM]
 
 เหตุผล: ค่าจ้างพนักงานไม่ได้ลงใน FlowAccount (เจ้าของแจ้ง 14 ธ.ค. 2569) แต่อยู่ในไฟล์แยก หน้า รายได้สุทธิ จึงต้องหักจากไฟล์นี้
 กติกา:
@@ -13,6 +13,10 @@
   เพราะใบนำส่ง (53012.01 ทั้งส่วนพนักงานและนายจ้าง · ภ.ง.ด.1 ใน 53739) อยู่ใน FlowAccount ทุกเดือนแล้ว · ไฟล์ออกยังเก็บ gross/ปกส./ภ.ง.ด.1 ไว้ให้ดูเทียบ
 - --booked-through YYYY-MM = เดือนที่ FlowAccount ลงเงินเดือนไว้แล้วผ่านระบบเงินเดือนของ FlowAccount (ดูจากสมุดรายวัน JV "เงินเดือนค้างจ่าย")
   เดือนเหล่านั้นได้ booked_in_flowaccount=true และ flowaccount_salary=gross เพื่อให้หน้าเว็บไม่นับซ้ำเมื่อหักตามงบกำไรขาดทุน
+- --in-pnl YYYY-MM:YYYY-MM (16 ธ.ค. 2569) = เดือนที่งบของ FlowAccount มีค่าใช้จ่ายเงินเดือนครบและถูกต้องแล้ว: โมดูลเงินเดือนลงงวดไว้
+  และ JV ปรับปรุงให้ใบนำส่งประกันสังคม/ภ.ง.ด.1 ของงวดนั้นล้างหนี้สินแทนการเป็นค่าใช้จ่ายอนุมัติแล้ว → in_pnl=true
+  หน้าเว็บโหมดหักตามงบใช้ยอดในงบตรง ๆ (ไม่หักจากไฟล์ ไม่หักออกจากงบ) · ใส่ธงนี้ก่อน JV ปรับปรุงอนุมัติ = งบยังนับส่วนที่หักไว้ซ้ำ ห้ามทำ
+  เดือนในช่วงนี้นับเป็นเดือนที่ลงแล้ว (booked) ด้วยเสมอ
 - เดือนที่วันจ่ายยังไม่ถึง (ไฟล์เตรียมล่วงหน้า) ยังอยู่ในไฟล์ออก แต่หน้าเว็บจะนับเฉพาะเดือนที่วันจ่ายผ่านแล้ว
 """
 import json
@@ -177,13 +181,20 @@ def parse_file(path: Path):
 
 def main(argv):
     if len(argv) < 2:
-        die('ใช้: python -I scripts/finance-payroll-import.py <โฟลเดอร์> <ไฟล์ออก.json> [--booked-through YYYY-MM]')
+        die('ใช้: python -I scripts/finance-payroll-import.py <โฟลเดอร์> <ไฟล์ออก.json> [--booked-through YYYY-MM] [--in-pnl YYYY-MM:YYYY-MM]')
     folder, out = Path(argv[0]), Path(argv[1])
     booked_through = None
     if '--booked-through' in argv:
         booked_through = argv[argv.index('--booked-through') + 1]
         if not re.fullmatch(r'\d{4}-\d{2}', booked_through):
             die('--booked-through ต้องเป็น YYYY-MM')
+    in_pnl = None
+    if '--in-pnl' in argv:
+        raw = argv[argv.index('--in-pnl') + 1]
+        m = re.fullmatch(r'(\d{4}-\d{2}):(\d{4}-\d{2})', raw)
+        if not m or m.group(1) > m.group(2):
+            die('--in-pnl ต้องเป็น YYYY-MM:YYYY-MM (เดือนแรก:เดือนสุดท้าย)')
+        in_pnl = {'from': m.group(1), 'to': m.group(2)}
     files = sorted(p for p in folder.rglob('*.xlsx') if not p.name.startswith('~$'))
     if not files:
         die(f'ไม่พบ .xlsx ใน {folder}')
@@ -202,9 +213,11 @@ def main(argv):
         if pay_month not in (row['month'], next_month):
             # ข้อความสั้น (เจ้าของขอ 15 ธ.ค. 2569) — หน้าเว็บแสดงตรง ๆ ไม่ต้องบอกชื่อไฟล์
             warnings.append(f'{thai_month(row["month"])} วันจ่ายในไฟล์เป็น {thai_date(row["pay_date"])} ไม่ตรงเดือน (ใช้ตามที่เขียน)')
-        booked = bool(booked_through and row['month'] <= booked_through)
+        in_range = bool(in_pnl and in_pnl['from'] <= row['month'] <= in_pnl['to'])
+        booked = bool(booked_through and row['month'] <= booked_through) or in_range
         row['booked_in_flowaccount'] = booked
         row['flowaccount_salary'] = row['gross'] if booked else 0.0
+        row['in_pnl'] = in_range
         months.append(row)
     months.sort(key=lambda r: r['month'])
 
@@ -215,6 +228,7 @@ def main(argv):
         'source': 'รายงานจ่ายเงินเดือนรายเดือนของบริษัท (ไฟล์แยกนอก FlowAccount · ส่งออกจาก Google Sheets เป็น xlsx) · ยอดรวมรายเดือน ไม่มีข้อมูลรายคน',
         'expense_basis': 'net',
         'booked_through': booked_through,
+        'in_pnl': in_pnl,
         'months': months,
         'warnings': warnings,
         'reported': {
@@ -229,7 +243,7 @@ def main(argv):
     print(f'อ่าน {len(months)} เดือน → {out}')
     print(f'{"เดือน":8} {"คน":>3} {"เงินเดือน":>11} {"OT":>8} {"อื่น":>8} {"รวมรายได้":>11} {"ปกส.":>7} {"ภงด.1":>7} {"จ่ายสุทธิ":>11}  วันจ่าย     FlowAccount')
     for m in months:
-        print(f'{m["month"]:8} {m["headcount"]:>3} {m["salary"]:>11,.2f} {m["ot"]:>8,.2f} {m["other_income"]:>8,.2f} {m["gross"]:>11,.2f} {m["sso_employee"]:>7,.2f} {m["pnd1"]:>7,.2f} {m["net"]:>11,.2f}  {m["pay_date"]}  {"ลงแล้ว" if m["booked_in_flowaccount"] else "-"}')
+        print(f'{m["month"]:8} {m["headcount"]:>3} {m["salary"]:>11,.2f} {m["ot"]:>8,.2f} {m["other_income"]:>8,.2f} {m["gross"]:>11,.2f} {m["sso_employee"]:>7,.2f} {m["pnd1"]:>7,.2f} {m["net"]:>11,.2f}  {m["pay_date"]}  {"ในงบ" if m["in_pnl"] else ("ลงแล้ว" if m["booked_in_flowaccount"] else "-")}')
     print(f'รวมรายได้ทุกเดือน {payload["reported"]["gross_total"]:,.2f} · จ่ายสุทธิ {payload["reported"]["net_total"]:,.2f}')
     if warnings:
         print(f'ข้อสังเกต {len(warnings)} ข้อ (เก็บไว้ในไฟล์ด้วย หน้าเว็บจะแสดง):')

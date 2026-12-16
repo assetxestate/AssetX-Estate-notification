@@ -118,6 +118,7 @@ export function buildManagerReport(summary, { now = new Date(), companyName = CO
     countedMonths: payrollIncluded ? Number(pr.countedMonths) || 0 : 0,
     aheadMonths: payrollIncluded ? (pr.aheadMonths || []).slice() : [],
     flowaccountSalaryRemoved: payrollIncluded && pnlMode ? Number(pr.flowaccountSalaryRemoved) || 0 : 0,   // เงินเดือนที่ FlowAccount ลงไว้ซึ่งหักออกจากงบ (15 ธ.ค. 2569)
+    inPnlMonths: payrollIncluded && pnlMode ? (pr.inPnlMonths || []).slice() : [],   // เดือนที่เงินเดือนอยู่ในงบแล้ว (โมดูลเงินเดือน · 16 ธ.ค. 2569)
     months: payrollIncluded
       // คำกำกับเดือน: ผู้จัดการเห็นเฉพาะ "นับล่วงหน้า" — เดือนที่ FlowAccount ลงเงินเดือนไว้ไม่ต้องบอก (เจ้าของสั่ง 15 ธ.ค. 2569: เป็นตัวเลขเดียวกัน) ยอดที่หักออกจากงบอยู่ในหมายเหตุบรรทัดเดียว
       ? (pr.rows || []).map((r) => ({ month: r.month, headcount: Number(r.headcount) || 0, gross: Number(r.gross) || 0, net: Number(r.net) || 0, amount: Number(r.amount) || 0, counted: Boolean(r.counted), reason: String(r.reason || '').split(' · ').filter((x) => x && x !== PAYROLL_REASON_BOOKED).join(' · ') }))
@@ -137,8 +138,15 @@ export function buildManagerReport(summary, { now = new Date(), companyName = CO
   notes.push(`ค่าใช้จ่ายหักแบบ ${basis.label}: ${basis.note}${pnlMode ? (pnlEntriesLabel ? ` · ${pnlEntriesLabel}` : '') : ` · ${counts.expenses ?? 0} ใบ`}`)
   if (expenses === null) notes.push(`คิดค่าใช้จ่ายตามงบในช่วงนี้ไม่ได้ จึงไม่แสดงตัวเลข (ไม่ใช่ศูนย์): ${summary.expenseReason || ''}`.trim())
   if (payrollIncluded) {
-    const booked = (pr.rows || []).filter((r) => r.bookedInFlowAccount).length
-    notes.push(`ค่าจ้างพนักงาน ${formatBaht(payroll.total)} บาท (${payroll.countedMonths} เดือน) จากไฟล์เงินเดือนนอก FlowAccount · ${PAYROLL_NOTE}${payroll.flowaccountSalaryRemoved > 0 ? ` · หักเงินเดือนที่ FlowAccount ลงไว้ ${formatBaht(payroll.flowaccountSalaryRemoved)} บาท (${booked} เดือน) ออกจากงบ` : ''}${payroll.aheadMonths.length ? ` · ${payroll.aheadMonths.map(thaiMonth).join(', ')} นับล่วงหน้าตามไฟล์` : ''}`)
+    const booked = (pr.rows || []).filter((r) => r.removed > 0 || (r.removed === undefined && r.bookedInFlowAccount)).length
+    if (payroll.inPnlMonths.length) {
+      const first = payroll.inPnlMonths[0]
+      const last = payroll.inPnlMonths[payroll.inPnlMonths.length - 1]
+      notes.push(`เงินเดือน ${first === last ? thaiMonth(first) : `${thaiMonth(first)} – ${thaiMonth(last)}`} (${payroll.inPnlMonths.length} เดือน) ลงผ่านโมดูลเงินเดือนของ FlowAccount อยู่ในค่าใช้จ่ายตามงบแล้ว พร้อมประกันสังคมส่วนนายจ้าง`)
+    }
+    if (payroll.countedMonths > 0 || !payroll.inPnlMonths.length) {
+      notes.push(`ค่าจ้างพนักงาน ${formatBaht(payroll.total)} บาท (${payroll.countedMonths} เดือน) จากไฟล์เงินเดือนนอก FlowAccount · ${PAYROLL_NOTE}${payroll.flowaccountSalaryRemoved > 0 ? ` · หักเงินเดือนที่ FlowAccount ลงไว้ ${formatBaht(payroll.flowaccountSalaryRemoved)} บาท (${booked} เดือน) ออกจากงบ` : ''}${payroll.aheadMonths.length ? ` · ${payroll.aheadMonths.map(thaiMonth).join(', ')} นับล่วงหน้าตามไฟล์` : ''}`)
+    }
   } else if (summary.hasPayroll) {
     notes.push('ยังไม่รวมค่าจ้างพนักงานจากไฟล์เงินเดือน (ไม่ได้ติ๊กหักในหน้า รายได้สุทธิ)')
   } else {

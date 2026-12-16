@@ -138,10 +138,12 @@ function summarizePayroll(payroll) {
   const gross = round2(months.reduce((s, m) => s + (Number(m.gross) || 0), 0))
   const net = round2(months.reduce((s, m) => s + (Number(m.net) || 0), 0))
   const booked = months.filter((m) => m.booked_in_flowaccount).length
+  const inPnl = months.filter((m) => m.in_pnl === true).map((m) => m.month)
   const lines = [
     `นำเข้าเมื่อ ${payroll.generated_at} · ${payroll.source || ''}`,
     `${months.length} เดือน (${months[0]?.month || '-'} – ${months[months.length - 1]?.month || '-'}) · รวมรายได้ทุกเดือน ${gross.toLocaleString('en-US')} บาท · จ่ายสุทธิ (ยอดที่หน้าเว็บหัก) ${net.toLocaleString('en-US')} บาท`,
     `เดือนที่ FlowAccount ลงเงินเดือนไว้แล้ว ${booked} เดือน${payroll.booked_through ? ` (ถึง ${payroll.booked_through})` : ''}`,
+    `เงินเดือนอยู่ในงบแล้ว (หักตามงบใช้ยอดในงบ ไม่หักจากไฟล์) ${inPnl.length} เดือน${inPnl.length ? ` (${inPnl[0]} – ${inPnl[inPnl.length - 1]})` : ''}`,
   ]
   if (Array.isArray(payroll.warnings) && payroll.warnings.length) lines.push(`ข้อสังเกต: ${payroll.warnings.join(' · ')}`)
   return lines.join('\n')
