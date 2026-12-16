@@ -886,8 +886,23 @@ export default function FinancePage({ onBack }) {
                   </tbody>
                   <tfoot>
                     <tr>
-                      <td colSpan={6} style={{ ...tdStyle, padding: '8px 10px', fontWeight: 800, fontSize: 12 }}>รวมค่าจ้างที่หัก ({summary.payroll.countedMonths} เดือน{summary.payroll.aheadMonths.length ? ` · นับล่วงหน้า ${summary.payroll.aheadMonths.length} เดือน` : ''})</td>
-                      <td style={{ ...numStyle, padding: '8px 10px', fontWeight: 800, fontSize: 12, color: BRAND.orange }}>{baht(summary.payroll.total)}</td>
+                      {/* หักตามงบที่มีเดือนอยู่ในงบแล้ว: แถวรวมแสดงจ่ายสุทธิรวมทุกเดือน ไม่ใช่ 0 (เจ้าของสั่ง 16 ธ.ค. 2569) · ยอดที่บวกเพิ่มจริงยังเป็นตัวเลขบนหัวการ์ด */}
+                      {(() => {
+                        const pr = summary.payroll
+                        const inPnlCount = pr.inPnlMonths.length
+                        const ahead = pr.aheadMonths.length ? ` · นับล่วงหน้า ${pr.aheadMonths.length} เดือน` : ''
+                        const label = !inPnlCount
+                          ? `รวมค่าจ้างที่หัก (${pr.countedMonths} เดือน${ahead})`
+                          : inPnlCount === pr.rows.length
+                            ? `รวมค่าจ้าง ${pr.rows.length} เดือน (อยู่ในงบ FlowAccount แล้ว ไม่หักซ้ำ)`
+                            : `รวมค่าจ้าง ${pr.rows.length} เดือน (อยู่ในงบ FlowAccount แล้ว ${inPnlCount} เดือน ไม่หักซ้ำ · หักจากไฟล์ ${pr.countedMonths} เดือน ฿${baht(pr.total)}${ahead})`
+                        return (
+                          <>
+                            <td colSpan={6} style={{ ...tdStyle, padding: '8px 10px', fontWeight: 800, fontSize: 12 }}>{label}</td>
+                            <td style={{ ...numStyle, padding: '8px 10px', fontWeight: 800, fontSize: 12, color: inPnlCount ? BRAND.textPri : BRAND.orange }}>{baht(inPnlCount ? pr.netTotal : pr.total)}</td>
+                          </>
+                        )
+                      })()}
                       <td style={tdStyle} />
                     </tr>
                   </tfoot>

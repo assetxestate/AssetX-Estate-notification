@@ -495,6 +495,8 @@ export function payrollForPeriod(payroll, period = null, { basis = 'docs', today
   return {
     rows,
     total,
+    // จ่ายสุทธิรวมทุกเดือนในช่วง รวมเดือนที่อยู่ในงบแล้ว — แถวรวมของการ์ดค่าจ้างแสดงยอดนี้แทน 0 (เจ้าของสั่ง 16 ธ.ค. 2569) ไม่ได้ใช้คำนวณ
+    netTotal: round2(rows.reduce((s, r) => s + r.net, 0)),
     countedMonths: rows.filter((r) => r.counted).length,
     aheadMonths: rows.filter((r) => r.counted && !r.paidByToday).map((r) => r.month),
     bookedInFlowAccountTotal: round2(rows.filter((r) => r.bookedInFlowAccount && !r.inPnl).reduce((s, r) => s + r.flowaccountSalary, 0)),

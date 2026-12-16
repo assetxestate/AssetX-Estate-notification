@@ -113,7 +113,7 @@ test('payrollForPeriod: กรองตามเดือน · เดือน�
   // วันจ่ายวันนี้พอดี = จ่ายแล้ว ไม่ติดป้ายนับล่วงหน้า
   assert.deepEqual(payrollForPeriod(payroll, null, { today: '2026-12-30' }).aheadMonths, [])
   // ไม่มีไฟล์
-  assert.deepEqual(payrollForPeriod(null, null, { today }), { rows: [], total: 0, countedMonths: 0, aheadMonths: [], bookedInFlowAccountTotal: 0, inPnlMonths: [], inPnlGross: 0, pnlMissingMonths: [], basis: 'docs' })
+  assert.deepEqual(payrollForPeriod(null, null, { today }), { rows: [], total: 0, netTotal: 0, countedMonths: 0, aheadMonths: [], bookedInFlowAccountTotal: 0, inPnlMonths: [], inPnlGross: 0, pnlMissingMonths: [], basis: 'docs' })
 })
 
 test('buildFinanceSummary: ค่าใช้จ่าย = FlowAccount + ค่าจ้าง · ไม่ติ๊ก = FlowAccount อย่างเดียว · ไม่มีไฟล์ = เหมือนเดิมและบอกว่าไม่มี', () => {
@@ -265,6 +265,7 @@ test('payrollForPeriod: in_pnl หักตามงบไม่หักจา�
   assert.match(feb.reason, /ซิงก์ FlowAccount ใหม่/)
   assert.equal(pnl.rows[2].amount, 47500, 'เดือนที่ไม่ติดธงหักจากไฟล์ตามเดิม')
   assert.equal(pnl.total, 28500 + 47500 + 28500)
+  assert.equal(pnl.netTotal, 28500 * 3 + 47500, 'จ่ายสุทธิรวมทุกเดือน รวมเดือนที่อยู่ในงบ (แถวรวมของการ์ด)')
   assert.equal(pnl.countedMonths, 3)
   assert.deepEqual(pnl.inPnlMonths, ['2026-01'])
   assert.equal(pnl.inPnlGross, 30000)
@@ -280,6 +281,7 @@ test('payrollForPeriod: in_pnl หักตามงบไม่หักจา�
   // แบบเอกสาร EXP: JV ของโมดูลไม่ใช่เอกสาร EXP จึงหักจ่ายสุทธิจากไฟล์ทุกเดือนเหมือนเดิม
   const docs = payrollForPeriod(inPnlPayroll, null, { basis: 'docs', today, pnl: pnlMonths })
   assert.equal(docs.total, 28500 * 3 + 47500)
+  assert.equal(docs.netTotal, docs.total, 'ไม่มีเดือนในงบ = จ่ายสุทธิรวมเท่ายอดที่หัก')
   assert.ok(docs.rows.every((r) => !r.inPnl && r.counted && r.removed === 0))
   assert.deepEqual(docs.inPnlMonths, [])
 })
@@ -304,6 +306,16 @@ test('buildFinanceSummary + รายงาน: in_pnl ใช้ยอดใน�
   assert.equal(validateReportModel(m).ok, true)
   const html = renderManagerReportHtml(m)
   assert.ok(html.includes('อยู่ในงบ FlowAccount แล้ว'))
+  // แถวรวมของส่วนค่าจ้าง = จ่ายสุทธิรวมทุกเดือน ไม่ใช่ 0 (เจ้าของสั่ง 16 ธ.ค. 2569) · เดือนในงบแสดงจ่ายสุทธิ ไม่ใช่ —
+  assert.equal(m.payroll.netTotal, 28500)
+  assert.match(html, /รวมค่าจ้างพนักงาน 1 เดือน \(อยู่ในงบ FlowAccount แล้ว ไม่หักซ้ำ\)<\/td><td class="num">฿28,500/)
+  assert.doesNotMatch(html, /รวมค่าจ้างพนักงาน \(0 เดือน\)/)
+  assert.match(html, /<span class="muted">28,500<\/span>/)
+  // ลิงก์เก่าที่ไม่มี netTotal/inPnl: แถวรวมแบบเดิม
+  const legacy = { ...m, payroll: { ...m.payroll, months: m.payroll.months.map(({ inPnl, ...r }) => r) } }
+  delete legacy.payroll.netTotal
+  assert.equal(validateReportModel(legacy).ok, true)
+  assert.match(renderManagerReportHtml(legacy), /รวมค่าจ้างพนักงาน \(0 เดือน\)/)
 
   // แบบเอกสาร EXP ช่วงเดียวกัน: หักจ่ายสุทธิจากไฟล์ตามเดิม
   const d = buildFinanceSummary({ ...input, snapshot: snap, payroll: onlyJan }, { ...DEFAULT_PREFS, preset: 'custom', from: '2026-01', to: '2026-01' })

@@ -130,12 +130,13 @@ export function buildManagerReport(summary, { now = new Date(), companyName = CO
     hasFile: Boolean(summary.hasPayroll),
     total: payrollIncluded ? Number(totals.payroll) || 0 : 0,
     countedMonths: payrollIncluded ? Number(pr.countedMonths) || 0 : 0,
+    netTotal: payrollIncluded ? Number(pr.netTotal) || 0 : 0,   // จ่ายสุทธิรวมทุกเดือน รวมเดือนที่อยู่ในงบแล้ว — แถวรวมของส่วนค่าจ้าง (16 ธ.ค. 2569)
     aheadMonths: payrollIncluded ? (pr.aheadMonths || []).slice() : [],
     flowaccountSalaryRemoved: payrollIncluded && pnlMode ? Number(pr.flowaccountSalaryRemoved) || 0 : 0,   // เงินเดือนที่ FlowAccount ลงไว้ซึ่งหักออกจากงบ (15 ธ.ค. 2569)
     inPnlMonths: payrollIncluded && pnlMode ? (pr.inPnlMonths || []).slice() : [],   // เดือนที่เงินเดือนอยู่ในงบแล้ว (โมดูลเงินเดือน · 16 ธ.ค. 2569)
     months: payrollIncluded
       // คำกำกับเดือน: ผู้จัดการเห็นเฉพาะ "นับล่วงหน้า" — เดือนที่ FlowAccount ลงเงินเดือนไว้ไม่ต้องบอก (เจ้าของสั่ง 15 ธ.ค. 2569: เป็นตัวเลขเดียวกัน) ยอดที่หักออกจากงบอยู่ในหมายเหตุบรรทัดเดียว
-      ? (pr.rows || []).map((r) => ({ month: r.month, headcount: Number(r.headcount) || 0, gross: Number(r.gross) || 0, net: Number(r.net) || 0, amount: Number(r.amount) || 0, counted: Boolean(r.counted), reason: String(r.reason || '').split(' · ').filter((x) => x && x !== PAYROLL_REASON_BOOKED).join(' · ') }))
+      ? (pr.rows || []).map((r) => ({ month: r.month, headcount: Number(r.headcount) || 0, gross: Number(r.gross) || 0, net: Number(r.net) || 0, amount: Number(r.amount) || 0, counted: Boolean(r.counted), inPnl: Boolean(r.inPnl), reason: String(r.reason || '').split(' · ').filter((x) => x && x !== PAYROLL_REASON_BOOKED).join(' · ') }))
       : [],
     label: PAYROLL_LABEL,
     note: PAYROLL_NOTE,
@@ -333,13 +334,20 @@ export function renderManagerReportHtml(model, { autoPrint = true, hint = '' } =
   // ค่าจ้างพนักงาน (ไฟล์เงินเดือน นอก FlowAccount): รายเดือน คอลัมน์ละ 6 เดือน เหมือนตาราง FlowAccount · เดือนที่รอวันจ่ายแสดง — ไม่ใช่ 0
   const pay = m.payroll && m.payroll.included ? m.payroll : null
   const payChunks = pay ? chunk(pay.months, Math.max(MONTH_ROWS_PER_COLUMN, Math.ceil(pay.months.length / 4))) : []
-  const payTable = (rows) => `<table><tbody>${rows.map((r) => `<tr><td>${esc(thaiMonth(r.month))}</td><td class="muted">${r.headcount} คน${r.reason ? ` · ${esc(r.reason)}` : ''}</td><td class="num">${r.counted ? esc(formatBaht(r.amount)) : '—'}</td></tr>`).join('')}</tbody></table>`
+  const payTable = (rows) => `<table><tbody>${rows.map((r) => `<tr><td>${esc(thaiMonth(r.month))}</td><td class="muted">${r.headcount} คน${r.reason ? ` · ${esc(r.reason)}` : ''}</td><td class="num">${r.counted ? esc(formatBaht(r.amount)) : r.inPnl ? `<span class="muted">${esc(formatBaht(r.net))}</span>` : '—'}</td></tr>`).join('')}</tbody></table>`
+  // หักตามงบที่มีเดือนอยู่ในงบแล้ว: แถวรวมเป็นจ่ายสุทธิรวมทุกเดือนแบบเดียวกับหน้าเว็บ (16 ธ.ค. 2569) · ลิงก์เก่าไม่มี inPnl/netTotal = แถวรวมแบบเดิม
+  const payInPnl = pay && pay.netTotal !== undefined ? pay.months.filter((r) => r.inPnl).length : 0
+  const payTotalLabel = !payInPnl
+    ? `รวมค่าจ้างพนักงาน (${pay ? pay.countedMonths : 0} เดือน)`
+    : payInPnl === pay.months.length
+      ? `รวมค่าจ้างพนักงาน ${pay.months.length} เดือน (อยู่ในงบ FlowAccount แล้ว ไม่หักซ้ำ)`
+      : `รวมค่าจ้างพนักงาน ${pay.months.length} เดือน (อยู่ในงบ FlowAccount แล้ว ${payInPnl} เดือน ไม่หักซ้ำ · หักจากไฟล์ ${pay.countedMonths} เดือน ${money(pay.total)})`
   const payrollHtml = pay
     ? `<div class="keep">
     <h2>ค่าจ้างพนักงาน · ไฟล์เงินเดือน (นอก FlowAccount)</h2>
     ${pay.months.length
       ? `<div class="cols" style="grid-template-columns: repeat(${payChunks.length}, 1fr)">${payChunks.map(payTable).join('')}</div>
-       <table><tfoot><tr class="total"><td>รวมค่าจ้างพนักงาน (${pay.countedMonths} เดือน)</td><td class="num">${money(pay.total)}</td></tr></tfoot></table>`
+       <table><tfoot><tr class="total"><td>${payTotalLabel}</td><td class="num">${money(payInPnl ? pay.netTotal : pay.total)}</td></tr></tfoot></table>`
       : '<div class="muted">ไม่มีเดือนเงินเดือนในช่วงที่เลือก</div>'}
     <div class="muted" style="margin-top:4px">${esc(pay.note)}</div>
   </div>`
