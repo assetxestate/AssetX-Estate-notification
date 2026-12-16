@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { expenseDocTags, hasExpenseItems } from './financeSummary.js'
 import {
   ADVANCE_RATE, DEFAULT_PREFS, EXPENSE_BASES, buildContracts, buildFinanceSummary, describeFormula, inPeriod, matchReceipts,
-  monthEnd, monthRange, normalizeName, pnlExpensesForPeriod, resolvePeriod, thaiDate, thaiMonth, validateSnapshot,
+  monthEnd, monthRange, normalizeName, excludedReasonLine, formatAmount, pnlExpensesForPeriod, resolvePeriod, thaiDate, thaiMonth, validateSnapshot,
 } from './financeSummary.js'
 
 test('normalizeName ตัดคำนำหน้าและช่องว่าง', () => {
@@ -361,4 +361,23 @@ test('pnlExpensesForPeriod / monthRange โดยตรง', () => {
   assert.deepEqual(monthRange('2025-11', '2026-02'), ['2025-11', '2025-12', '2026-01', '2026-02'])
   assert.deepEqual(monthRange('2026-02', '2026-01'), [])
   assert.deepEqual(monthRange('x', '2026-01'), [])
+})
+
+// 16 ธ.ค. 2569: การ์ด สัญญาที่ไม่นับ บอกเหตุตามจริง (เดิมเขียนตายตัวว่า เงินทุนของบริษัท / ยกเลิก) · เงินมีสตางค์แสดง 2 หลัก
+test('excludedReasonLine สรุปเหตุที่ไม่นับเป็นบรรทัดสั้น · formatAmount มีสตางค์ 2 หลัก เต็มบาทไม่มีทศนิยม', () => {
+  const rows = [
+    { included: true, excludeReason: '' },
+    { included: false, excludeReason: 'เงินทุนของบริษัท' },
+    { included: false, excludeReason: 'เงินทุนของบริษัท' },
+  ]
+  assert.equal(excludedReasonLine(rows), 'เงินทุนของบริษัท 2 ฉบับ')
+  assert.equal(excludedReasonLine([...rows, { included: false, excludeReason: 'ซ่อน/ยกเลิกในระบบ — ไม่ใช่สัญญาที่มีผล' }, { included: false, excludeReason: '' }]), 'เงินทุนของบริษัท 2 ฉบับ · ซ่อน/ยกเลิกในระบบ 1 ฉบับ · ไม่นับ 1 ฉบับ')
+  assert.equal(excludedReasonLine([{ included: true }]), 'นับครบทุกสัญญา')
+  assert.equal(excludedReasonLine(undefined), 'นับครบทุกสัญญา')
+  assert.equal(formatAmount(111591.9), '111,591.90')
+  assert.equal(formatAmount(60000), '60,000')
+  assert.equal(formatAmount(0), '0')
+  assert.equal(formatAmount(0.1 + 0.2), '0.30')
+  assert.equal(formatAmount(1000.004), '1,000')
+  assert.equal(formatAmount(null), '0')
 })

@@ -9,7 +9,7 @@ import { BRAND } from './lib/config.js'
 import { withAlpha } from './lib/theme.js'
 import { getAllTopups, getContractStatuses, getCustomers, getPaymentAdditions, getPaymentRecords } from './lib/api.js'
 import {
-  DEFAULT_PREFS, EXPENSE_BASES, INCOME_PARTS, INCOME_TYPE_LABEL, PAYROLL_LABEL, PAYROLL_NOTE, RENT_LABEL, RENT_NOTE, buildFinanceSummary, describeFormula, docsVsPnlNote, expenseDocTags, hasExpenseItems, rentOfDoc, isoDay, thaiDate, thaiMonth, validatePayroll, validateSnapshot,
+  DEFAULT_PREFS, EXPENSE_BASES, INCOME_PARTS, INCOME_TYPE_LABEL, PAYROLL_LABEL, PAYROLL_NOTE, RENT_LABEL, RENT_NOTE, buildFinanceSummary, describeFormula, docsVsPnlNote, excludedReasonLine, expenseDocTags, formatAmount, hasExpenseItems, rentOfDoc, isoDay, thaiDate, thaiMonth, validatePayroll, validateSnapshot,
 } from './lib/financeSummary.js'
 import { openManagerReport } from './lib/financeReport.js'
 import FinanceSharePanel from './components/FinanceSharePanel.jsx'
@@ -37,10 +37,7 @@ function savePrefs(prefs) {
   try { window.localStorage.setItem(PREFS_KEY, JSON.stringify(prefs)) } catch { /* เครื่องนี้ไม่ให้เก็บ ก็ไม่เป็นไร */ }
 }
 
-const baht = (n) => {
-  const v = Number(n) || 0
-  return v.toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 2 })
-}
+const baht = (n) => formatAmount(n)
 // ยอดที่ติดลบได้ (รายได้สุทธิ): −฿ แบบเดียวกับรายงานผู้จัดการ (16 ธ.ค. 2569)
 const signedBaht = (n) => (Number(n) < 0 ? `−฿${baht(-Number(n))}` : `฿${baht(n)}`)
 
@@ -463,7 +460,7 @@ export default function FinancePage({ onBack }) {
               sub={net === null ? `คิดไม่ได้: ${summary.expenseReason || 'ค่าใช้จ่ายในช่วงนี้คิดไม่ได้'} (ดูการ์ดค่าใช้จ่าย)` : net < 0 ? 'ติดลบ: ค่าใช้จ่ายมากกว่ารายได้ที่นับ' : 'รายได้ที่นับ − ค่าใช้จ่าย'}
               color={net === null ? BRAND.textSec : net < 0 ? BRAND.pink : BRAND.teal}
             />
-            <Kpi label="สัญญาที่ไม่นับ" value={`${summary.counts.contracts - summary.counts.included}`} sub="เงินทุนของบริษัท / ยกเลิก" color={BRAND.textSec} />
+            <Kpi label="สัญญาที่ไม่นับ" value={`${summary.counts.contracts - summary.counts.included}`} sub={excludedReasonLine(summary.rows)} color={BRAND.textSec} />
           </div>
 
           {/* นิยามรายได้ */}
@@ -927,8 +924,8 @@ export default function FinancePage({ onBack }) {
               </div>
             </div>
             <div style={{ fontSize: 11, color: BRAND.textMut, marginTop: 8, lineHeight: 1.7 }}>
-              {describeFormula(summary)} · ใบเสร็จ เอกสารค่าใช้จ่าย และงบกำไรขาดทุนมาจากสำเนา FlowAccount ที่ Claude ดึงให้
-              {summary.snapshotAt ? ` เมื่อ ${thaiDate(summary.snapshotAt)}` : ''} (ต้องการข้อมูลใหม่ บอก Claude ว่า "ซิงก์ FlowAccount") ·
+              {describeFormula(summary)} · ใบเสร็จ เอกสารค่าใช้จ่าย และงบกำไรขาดทุนมาจากข้อมูล FlowAccount
+              {summary.snapshotAt ? ` ณ วันที่ ${thaiDate(summary.snapshotAt)}` : ''} (ต้องการข้อมูลใหม่ บอก Claude ว่า "ซิงก์ FlowAccount") ·
               หักล่วงหน้าและดอกเบี้ยตามสลิปมาจากระบบนี้ · ตัวเลือกในหน้านี้จำไว้ในเครื่องนี้เท่านั้น ·
               ตรวจต้นทางได้ที่ <a href={FLOWACCOUNT_URL} target="_blank" rel="noreferrer" style={{ color: BRAND.teal }}>FlowAccount</a>
             </div>

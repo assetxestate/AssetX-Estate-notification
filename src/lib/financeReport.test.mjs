@@ -198,7 +198,10 @@ test('ไม่มีสำเนา FlowAccount: เตือนชัดใน
 test('ตัวช่วย: formatBaht และเวลาจัดทำ', () => {
   assert.equal(formatBaht(null), '—')
   assert.equal(formatBaht(undefined), '—')
-  assert.equal(formatBaht(1234.5), '1,234.5')
+  assert.equal(formatBaht(1234.5), '1,234.50', 'มีสตางค์ = 2 หลักเสมอ (เจ้าของ 16 ธ.ค. 2569)')
+  assert.equal(formatBaht(1380000), '1,380,000', 'เต็มบาทไม่มีทศนิยม')
+  assert.equal(formatBaht(2358634.52), '2,358,634.52')
+  assert.equal(formatBaht(-552244.7), '-552,244.70')
   assert.equal(formatBaht(0), '0')
   assert.equal(formatGeneratedAt(new Date(2026, 0, 5, 9, 7)), '5 ม.ค. 69 09:07')
   assert.equal(formatGeneratedAt('ไม่ใช่วัน'), '')

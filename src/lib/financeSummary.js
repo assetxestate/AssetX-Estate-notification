@@ -42,7 +42,7 @@ export const INCOME_PARTS = Object.freeze([
     key: 'upfront',
     label: 'ดอกเบี้ย/ค่าตอบแทนที่หักล่วงหน้าวันทำสัญญา',
     source: 'ระบบ',
-    note: 'งวดที่ระบุว่าหักล่วงหน้าในตารางชำระ และยอดหักล่วงหน้าที่บันทึกในใบเบิกจ่าย · เงินส่วนนี้โดยปกติเป็นของนายทุน ติ๊กเมื่อผู้จัดการให้นับ',
+    note: 'งวดที่ระบุว่าหักล่วงหน้าในตารางชำระ และยอดหักล่วงหน้าที่บันทึกในใบเบิกจ่าย · เงินส่วนนี้โดยปกติเป็นของนายทุน ติ๊กเมื่อต้องการนับเป็นรายได้',
     defaultOn: false,
   },
   {
@@ -174,6 +174,24 @@ export function thaiDate(iso) {
 
 export function round2(n) {
   return Math.round((Number(n) || 0) * 100) / 100
+}
+
+// รูปแบบเงินของหน้า /finance และรายงานผู้จัดการ (เจ้าของ 16 ธ.ค. 2569): ยอดที่มีสตางค์แสดง 2 หลักเสมอ (111,591.90 ไม่ใช่ 111,591.9) · ยอดเต็มบาทไม่มีทศนิยม
+export function formatAmount(n) {
+  const v = round2(n)
+  const digits = Number.isInteger(v) ? 0 : 2
+  return v.toLocaleString('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits })
+}
+
+// (3) เหตุที่ไม่นับเป็นบรรทัดสั้นของการ์ด สัญญาที่ไม่นับ — เดิมเขียนตายตัว "เงินทุนของบริษัท / ยกเลิก" ไม่ว่าเหตุจริงเป็นอะไร
+export function excludedReasonLine(rows) {
+  const map = new Map()
+  for (const r of rows || []) {
+    if (r.included) continue
+    const reason = String(r.excludeReason || 'ไม่นับ').split(' — ')[0]
+    map.set(reason, (map.get(reason) || 0) + 1)
+  }
+  return map.size ? [...map].map(([reason, n]) => `${reason} ${n} ฉบับ`).join(' · ') : 'นับครบทุกสัญญา'
 }
 
 function daysBetween(aIso, bIso) {
@@ -521,7 +539,7 @@ export function salaryInPnlByYear(payroll, pnl = []) {
   return out
 }
 
-const plainBaht = (n) => (Number(n) || 0).toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 2 })
+const plainBaht = (n) => formatAmount(n)
 
 // ข้อความใต้งบรายปีในกล่อง "งบกำไรขาดทุนใน FlowAccount (เทียบ)" · '' เมื่อไม่มีเอกสารหรือต่างกันไม่ถึง 1 บาท
 export function docsVsPnlNote({ docCount = 0, docTotal = 0, pnlTotal = 0, salaryInPnl = 0 } = {}, fmt = plainBaht) {
