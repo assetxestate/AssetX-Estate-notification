@@ -9,7 +9,7 @@ import { BRAND } from './lib/config.js'
 import { withAlpha } from './lib/theme.js'
 import { getAllTopups, getContractStatuses, getCustomers, getPaymentAdditions, getPaymentRecords } from './lib/api.js'
 import {
-  DEFAULT_PREFS, EXPENSE_BASES, INCOME_PARTS, INCOME_TYPE_LABEL, PAYROLL_LABEL, PAYROLL_NOTE, buildFinanceSummary, describeFormula, expenseDocTags, hasExpenseItems, isoDay, thaiDate, thaiMonth, validatePayroll, validateSnapshot,
+  DEFAULT_PREFS, EXPENSE_BASES, INCOME_PARTS, INCOME_TYPE_LABEL, PAYROLL_LABEL, PAYROLL_NOTE, buildFinanceSummary, describeFormula, docsVsPnlNote, expenseDocTags, hasExpenseItems, isoDay, thaiDate, thaiMonth, validatePayroll, validateSnapshot,
 } from './lib/financeSummary.js'
 import { openManagerReport } from './lib/financeReport.js'
 import FinanceSharePanel from './components/FinanceSharePanel.jsx'
@@ -334,12 +334,15 @@ export default function FinancePage({ onBack }) {
   })
   const resetIncludes = () => setPrefs((p) => ({ ...p, include: {} }))
 
+  // ส่วนต่างเอกสาร EXP กับงบ: บอกเงินเดือนที่โมดูลเงินเดือนลงเป็นสมุดรายวันแยกให้เห็น (16 ธ.ค. 2569) — ข้อความเดิมบอกแค่ทรัพย์สิน/ค่าเสื่อม
   const pnlNote = (p) => {
     const docsOfYear = (summary?.expenses || []).filter((e) => isoDay(e.date).startsWith(String(p.period)))
-    const docTotal = docsOfYear.reduce((s, e) => s + (Number(e.total) || 0), 0)
-    const diff = Math.round((docTotal - Number(p.totalExpenses)) * 100) / 100
-    if (!docsOfYear.length || Math.abs(diff) < 1) return ''
-    return `เอกสาร EXP ของปีนี้ในช่วงที่เลือกรวม ${baht(docTotal)} บาท ต่างจากงบ ${baht(Math.abs(diff))} บาท — งบบัญชีตัดรายการที่จัดเป็นทรัพย์สิน/ค่าเสื่อม หรือลงคนละงวด`
+    return docsVsPnlNote({
+      docCount: docsOfYear.length,
+      docTotal: Math.round(docsOfYear.reduce((s, e) => s + (Number(e.total) || 0), 0) * 100) / 100,
+      pnlTotal: p.totalExpenses,
+      salaryInPnl: summary?.pnlSalaryByYear?.[String(p.period)] || 0,
+    }, baht)
   }
 
   // วิธีหักค่าใช้จ่ายที่เลือก (docs = เอกสาร EXP · pnl = งบกำไรขาดทุน) — ยอดตามงบเป็น null เมื่องบในช่วงไม่ครบ ห้ามแสดงเป็น 0
@@ -808,11 +811,7 @@ export default function FinancePage({ onBack }) {
                 <Notice tone="warn">ไฟล์เงินเดือน: {summary.payroll.warnings.join(' · ')}</Notice>
               </div>
             )}
-            {summary.includePayroll && pnlMode && summary.payroll.inPnlMonths?.length > 0 && (
-              <div style={{ marginTop: 10 }}>
-                <Notice tone="info">เงินเดือน {summary.payroll.inPnlMonths.length} เดือน (รวมรายได้ ฿{baht(summary.payroll.inPnlGross)}) ลงผ่านโมดูลเงินเดือนของ FlowAccount อยู่ในค่าใช้จ่ายตามงบด้านบนแล้ว พร้อมประกันสังคมส่วนนายจ้าง — ไม่หักจากไฟล์ซ้ำ</Notice>
-              </div>
-            )}
+            {/* กล่อง "เงินเดือน N เดือน … ไม่หักจากไฟล์ซ้ำ" ถอดออก 16 ธ.ค. 2569 (เจ้าของ: ไม่ต้องแสดง) — ช่องที่หักของแต่ละแถวเขียน "ในงบ" อยู่แล้ว */}
             {summary.includePayroll && pnlMode && summary.payroll.pnlMissingMonths?.length > 0 && (
               <div style={{ marginTop: 10 }}>
                 <Notice tone="warn">งบรายเดือนในสำเนายังไม่มีเงินเดือนของ {summary.payroll.pnlMissingMonths.map(thaiMonth).join(', ')} จึงหักจ่ายสุทธิจากไฟล์แทน — บอก Claude ว่า "ซิงก์ FlowAccount"</Notice>

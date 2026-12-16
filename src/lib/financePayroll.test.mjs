@@ -2,7 +2,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  DEFAULT_PREFS, PAYROLL_LABEL, buildFinanceSummary, describeFormula, payrollForPeriod, resolvePeriod, validatePayroll,
+  DEFAULT_PREFS, PAYROLL_LABEL, buildFinanceSummary, describeFormula, docsVsPnlNote, payrollForPeriod, resolvePeriod, salaryInPnlByYear, validatePayroll,
 } from './financeSummary.js'
 import { buildManagerReport, renderManagerReportHtml } from './financeReport.js'
 import { validateReportModel } from './financeShare.js'
@@ -309,4 +309,31 @@ test('buildFinanceSummary + รายงาน: in_pnl ใช้ยอดใน�
   const d = buildFinanceSummary({ ...input, snapshot: snap, payroll: onlyJan }, { ...DEFAULT_PREFS, preset: 'custom', from: '2026-01', to: '2026-01' })
   assert.equal(d.totals.payroll, 28500)
   assert.deepEqual(d.payroll.inPnlMonths, [])
+})
+
+// ข้อความส่วนต่างเอกสาร EXP กับงบ (16 ธ.ค. 2569): เงินเดือนที่โมดูลลงเป็นสมุดรายวันต้องบอกแยก ไม่โยนให้ทรัพย์สิน/ค่าเสื่อมทั้งหมด
+test('salaryInPnlByYear + docsVsPnlNote: บอกเงินเดือนในงบแยกจากรายการอื่น · สำเนาเก่าไม่นับ', () => {
+  // ม.ค. อยู่ในงบ (ผ่านด่าน) · ก.พ. สำเนายังไม่มีเงินเดือน = ไม่นับ · ธ.ค. 68 ลงแบบเดิม (booked) นับเข้าปี 2025
+  const mixed = { ...inPnlPayroll, months: [month('2025-12', { booked_in_flowaccount: true, flowaccount_salary: 30000 }), ...inPnlPayroll.months] }
+  assert.deepEqual(salaryInPnlByYear(mixed, pnlMonths), { 2025: 30000, 2026: 30000 })
+  assert.deepEqual(salaryInPnlByYear(mixed, []), { 2025: 30000, 2026: 60000 }, 'ไม่มีงบรายเดือน = เชื่อธงในไฟล์')
+  assert.deepEqual(salaryInPnlByYear(null, pnlMonths), {})
+
+  const withSalary = docsVsPnlNote({ docCount: 3, docTotal: 20000, pnlTotal: 48500, salaryInPnl: 30000 })
+  assert.match(withSalary, /^เอกสาร EXP ของปีนี้ในช่วงที่เลือกรวม 20,000 บาท ต่ำกว่างบ 28,500 บาท — ในงบมีเงินเดือน 30,000 บาทที่ลงผ่านโมดูลเงินเดือนของ FlowAccount/)
+  assert.match(withSalary, /ไม่ใช่เอกสาร EXP/)
+  assert.match(withSalary, /ส่วนที่เหลือมาจากรายการปรับปรุงในสมุดรายวัน/)
+  // ไม่มีเงินเดือนในงบ = ข้อความเดิม
+  assert.equal(docsVsPnlNote({ docCount: 2, docTotal: 20000, pnlTotal: 18000 }), 'เอกสาร EXP ของปีนี้ในช่วงที่เลือกรวม 20,000 บาท สูงกว่างบ 2,000 บาท — งบบัญชีตัดรายการที่จัดเป็นทรัพย์สิน/ค่าเสื่อม หรือลงคนละงวด')
+  assert.equal(docsVsPnlNote({ docCount: 2, docTotal: 20000, pnlTotal: 20000.4, salaryInPnl: 30000 }), '', 'ต่างกันไม่ถึง 1 บาท')
+  assert.equal(docsVsPnlNote({ docCount: 0, docTotal: 0, pnlTotal: 5000, salaryInPnl: 30000 }), '', 'ไม่มีเอกสารในช่วง')
+  assert.equal(docsVsPnlNote({ docCount: 1, docTotal: 1000, pnlTotal: 2000 }, (n) => `[${n}]`).includes('[1000]'), true, 'ใช้ตัวจัดรูปตัวเลขของหน้าเว็บได้')
+
+  // สรุปทั้งหน้ามีเงินเดือนในงบรายปีให้ทั้งสองวิธีหัก และไม่ขึ้นกับช่องติ๊กค่าจ้าง
+  const snap = { ...snapshot, pnl: [...snapshot.pnl, ...pnlMonths] }
+  for (const prefs of [{ ...DEFAULT_PREFS }, { ...DEFAULT_PREFS, expenseBasis: 'pnl' }, { ...DEFAULT_PREFS, includePayroll: false }]) {
+    const s = buildFinanceSummary({ ...input, snapshot: snap, payroll: mixed }, prefs)
+    assert.deepEqual(s.pnlSalaryByYear, { 2025: 30000, 2026: 30000 })
+  }
+  assert.deepEqual(buildFinanceSummary({ ...input, snapshot: snap, payroll: null }, DEFAULT_PREFS).pnlSalaryByYear, {})
 })

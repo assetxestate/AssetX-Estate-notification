@@ -445,6 +445,32 @@ export function payrollForPeriod(payroll, period = null, { basis = 'docs', today
   }
 }
 
+// เงินเดือนที่อยู่ในงบกำไรขาดทุนของ FlowAccount แยกตามปี { '2026': 555000, … } — โมดูลเงินเดือนลงเป็นสมุดรายวัน ไม่ใช่เอกสาร EXP
+// ใช้อธิบายว่าทำไมยอดเอกสาร EXP กับงบต่างกัน (16 ธ.ค. 2569: ข้อความเดิมบอกแค่ทรัพย์สิน/ค่าเสื่อม ทั้งที่ส่วนต่างเกือบทั้งหมดเป็นเงินเดือน)
+// นับเฉพาะเดือนที่ไฟล์บอกว่า FlowAccount ลงไว้ (booked_in_flowaccount) และผ่านด่านสำเนาเก่าแบบเดียวกับ payrollForPeriod
+export function salaryInPnlByYear(payroll, pnl = []) {
+  const out = {}
+  if (!payroll) return out
+  for (const r of payrollForPeriod(payroll, null, { basis: 'pnl', pnl }).rows) {
+    if (!r.bookedInFlowAccount || !(r.flowaccountSalary > 0)) continue
+    const y = r.month.slice(0, 4)
+    out[y] = round2((out[y] || 0) + r.flowaccountSalary)
+  }
+  return out
+}
+
+const plainBaht = (n) => (Number(n) || 0).toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 2 })
+
+// ข้อความใต้งบรายปีในกล่อง "งบกำไรขาดทุนใน FlowAccount (เทียบ)" · '' เมื่อไม่มีเอกสารหรือต่างกันไม่ถึง 1 บาท
+export function docsVsPnlNote({ docCount = 0, docTotal = 0, pnlTotal = 0, salaryInPnl = 0 } = {}, fmt = plainBaht) {
+  const diff = round2(Number(docTotal) - Number(pnlTotal))
+  if (!docCount || Math.abs(diff) < 1) return ''
+  // บอกทิศด้วย: ปีที่ซื้อทรัพย์สินเอกสารสูงกว่างบ ปีที่มีเงินเดือนในงบเอกสารต่ำกว่างบ — "ต่างจากงบ" เฉย ๆ อ่านแล้วไม่รู้ว่าฝั่งไหนมากกว่า
+  const head = `เอกสาร EXP ของปีนี้ในช่วงที่เลือกรวม ${fmt(docTotal)} บาท ${diff > 0 ? 'สูงกว่า' : 'ต่ำกว่า'}งบ ${fmt(Math.abs(diff))} บาท`
+  if (!(Number(salaryInPnl) > 0)) return `${head} — งบบัญชีตัดรายการที่จัดเป็นทรัพย์สิน/ค่าเสื่อม หรือลงคนละงวด`
+  return `${head} — ในงบมีเงินเดือน ${fmt(salaryInPnl)} บาทที่ลงผ่านโมดูลเงินเดือนของ FlowAccount (เป็นสมุดรายวัน ไม่ใช่เอกสาร EXP) · ส่วนที่เหลือมาจากรายการปรับปรุงในสมุดรายวัน รายการที่บัญชีจัดเป็นทรัพย์สิน/ค่าเสื่อม หรือลงคนละงวด`
+}
+
 export function buildFinanceSummary(input = {}, prefs = DEFAULT_PREFS) {
   const period = resolvePeriod(prefs)
   const parts = { ...DEFAULT_PREFS.parts, ...(prefs.parts || {}) }
@@ -654,6 +680,7 @@ export function buildFinanceSummary(input = {}, prefs = DEFAULT_PREFS) {
     pnl,
     pnlMonthly,
     pnlBasis,
+    pnlSalaryByYear: salaryInPnlByYear(payrollFile, pnlAll),   // เงินเดือนในงบรายปี ไว้อธิบายส่วนต่างเอกสาร EXP กับงบ (ไม่ขึ้นกับช่องติ๊กค่าจ้าง)
   }
 }
 
