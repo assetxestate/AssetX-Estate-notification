@@ -112,7 +112,7 @@ export default function FinanceSharePanel({ summary, onClose }) {
     win.document.close()
     try {
       const body = await callApi({ action: 'preview', token: s.token })
-      const hint = `ตัวอย่างสำหรับเจ้าของ · เนื้อหาเดียวกับที่ผู้จัดการเห็นในลิงก์ …${s.token.slice(-6)} · สถานะ ${STATUS_LABEL[body.status] || body.status} · หมดอายุ ${stamp(body.expires_at)} · เปิดโดยไม่ใส่ PIN และไม่นับครั้งที่ใส่ผิด`
+      const hint = `ตัวอย่างสำหรับเจ้าของ · เนื้อหาเดียวกับที่ผู้จัดการเห็นในลิงก์ …${s.token.slice(-6)} · สถานะ ${STATUS_LABEL[body.status] || body.status} · หมดอายุ ${stamp(body.expires_at)} · เปิดโดยไม่ใส่รหัสเข้าใช้งาน และไม่นับครั้งที่ใส่ผิด`
       win.document.open()
       win.document.write(renderManagerReportHtml(body.model, { autoPrint: false, hint }))
       win.document.close()
@@ -132,8 +132,8 @@ export default function FinanceSharePanel({ summary, onClose }) {
         {onClose && <button type="button" style={btn(false)} onClick={onClose}>ปิด</button>}
       </div>
       <div style={{ fontSize: 12, color: BRAND.textSec, lineHeight: 1.6, marginBottom: 10 }}>
-        ระบบแช่แข็งหน้าสรุปตามช่องติ๊กและตัวเลือกที่ตั้งอยู่ในหน้านี้ตอนกดสร้าง (ชุดเดียวกับปุ่ม 🖨 พิมพ์ / PDF) ผู้จัดการเปิดลิงก์แล้วใส่ PIN 6 หลัก ·
-        ลิงก์หมดอายุเอง ยกเลิกก่อนได้ · ใส่ PIN ผิดครบ {MAX_PIN_ATTEMPTS} ครั้งลิงก์ล็อก · ตัวเลขในลิงก์ไม่เปลี่ยนตามหน้านี้ เปลี่ยนช่องติ๊กหรือซิงก์ใหม่แล้วต้องสร้างลิงก์ใหม่
+        ระบบแช่แข็งหน้าสรุปตามช่องติ๊กและตัวเลือกที่ตั้งอยู่ในหน้านี้ตอนกดสร้าง (ชุดเดียวกับปุ่ม 🖨 พิมพ์ / PDF) ผู้จัดการเปิดลิงก์แล้วใส่รหัสเข้าใช้งาน 6 หลัก ·
+        ลิงก์หมดอายุเอง ยกเลิกก่อนได้ · ใส่รหัสเข้าใช้งานผิดครบ {MAX_PIN_ATTEMPTS} ครั้งลิงก์ล็อก · ตัวเลขในลิงก์ไม่เปลี่ยนตามหน้านี้ เปลี่ยนช่องติ๊กหรือซิงก์ใหม่แล้วต้องสร้างลิงก์ใหม่
       </div>
       {preview && (
         <div data-testid="share-preview" style={{ background: withAlpha(BRAND.orange, '14'), border: `1px solid ${withAlpha(BRAND.orange, '66')}`, borderRadius: 10, padding: '10px 14px', marginBottom: 12, fontSize: 12, lineHeight: 1.7 }}>
@@ -166,18 +166,18 @@ export default function FinanceSharePanel({ summary, onClose }) {
             <button type="button" style={btn(copied === 'url')} onClick={() => copy(created.url, 'url')}>{copied === 'url' ? 'คัดลอกแล้ว' : 'คัดลอกลิงก์'}</button>
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginTop: 4 }}>
-            <span style={{ color: BRAND.textSec, minWidth: 40 }}>PIN</span>
+            <span style={{ color: BRAND.textSec, minWidth: 40 }}>รหัสเข้าใช้งาน</span>
             <code style={{ ...mono, fontSize: 20, fontWeight: 800, letterSpacing: '0.2em' }}>{created.pin}</code>
-            <button type="button" style={btn(copied === 'pin')} onClick={() => copy(created.pin, 'pin')}>{copied === 'pin' ? 'คัดลอกแล้ว' : 'คัดลอก PIN'}</button>
+            <button type="button" style={btn(copied === 'pin')} onClick={() => copy(created.pin, 'pin')}>{copied === 'pin' ? 'คัดลอกแล้ว' : 'คัดลอกรหัสเข้าใช้งาน'}</button>
           </div>
           <div style={{ fontSize: 12, color: BRAND.textSec, marginTop: 6 }}>
-            ส่งลิงก์กับ PIN คนละช่องทาง (เช่น ลิงก์ทาง LINE · PIN บอกทางโทรศัพท์) · PIN แสดงครั้งเดียว ระบบไม่เก็บไว้ ลืมแล้วสร้างลิงก์ใหม่ · ในหน้ามีชื่อลูกค้าและยอดเงิน ส่งเฉพาะคนที่ควรเห็น
+            ส่งลิงก์กับรหัสเข้าใช้งานคนละช่องทาง (เช่น ลิงก์ทาง LINE · รหัสบอกทางโทรศัพท์) · รหัสเข้าใช้งานแสดงครั้งเดียว ระบบไม่เก็บไว้ ลืมแล้วสร้างลิงก์ใหม่ · ในหน้ามีชื่อลูกค้าและยอดเงิน ส่งเฉพาะคนที่ควรเห็น
           </div>
         </div>
       )}
 
       <div style={{ fontSize: 12, fontWeight: 700, color: BRAND.textSec, marginBottom: 2 }}>ลิงก์ที่เคยสร้าง</div>
-      <div style={{ fontSize: 11, color: BRAND.textMut, marginBottom: 6 }}>ดูเนื้อหา = เห็นแบบเดียวกับผู้จัดการ ไม่ต้องใส่ PIN · คัดลอกลิงก์เดิมไปส่งซ้ำได้ แต่ PIN ดูย้อนหลังไม่ได้ ลืม PIN ให้สร้างลิงก์ใหม่</div>
+      <div style={{ fontSize: 11, color: BRAND.textMut, marginBottom: 6 }}>ดูเนื้อหา = เห็นแบบเดียวกับผู้จัดการ ไม่ต้องใส่รหัสเข้าใช้งาน · คัดลอกลิงก์เดิมไปส่งซ้ำได้ แต่รหัสเข้าใช้งานดูย้อนหลังไม่ได้ ลืมรหัสให้สร้างลิงก์ใหม่</div>
       {listError && <div style={{ fontSize: 12, color: BRAND.pink }}>{listError}</div>}
       {shares === null && !listError && <div style={{ fontSize: 12, color: BRAND.textMut }}>กำลังโหลด...</div>}
       {Array.isArray(shares) && shares.length === 0 && !listError && <div style={{ fontSize: 12, color: BRAND.textMut }}>ยังไม่มี</div>}
@@ -206,12 +206,12 @@ export default function FinanceSharePanel({ summary, onClose }) {
                 </td>
                 <td style={{ padding: '6px', whiteSpace: 'nowrap' }}>{stamp(s.created_at)}</td>
                 <td style={{ padding: '6px', whiteSpace: 'nowrap' }}>{stamp(s.expires_at)}</td>
-                <td style={{ padding: '6px', color: s.status === 'active' ? BRAND.teal : BRAND.textSec }}>{STATUS_LABEL[s.status] || s.status}{s.status === 'active' && s.attemptsLeft < MAX_PIN_ATTEMPTS ? ` · ใส่ PIN ผิดแล้ว ${MAX_PIN_ATTEMPTS - s.attemptsLeft} ครั้ง` : ''}</td>
+                <td style={{ padding: '6px', color: s.status === 'active' ? BRAND.teal : BRAND.textSec }}>{STATUS_LABEL[s.status] || s.status}{s.status === 'active' && s.attemptsLeft < MAX_PIN_ATTEMPTS ? ` · ใส่รหัสเข้าใช้งานผิดแล้ว ${MAX_PIN_ATTEMPTS - s.attemptsLeft} ครั้ง` : ''}</td>
                 <td style={{ padding: '6px' }}>
                   <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
-                    <button type="button" style={btn(false)} onClick={() => openPreview(s)} title="เปิดหน้าต่างใหม่ ดูสิ่งที่ผู้จัดการเห็นในลิงก์นี้ (ไม่ต้องใส่ PIN ไม่นับครั้งที่ใส่ผิด)">ดูเนื้อหา</button>
+                    <button type="button" style={btn(false)} onClick={() => openPreview(s)} title="เปิดหน้าต่างใหม่ ดูสิ่งที่ผู้จัดการเห็นในลิงก์นี้ (ไม่ต้องใส่รหัสเข้าใช้งาน ไม่นับครั้งที่ใส่ผิด)">ดูเนื้อหา</button>
                     {s.status === 'active' && (
-                      <button type="button" style={btn(copied === `row:${s.token}`)} onClick={() => copy(shareUrl(window.location.origin, s.token), `row:${s.token}`)} title="คัดลอกลิงก์เดิมไปส่งซ้ำ · PIN ยังเป็นตัวเดิม ระบบไม่มี PIN ให้ดูย้อนหลัง">{copied === `row:${s.token}` ? 'คัดลอกแล้ว' : 'คัดลอกลิงก์'}</button>
+                      <button type="button" style={btn(copied === `row:${s.token}`)} onClick={() => copy(shareUrl(window.location.origin, s.token), `row:${s.token}`)} title="คัดลอกลิงก์เดิมไปส่งซ้ำ · รหัสเข้าใช้งานยังเป็นตัวเดิม ระบบไม่มีรหัสให้ดูย้อนหลัง">{copied === `row:${s.token}` ? 'คัดลอกแล้ว' : 'คัดลอกลิงก์'}</button>
                     )}
                     {s.status === 'active' && <button type="button" style={btn(false, BRAND.pink)} onClick={() => revoke(s.token)}>ยกเลิก</button>}
                   </div>

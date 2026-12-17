@@ -116,7 +116,7 @@ export function createFinanceShareHandler({ authorized = verifySession, database
 
       if (action === 'open') {
         const t = body.token
-        if (!isValidPin(body.pin)) return res.status(400).json({ error: `กรุณาใส่ PIN ${PIN_LENGTH} หลัก`, status: 'active' })
+        if (!isValidPin(body.pin)) return res.status(400).json({ error: `กรุณาใส่รหัสเข้าใช้งาน ${PIN_LENGTH} หลัก`, status: 'active' })
         const found = await readShare(db, t)
         const info = publicStatus(found, now())
         if (info.status === 'missing') return res.status(404).json({ error: 'ไม่พบลิงก์นี้', status: 'missing' })
@@ -125,7 +125,7 @@ export function createFinanceShareHandler({ authorized = verifySession, database
           const stamp = new Date(now()).toISOString().replace(/[:.]/g, '-')
           await uploadJson(storage, `${SHARE_FOLDER}/${t}/fail-${stamp}-${random(3).toString('hex')}.json`, { at: new Date(now()).toISOString() })
           const left = attemptsLeft(found.fails + 1)
-          return res.status(left > 0 ? 401 : 423).json({ error: 'PIN ไม่ถูกต้อง', status: left > 0 ? 'wrong-pin' : 'locked', attemptsLeft: left })
+          return res.status(left > 0 ? 401 : 423).json({ error: 'รหัสเข้าใช้งานไม่ถูกต้อง', status: left > 0 ? 'wrong-pin' : 'locked', attemptsLeft: left })
         }
         return res.status(200).json({ status: 'active', model: found.share.model, expires_at: found.share.expires_at, created_at: found.share.created_at })
       }
