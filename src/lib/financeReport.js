@@ -148,11 +148,13 @@ export function buildManagerReport(summary, { now = new Date(), companyName = CO
   const notes = []
   if (!summary.hasSnapshot) notes.push('ยังไม่มีสำเนาข้อมูล FlowAccount ในระบบ — ค่าบริการตามใบเสร็จและค่าใช้จ่ายในรายงานนี้จึงเป็นศูนย์ ต้องซิงก์ก่อนส่งผู้จัดการ')
   if (parts.fee) {
-    notes.push(`รายได้นับจากใบเสร็จรับเงินที่บริษัทออกใน FlowAccount (ค่าบริการนายหน้าและประสานงาน) ของสัญญาที่นับ ${counts.included ?? included.length} ฉบับ รวมใบเสร็จรับเงิน ${counts.receipts ?? 0} ฉบับ${advanceEstimate > 0 ? ` · ประกอบด้วยค่านายหน้า ${formatBaht((Number(totals.fee) || 0) - advanceEstimate)} บาท และ Advance 2% ของวงเงิน ${formatBaht(advanceEstimate)} บาท` : ''}`)
+    notes.push(`รายได้ที่นับจากใบเสร็จรับเงินที่บริษัทออกให้กับลูกค้า (ค่าบริการนายหน้าและประสานงาน) ของสัญญาที่นับ ${counts.included ?? included.length} ฉบับ รวมใบเสร็จรับเงิน ${counts.receipts ?? 0} ฉบับ${advanceEstimate > 0 ? ` · ประกอบด้วยค่านายหน้า ${formatBaht((Number(totals.fee) || 0) - advanceEstimate)} บาท และ Advance 2% ของวงเงิน ${formatBaht(advanceEstimate)} บาท` : ''}`)
   }
   if (notCounted.length) notes.push(`ยังไม่รวม: ${notCounted.join(' · ')} (เงินส่วนนี้โดยปกติเป็นของนายทุน จึงยังไม่นับเป็นรายได้ของบริษัท)`)
   if (excluded.length) notes.push(`ไม่นับสัญญา ${excluded.length} ฉบับ: ${excludedByReason.map((x) => `${x.reason} ${x.count} ฉบับ`).join(' · ')}`)
-  notes.push(`วิธีหักค่าใช้จ่าย ${basis.label}: ${basis.note}${pnlMode ? (pnlEntriesLabel ? ` · ${pnlEntriesLabel}` : '') : ` · ${counts.expenses ?? 0} ฉบับ`}`)
+  // คำอธิบายวิธีหักในรายงานสั้นกว่าหน้า /finance (เจ้าของสั่ง 16 ธ.ค. 2569): ตามงบเขียนแค่ "งบกำไรขาดทุนของบริษัท" ไม่บอกว่ารวมค่าเสื่อม/รายการปรับปรุง เพราะรายงานไม่มีตัวเลขของส่วนนั้น
+  const basisNote = pnlMode ? 'ค่าใช้จ่ายรวมในงบกำไรขาดทุนของบริษัท' : basis.note
+  notes.push(`วิธีหักค่าใช้จ่าย ${basis.label}: ${basisNote}${pnlMode ? (pnlEntriesLabel ? ` · ${pnlEntriesLabel}` : '') : ` · ${counts.expenses ?? 0} ฉบับ`}`)
   if (expenses === null) notes.push(`${pnlMode && totals.expensePnl === null ? 'คิดค่าใช้จ่ายตามงบในช่วงนี้ไม่ได้' : `คิดค่าใช้จ่ายโดยไม่นับ${RENT_LABEL}ไม่ได้`} จึงไม่แสดงตัวเลข (ไม่ใช่ศูนย์): ${summary.expenseReason || ''}`.trim())
   if (rent.excluded && rentRemoved !== null) {
     notes.push(rentRemoved > 0
@@ -257,6 +259,9 @@ const CSS = `
   .cols { display: grid; gap: 12px; align-items: start; }
   .cols td { white-space: nowrap; padding: 3px 5px; font-size: 9.5pt; }
   .keep { break-inside: avoid; }
+  /* หัวส่วนกับแถวสีเทาไม่แยกหน้า (เจ้าของทัก 16 ธ.ค. 2569: หัวค้างท้ายหน้า แถวไปหน้าถัดไป) — ทั้งส่วนยาวเกินหน้าเดียวเบราว์เซอร์จึงตัด */
+  tbody.excl { break-inside: avoid; }
+  tr.excl-head { break-after: avoid; }
   tbody.excl td { color: #9a9a9a; }
   tbody.excl .muted { color: #a6a6a6; }
   tbody.excl b { font-weight: 400; }

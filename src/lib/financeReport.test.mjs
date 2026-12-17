@@ -44,6 +44,9 @@ test('ค่าเริ่มต้น: รายงานแสดงเฉพ
   assert.equal(m.periodLabel, 'ทั้งหมดตั้งแต่เริ่มบันทึก')
   assert.equal(m.generatedAt, '12 ธ.ค. 69 14:05')
   assert.equal(m.snapshotAt, '12 ธ.ค. 69')
+  assert.ok(m.notes.some((n) => n.startsWith('รายได้ที่นับจากใบเสร็จรับเงินที่บริษัทออกให้กับลูกค้า (ค่าบริการนายหน้าและประสานงาน)')))
+  assert.ok(!m.notes.some((n) => n.includes('ออกใน FlowAccount')))
+  assert.ok(m.notes.some((n) => n.startsWith('วิธีหักค่าใช้จ่าย เอกสารค่าใช้จ่าย EXP ทุกฉบับ: เงินที่จ่ายออกจริงตามเอกสารที่ไม่ถูกยกเลิก')))
   assert.deepEqual(m.incomeParts.map((p) => p.key), ['fee', 'unmatched'])
   assert.equal(m.incomeParts[0].amount, summary.totals.fee)
   assert.equal(m.incomeParts[1].amount, 5000)
@@ -109,6 +112,7 @@ test('HTML: มีตัวเลขหลัก ชื่อสัญญาท�
   const exclBlock = html.slice(exclStart, html.indexOf('</tbody>', exclStart))
   assert.ok(exclBlock.includes('ไม่นับสัญญา 2 ฉบับ'), 'หัวส่วนบอกจำนวนสัญญาที่ไม่นับ')
   assert.ok(exclBlock.includes('ไม่รวมในยอดข้างบน'))
+  assert.ok(html.includes('tbody.excl { break-inside: avoid; }') && html.includes('tr.excl-head { break-after: avoid; }'), 'หัวส่วนกับแถวสีเทาไม่แยกหน้า')
   assert.ok(exclBlock.includes('สมชาย ทุนบริษัท') && exclBlock.includes('จำนอง · เงินทุนของบริษัท'), 'ชื่อ ประเภท และเหตุผล')
   assert.ok(exclBlock.includes('3,500,000'), 'วงเงินของสัญญาที่ไม่นับ')
   assert.ok(exclBlock.includes('70,000') && exclBlock.includes('RE3 · 20 พ.ย. 68'), 'ใบเสร็จของสัญญาที่ไม่นับแสดงในแถวสีเทา')
@@ -182,6 +186,9 @@ test('หักตามงบรายปี: กลุ่มบัญชีจ
   assert.ok(html.includes('ตามงบ แยกกลุ่มบัญชี'))
   assert.ok(html.includes('งบรายปี ปี 2569'))
   assert.ok(!html.includes('ผู้รับเงินที่จ่ายมากสุด'))
+  const basisNote = m.notes.find((n) => n.startsWith('วิธีหักค่าใช้จ่าย'))
+  assert.equal(basisNote, 'วิธีหักค่าใช้จ่าย ตามงบกำไรขาดทุน: ค่าใช้จ่ายรวมในงบกำไรขาดทุนของบริษัท · งบรายปี ปี 2569')
+  assert.ok(!/ค่าเสื่อม|รายการปรับปรุง/.test(html), 'รายงานไม่อธิบายส่วนที่ไม่มีตัวเลข')
 })
 
 test('สุทธิติดลบพิมพ์ −฿ และบรรทัดย่อยของสัญญาไม่พิมพ์ประเภทซ้ำ', () => {
