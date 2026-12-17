@@ -271,7 +271,6 @@ const CSS = `
   ul { margin: 4px 0 0; padding-left: 18px; }
   .notes li { font-size: 9.5pt; color: #333; margin: 3px 0; }
   .warn { border: 1px solid ${BRAND_HEX.gold}; background: #fff8e6; border-radius: 6px; padding: 6px 10px; font-size: 9.5pt; margin-bottom: 10px; }
-  .foot { margin-top: 14px; padding-top: 6px; border-top: 1px solid #d9dee5; font-size: 8.5pt; color: #777; display: flex; justify-content: space-between; }
   @media print { .no-print { display: none !important; } .page { max-width: none; padding: 0 14mm; } .sheet .edge { height: 12mm; } }
 `
 
@@ -431,8 +430,7 @@ export function renderManagerReportHtml(model, { autoPrint = true, hint = '' } =
 
   <h2>หมายเหตุ</h2>
   <ul class="notes">${m.notes.map((n) => `<li>${esc(n)}</li>`).join('')}</ul>
-
-  <div class="foot"><span>${esc(m.companyName)} · ${esc(m.title)} · ${esc(m.periodLabel)}</span></div>
+  <!-- ไม่มีบรรทัดท้ายรายงาน (เจ้าของสั่ง 17 ธ.ค. 2569): ชื่อบริษัท ชื่อรายงาน ช่วงเวลา อยู่ที่หัวแล้ว และบรรทัดนี้เคยล้นไปเป็นหน้าสุดท้ายที่ว่างเปล่า -->
 </div>
 </td></tr></tbody><tfoot><tr><td class="edge"></td></tr></tfoot></table>
 ${autoPrint ? `<script>

@@ -142,7 +142,10 @@ test('HTML: มีตัวเลขหลัก ชื่อสัญญาท�
   assert.ok(/@page\s*\{[^}]*margin:\s*0/.test(html), 'ขอบกระดาษ 0 กันเบราว์เซอร์พิมพ์หัว/ท้ายกระดาษ')
   assert.ok(html.includes('<table class="sheet"><thead><tr><td class="edge"></td></tr></thead>') && html.includes('<tfoot><tr><td class="edge"></td></tr></tfoot></table>'), 'ตารางห่อหน้าให้ทุกหน้าพิมพ์มีขอบบน/ล่าง')
   assert.ok(!html.includes('จัดทำจากระบบ AssetX') && !html.includes('12 ธ.ค. 69 14:05'), 'เวลาจัดทำไม่อยู่ในรายงานเลย (เจ้าของสั่งเอาบรรทัดท้ายออกด้วย) — ยังอยู่ในก้อน generatedAt สำหรับแถบของหน้าลิงก์')
-  assert.ok(html.includes('<div class="foot"><span>'), 'บรรทัดท้ายเหลือชื่อบริษัท · ชื่อรายงาน · ช่วงเวลา')
+  // ไม่มีบรรทัดท้ายรายงาน (เจ้าของสั่ง 17 ธ.ค. 2569): เคยล้นไปเป็นหน้าสุดท้ายที่มีแค่บรรทัดนี้ · ชื่อบริษัท ชื่อรายงาน ช่วงเวลาอยู่ที่หัวแล้ว
+  assert.ok(!html.includes('class="foot"'), 'ไม่มีบรรทัดท้ายรายงาน')
+  assert.ok(/<ul class="notes">[\s\S]*?<\/ul>\s*<!--[^>]*-->\s*<\/div>\s*<\/td><\/tr><\/tbody><tfoot>/.test(html), 'หมายเหตุเป็นเนื้อหาสุดท้ายของรายงาน')
+  assert.ok(html.includes(`<h1>${'สรุปรายได้สุทธิของบริษัท'}</h1>`) && html.includes(COMPANY_NAME), 'ชื่อบริษัทและชื่อรายงานยังอยู่ที่หัว')
 })
 
 test('ติ๊กดอกเบี้ยรายงวด: ส่วนนั้นเข้ารายงานพร้อมคอลัมน์ และยอดเพิ่มตาม summary', () => {
