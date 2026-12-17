@@ -1,8 +1,16 @@
 // เทสต์หน้าสรุปสั้นสำหรับผู้จัดการ (ปุ่ม พิมพ์ / PDF ของ /finance) — ข้อมูลสมมติทั้งหมด ไม่ใช้ชื่อ/ยอดของลูกค้าจริง
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { DEFAULT_PREFS, buildFinanceSummary } from './financeSummary.js'
-import { COMPANY_NAME, buildManagerReport, formatBaht, formatGeneratedAt, renderManagerReportHtml } from './financeReport.js'
+import { DEFAULT_PREFS, buildFinanceSummary, describeFormula } from './financeSummary.js'
+import { COMPANY_NAME, buildManagerReport, formatBaht, formatGeneratedAt, plainWording, renderManagerReportHtml } from './financeReport.js'
+
+// ข้อความที่คนอ่านเห็นในรายงาน (ไม่รวมสไตล์และคอมเมนต์) — ใช้ตรวจว่ารายงานไม่อ้างชื่อโปรแกรมบัญชีนอกบรรทัดที่มา (เจ้าของสั่ง 17 ธ.ค. 2569)
+const visibleText = (html) => html.replace(/<style[\s\S]*?<\/style>/g, '').replace(/<!--[\s\S]*?-->/g, '').replace(/<[^>]+>/g, ' ')
+const programMentions = (html) => {
+  const text = visibleText(html)
+  const source = text.split('ที่มา: ข้อมูล FlowAccount').length - 1
+  return { source, others: text.split('FlowAccount').length - 1 - source }
+}
 
 const customers = [
   { id: 'A', name: 'สมหญิง ใจดี', fullLabel: 'ขายฝาก A', type: 'ขายฝาก', principal: 6000000, amount: 75000, freq: 'รายเดือน', incomeType: 'commission', payments: [{ dateStr: '2026-03-06' }], disbursement: {} },
@@ -81,9 +89,10 @@ test('ค่าเริ่มต้น: รายงานแสดงเฉพ
   assert.deepEqual(m.pnlGroups, [])
   assert.ok(m.notes.some((n) => /ยังไม่รวม: ดอกเบี้ย\/ค่าตอบแทนที่หักล่วงหน้า/.test(n)))
   assert.ok(m.notes.some((n) => /ไม่นับสัญญา 2 ฉบับ/.test(n)))
-  assert.ok(m.notes.some((n) => /เทียบงบกำไรขาดทุนใน FlowAccount ปี 2569: ค่าใช้จ่ายตามงบ 65,000/.test(n)))
+  assert.ok(m.notes.some((n) => /เทียบงบกำไรขาดทุนของบริษัท ปี 2569: ค่าใช้จ่ายตามงบ 65,000/.test(n)))
   assert.ok(m.notes.some((n) => /ข้อมูล FlowAccount ณ วันที่ 12 ธ.ค. 69/.test(n)))
-  assert.equal(m.formula, 'รายได้สุทธิ = ค่าบริการตามใบเสร็จ FlowAccount − ค่าใช้จ่ายตามเอกสาร EXP ใน FlowAccount')
+  assert.equal(m.formula, 'รายได้สุทธิ = ค่าบริการตามใบเสร็จรับเงิน − ค่าใช้จ่ายตามเอกสาร EXP')
+  assert.equal(describeFormula(summary), 'รายได้สุทธิ = ค่าบริการตามใบเสร็จ FlowAccount − ค่าใช้จ่ายตามเอกสาร EXP ใน FlowAccount', 'หน้า /finance ใช้ถ้อยคำเต็มเหมือนเดิม')
 })
 
 test('HTML: มีตัวเลขหลัก ชื่อสัญญาที่นับ และหนีอักขระ · สัญญาที่ไม่นับเป็นแถวสีเทาใต้แถวรวม · ไม่มีส่วนที่ไม่ติ๊ก ตารางรายใบ หรือช่องติ๊ก', () => {
@@ -224,12 +233,15 @@ test('ลิงก์ผู้จัดการรุ่นก่อน 16 ธ.
   assert.ok(html.includes('฿355,000'))
 })
 
-test('ไม่มีสำเนา FlowAccount: เตือนชัดในรายงาน', () => {
+test('ไม่มีสำเนาข้อมูลบัญชี: เตือนชัดในรายงาน', () => {
   const summary = buildFinanceSummary({ ...input, snapshot: null }, DEFAULT_PREFS)
   const m = buildManagerReport(summary, { now })
   assert.equal(m.hasSnapshot, false)
-  assert.ok(m.notes[0].startsWith('ยังไม่มีสำเนาข้อมูล FlowAccount'))
-  assert.ok(renderManagerReportHtml(m).includes('ไม่ควรส่งผู้จัดการจนกว่าจะซิงก์'))
+  assert.ok(m.notes[0].startsWith('ยังไม่มีสำเนาข้อมูลบัญชีในระบบ'))
+  const html = renderManagerReportHtml(m)
+  assert.ok(html.includes('ยังไม่มีสำเนาข้อมูลบัญชีในระบบ — ตัวเลขค่าบริการ'))
+  assert.ok(html.includes('ไม่ควรส่งผู้จัดการจนกว่าจะซิงก์'))
+  assert.deepEqual(programMentions(html), { source: 1, others: 0 })
 })
 
 test('ตัวช่วย: formatBaht และเวลาจัดทำ', () => {
@@ -243,4 +255,34 @@ test('ตัวช่วย: formatBaht และเวลาจัดทำ', (
   assert.equal(formatGeneratedAt(new Date(2026, 0, 5, 9, 7)), '5 ม.ค. 69 09:07')
   assert.equal(formatGeneratedAt('ไม่ใช่วัน'), '')
   assert.throws(() => buildManagerReport(null), /ยังไม่มีข้อมูลสรุป/)
+})
+
+test('ถ้อยคำกลาง (17 ธ.ค. 2569): รายงานไม่อ้างชื่อโปรแกรมบัญชี ยกเว้นบรรทัดที่มาท้ายหมายเหตุ · หน้า /finance คงถ้อยคำเดิม', () => {
+  const cases = [
+    ['ค่าเริ่มต้น (เอกสาร EXP · ใบเสร็จไม่ตรงสัญญา)', DEFAULT_PREFS],
+    ['หักตามงบรายปี + ติ๊กหักล่วงหน้าและดอกเบี้ย', { ...DEFAULT_PREFS, preset: 'year', year: 2026, expenseBasis: 'pnl', parts: { fee: true, upfront: true, interest: true } }],
+    ['หักตามงบที่ไม่ครบ (มีเหตุผลที่คิดไม่ได้)', { ...DEFAULT_PREFS, preset: 'custom', from: '2026-01', to: '2026-03', expenseBasis: 'pnl' }],
+    ['ไม่นับค่าเช่า', { ...DEFAULT_PREFS, preset: 'year', year: 2026, excludeRent: true }],
+  ]
+  for (const [label, prefs] of cases) {
+    const summary = buildFinanceSummary(input, prefs)
+    const m = buildManagerReport(summary, { now })
+    const html = renderManagerReportHtml(m)
+    assert.deepEqual(programMentions(html), { source: 1, others: 0 }, label)
+    assert.ok(m.notes[m.notes.length - 1].startsWith('ที่มา: ข้อมูล FlowAccount ณ วันที่ 12 ธ.ค. 69'), `${label}: บรรทัดที่มายังบอกแหล่งข้อมูล`)
+    assert.ok(/FlowAccount/.test(describeFormula(summary)), `${label}: สูตรของหน้า /finance ไม่เปลี่ยน`)
+  }
+  const def = buildManagerReport(buildFinanceSummary(input, DEFAULT_PREFS), { now })
+  assert.equal(def.incomeParts[0].label, 'ค่าบริการตามใบเสร็จรับเงิน')
+  assert.ok(def.incomeParts.some((p) => p.label.startsWith('ใบเสร็จรับเงินที่ไม่ตรงกับสัญญาในระบบ (')))
+  assert.ok(renderManagerReportHtml(def).includes('<td>รวมค่าใช้จ่ายตามเอกสาร</td>'))
+  const pnl = buildManagerReport(buildFinanceSummary(input, cases[1][1]), { now })
+  assert.equal(pnl.formula, 'รายได้สุทธิ = ค่าบริการตามใบเสร็จรับเงิน + ดอกเบี้ยหักล่วงหน้า + ดอกเบี้ยรายงวดตามสลิป − ค่าใช้จ่ายตามงบกำไรขาดทุนของบริษัท')
+  assert.ok(renderManagerReportHtml(pnl).includes('<td>รวมค่าใช้จ่ายตามงบกำไรขาดทุน (งบรายปี ปี 2569)</td>'))
+  const short = buildManagerReport(buildFinanceSummary(input, cases[2][1]), { now })
+  assert.ok(short.expenseReason && !short.expenseReason.includes('FlowAccount'))
+  // ลิงก์ที่สร้างไว้แล้วเก็บป้ายเดิม: แถวรวม ป้ายค่าใช้จ่าย และคำกำกับเดือนมาจากตัวแสดงผล จึงเป็นคำกลางด้วย ส่วนสูตรและหมายเหตุที่แช่แข็งไว้คงเดิม
+  assert.equal(plainWording('งบในสำเนายังไม่มีเงินเดือนเดือนนี้ ใช้ยอดจากไฟล์แทน (ซิงก์ FlowAccount ใหม่)'), 'งบในสำเนายังไม่มีเงินเดือนเดือนนี้ ใช้ยอดจากไฟล์แทน (ซิงก์ข้อมูลบัญชีใหม่)')
+  assert.equal(plainWording('FlowAccount ลงเงินเดือนไว้ด้วย หักออกจากงบแล้ว'), 'ลงเงินเดือนไว้ในงบด้วย หักออกจากงบแล้ว')
+  assert.equal(plainWording(null), '')
 })

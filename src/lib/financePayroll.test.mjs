@@ -184,23 +184,25 @@ test('รายงานผู้จัดการ: มีส่วนค่า
   assert.ok(html.includes('ค่าจ้างพนักงาน · ตามไฟล์รายงานจ่ายเงินเดือน'))
   assert.ok(html.includes('รวมค่าจ้างพนักงาน (5 เดือน)'))
   assert.ok(html.includes('฿161,500'))
-  assert.ok(html.includes('FlowAccount 60,000 + ค่าจ้างพนักงาน 161,500'))
-  assert.ok(html.includes('รวมค่าใช้จ่าย FlowAccount'))
+  assert.ok(html.includes('เอกสารค่าใช้จ่าย 60,000 + ค่าจ้างพนักงาน 161,500'))
+  assert.ok(html.includes('<td>รวมค่าใช้จ่ายตามเอกสาร</td>'))
+  assert.ok(html.includes('หักยอดจ่ายสุทธิตามไฟล์เงินเดือน · ประกันสังคมและ ภ.ง.ด.1 ที่หักไว้อยู่ในค่าใช้จ่ายของบริษัทแล้ว'))
+  assert.ok(!html.replace('ที่มา: ข้อมูล FlowAccount', '').includes('FlowAccount'), 'รายงานไม่อ้างชื่อโปรแกรมนอกบรรทัดที่มา (17 ธ.ค. 2569)')
   assert.ok(html.includes('฿221,500'))
   assert.ok(html.includes('นับล่วงหน้าตามไฟล์'))
-  assert.ok(!html.includes('หักเงินเดือนที่ FlowAccount ลงไว้ออก'), 'แบบเอกสาร EXP ไม่มีแถวหักออก')
+  assert.ok(!/<td>[^<]*หักเงินเดือน/.test(html), 'แบบเอกสาร EXP ไม่มีแถวหักออก')
 
   // หักตามงบ: รายงานบอกยอดเงินเดือนที่หักออกจากงบ และยอด FlowAccount เป็นยอดหลังหักออก
   const mp = buildManagerReport(buildFinanceSummary(input, { ...DEFAULT_PREFS, expenseBasis: 'pnl', preset: 'year', year: 2026 }), { now })
   assert.equal(mp.totals.expenseFlowAccount, 70000)
   assert.equal(mp.payroll.flowaccountSalaryRemoved, 30000)
-  assert.ok(mp.notes.some((n) => /หักเงินเดือนที่ FlowAccount ลงไว้ 30,000 บาท \(1 เดือน\) ออกจากงบ/.test(n)))
+  assert.ok(mp.notes.some((n) => /หักเงินเดือนที่ลงบัญชีไว้ 30,000 บาท \(1 เดือน\) ออกจากงบ/.test(n)))
   const mpHtml = renderManagerReportHtml(mp)
   // เจ้าของสั่ง 15 ธ.ค. 2569: รายงานผู้จัดการไม่มีแถว "หักเงินเดือนที่ FlowAccount ลงไว้ออก" และไม่มีคำกำกับเดือนที่ FlowAccount ลงไว้ (เป็นตัวเลขเดียวกัน) — ยอดรวมเป็นยอดหลังหัก และจำนวนที่หักอยู่ในหมายเหตุบรรทัดเดียว
-  assert.ok(!mpHtml.includes('หักเงินเดือนที่ FlowAccount ลงไว้ออก') && !/[−-]฿30,000/.test(mpHtml) && mpHtml.includes('฿70,000'), 'ไม่มีแถวหักออก แต่ยอดหลังหักยังอยู่')
-  assert.ok(!mpHtml.includes('FlowAccount ลงเงินเดือนไว้ด้วย'), 'ไม่มีคำกำกับเดือนที่ FlowAccount ลงไว้ในรายงานผู้จัดการ')
+  assert.ok(!/<td>[^<]*หักเงินเดือน/.test(mpHtml) && !/[−-]฿30,000/.test(mpHtml) && mpHtml.includes('฿70,000'), 'ไม่มีแถวหักออก แต่ยอดหลังหักยังอยู่')
+  assert.ok(!mpHtml.includes('ลงเงินเดือนไว้ด้วย') && !mpHtml.includes('ลงเงินเดือนไว้ในงบด้วย'), 'ไม่มีคำกำกับเดือนที่ FlowAccount ลงไว้ในรายงานผู้จัดการ')
   assert.ok(mp.payroll.months.every((r) => !r.reason.includes('FlowAccount ลงเงินเดือนไว้ด้วย')) && mp.payroll.months.some((r) => r.reason.includes('นับล่วงหน้าตามไฟล์')), 'ก้อนรายงานเก็บเฉพาะคำกำกับนับล่วงหน้า')
-  assert.ok(mpHtml.includes('หักเงินเดือนที่ FlowAccount ลงไว้ 30,000 บาท (1 เดือน) ออกจากงบ'), 'หมายเหตุยังบอกจำนวนที่หักออกครั้งเดียว')
+  assert.ok(mpHtml.includes('หักเงินเดือนที่ลงบัญชีไว้ 30,000 บาท (1 เดือน) ออกจากงบ'), 'หมายเหตุยังบอกจำนวนที่หักออกครั้งเดียว')
   assert.equal(validateReportModel(mp).ok, true)
   const paySection = html.slice(html.indexOf('ค่าจ้างพนักงาน · ตามไฟล์รายงานจ่ายเงินเดือน'), html.indexOf('รวมค่าจ้างพนักงาน ('))
   assert.ok(paySection.includes('28,500') && paySection.includes('47,500'), 'รายเดือนในรายงานผู้จัดการ = จ่ายสุทธิ')
@@ -226,7 +228,7 @@ test('รายงานผู้จัดการ: มีส่วนค่า
   delete legacyTotals.expenseFlowAccount
   delete legacyTotals.payroll
   const legacyHtml = renderManagerReportHtml({ ...legacy, totals: legacyTotals })
-  assert.ok(legacyHtml.includes('รวมค่าใช้จ่าย FlowAccount'))
+  assert.ok(legacyHtml.includes('<td>รวมค่าใช้จ่ายตามเอกสาร</td>'))
   assert.ok(legacyHtml.includes('฿60,000'))
 })
 
@@ -300,15 +302,17 @@ test('buildFinanceSummary + รายงาน: in_pnl ใช้ยอดใน�
 
   const m = buildManagerReport(s, { now: new Date(2026, 11, 16, 10, 0) })
   assert.deepEqual(m.payroll.inPnlMonths, ['2026-01'])
-  assert.ok(m.notes.some((n) => /เงินเดือน ม\.ค\. 69 \(1 เดือน\) ลงผ่านโมดูลเงินเดือนของ FlowAccount อยู่ในค่าใช้จ่ายตามงบแล้ว/.test(n)))
+  assert.ok(m.notes.some((n) => /เงินเดือน ม\.ค\. 69 \(1 เดือน\) อยู่ในค่าใช้จ่ายตามงบแล้ว/.test(n)))
   assert.ok(!m.notes.some((n) => /ค่าจ้างพนักงาน 0\.00 บาท/.test(n) || /ค่าจ้างพนักงาน 0 บาท/.test(n)), 'ไม่มีประโยคค่าจ้าง 0 บาท')
-  assert.deepEqual(m.payroll.months.map((r) => [r.month, r.counted, r.reason]), [['2026-01', false, 'อยู่ในงบ FlowAccount แล้ว']])
+  assert.deepEqual(m.payroll.months.map((r) => [r.month, r.counted, r.reason]), [['2026-01', false, 'อยู่ในงบกำไรขาดทุนแล้ว']])
+  assert.equal(s.payroll.rows[0].reason, 'อยู่ในงบ FlowAccount แล้ว', 'หน้า /finance คงคำกำกับเดิม')
   assert.equal(validateReportModel(m).ok, true)
   const html = renderManagerReportHtml(m)
-  assert.ok(html.includes('อยู่ในงบ FlowAccount แล้ว'))
+  assert.ok(html.includes('1 คน · อยู่ในงบกำไรขาดทุนแล้ว') || html.includes('คน · อยู่ในงบกำไรขาดทุนแล้ว'))
+  assert.ok(!html.replace('ที่มา: ข้อมูล FlowAccount', '').includes('FlowAccount'), 'รายงานไม่อ้างชื่อโปรแกรมนอกบรรทัดที่มา (17 ธ.ค. 2569)')
   // แถวรวมของส่วนค่าจ้าง = จ่ายสุทธิรวมทุกเดือน ไม่ใช่ 0 (เจ้าของสั่ง 16 ธ.ค. 2569) · เดือนในงบแสดงจ่ายสุทธิ ไม่ใช่ —
   assert.equal(m.payroll.netTotal, 28500)
-  assert.match(html, /รวมค่าจ้างพนักงาน 1 เดือน \(อยู่ในงบ FlowAccount แล้ว ไม่หักซ้ำ\)<\/td><td class="num">฿28,500/)
+  assert.match(html, /รวมค่าจ้างพนักงาน 1 เดือน \(อยู่ในงบกำไรขาดทุนแล้ว ไม่หักซ้ำ\)<\/td><td class="num">฿28,500/)
   assert.doesNotMatch(html, /รวมค่าจ้างพนักงาน \(0 เดือน\)/)
   assert.match(html, /<span class="muted">28,500<\/span>/)
   // ลิงก์เก่าที่ไม่มี netTotal/inPnl: แถวรวมแบบเดิม

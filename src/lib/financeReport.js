@@ -38,6 +38,27 @@ function contractDisplay(r) {
   return { name: r.name || r.label || r.id, sub: r.type || '' }
 }
 
+// ถ้อยคำในรายงานผู้จัดการไม่อ้างชื่อโปรแกรมบัญชี (เจ้าของสั่ง 17 ธ.ค. 2569 · หน้า /finance ยังใช้ถ้อยคำเต็ม) — บรรทัด "ที่มา:" ท้ายหมายเหตุยังบอกแหล่งข้อมูล
+// คำที่ส่งต่อมาจาก financeSummary.js (สูตร ป้ายส่วนรายได้ คำอธิบายและคำกำกับเดือนของค่าจ้าง) แปลงที่นี่ · เทสต์ตรวจว่าทั้งรายงานไม่มีชื่อโปรแกรมนอกบรรทัดที่มา
+const PLAIN_WORDING = [
+  ['ค่าบริการตามใบเสร็จ FlowAccount', 'ค่าบริการตามใบเสร็จรับเงิน'],
+  ['ค่าใช้จ่ายตามงบกำไรขาดทุนใน FlowAccount', 'ค่าใช้จ่ายตามงบกำไรขาดทุนของบริษัท'],
+  ['ค่าใช้จ่ายตามเอกสาร EXP ใน FlowAccount', 'ค่าใช้จ่ายตามเอกสาร EXP'],
+  ['ที่หักไว้อยู่ใน FlowAccount แล้ว', 'ที่หักไว้อยู่ในค่าใช้จ่ายของบริษัทแล้ว'],
+  ['อยู่ในงบ FlowAccount แล้ว', 'อยู่ในงบกำไรขาดทุนแล้ว'],
+  // เหตุผลที่คิดค่าใช้จ่ายไม่ได้ (summary.expenseReason) และคำกำกับเดือนของลิงก์ที่สร้างก่อน 15 ธ.ค. 2569
+  ['FlowAccount ลงเงินเดือนไว้ด้วย', 'ลงเงินเดือนไว้ในงบด้วย'],
+  ['ข้อมูล FlowAccount มี', 'ข้อมูลบัญชีมี'],
+  ['สำเนา FlowAccount', 'สำเนาข้อมูลบัญชี'],
+  ['ซิงก์ FlowAccount ใหม่', 'ซิงก์ข้อมูลบัญชีใหม่'],
+  ['ซิงก์ FlowAccount', 'ซิงก์ข้อมูลบัญชี'],
+]
+export function plainWording(text) {
+  let out = String(text ?? '')
+  for (const [from, to] of PLAIN_WORDING) out = out.split(from).join(to)
+  return out
+}
+
 // ก้อนข้อมูลของรายงาน — ทุกค่าอ้างกลับไปที่ summary ได้ (เทสต์เทียบตรง ๆ)
 export function buildManagerReport(summary, { now = new Date(), companyName = COMPANY_NAME } = {}) {
   if (!summary || typeof summary !== 'object') throw new Error('ยังไม่มีข้อมูลสรุปให้พิมพ์')
@@ -48,11 +69,11 @@ export function buildManagerReport(summary, { now = new Date(), companyName = CO
   const basis = EXPENSE_BASES.find((b) => b.key === (summary.expenseBasis || 'docs')) || EXPENSE_BASES[0]
 
   // ส่วนประกอบรายได้: เฉพาะที่ติ๊กนับ · ที่ไม่ติ๊กบอกแค่ชื่อ (ให้ผู้จัดการรู้ว่ายังไม่รวมอะไร)
-  const incomeParts = INCOME_PARTS.filter((p) => parts[p.key]).map((p) => ({ key: p.key, label: p.label, amount: Number(totals[p.key]) || 0 }))
+  const incomeParts = INCOME_PARTS.filter((p) => parts[p.key]).map((p) => ({ key: p.key, label: plainWording(p.label), amount: Number(totals[p.key]) || 0 }))
   const unmatched = Array.isArray(summary.unmatchedReceipts) ? summary.unmatchedReceipts : []
   const unmatchedCounted = Boolean(parts.fee && summary.includeUnmatched && unmatched.length)
-  if (unmatchedCounted) incomeParts.push({ key: 'unmatched', label: `ใบเสร็จรับเงินใน FlowAccount ที่ไม่ตรงกับสัญญาในระบบ (${unmatched.length} ฉบับ)`, amount: Number(totals.unmatched) || 0 })
-  const notCounted = INCOME_PARTS.filter((p) => !parts[p.key]).map((p) => p.label)
+  if (unmatchedCounted) incomeParts.push({ key: 'unmatched', label: `ใบเสร็จรับเงินที่ไม่ตรงกับสัญญาในระบบ (${unmatched.length} ฉบับ)`, amount: Number(totals.unmatched) || 0 })
+  const notCounted = INCOME_PARTS.filter((p) => !parts[p.key]).map((p) => plainWording(p.label))
 
   const rows = Array.isArray(summary.rows) ? summary.rows : []
   const contractRow = (r) => ({
@@ -138,15 +159,15 @@ export function buildManagerReport(summary, { now = new Date(), companyName = CO
     inPnlMonths: payrollIncluded && pnlMode ? (pr.inPnlMonths || []).slice() : [],   // เดือนที่เงินเดือนอยู่ในงบแล้ว (โมดูลเงินเดือน · 16 ธ.ค. 2569)
     months: payrollIncluded
       // คำกำกับเดือน: ผู้จัดการเห็นเฉพาะ "นับล่วงหน้า" — เดือนที่ FlowAccount ลงเงินเดือนไว้ไม่ต้องบอก (เจ้าของสั่ง 15 ธ.ค. 2569: เป็นตัวเลขเดียวกัน) ยอดที่หักออกจากงบอยู่ในหมายเหตุบรรทัดเดียว
-      ? (pr.rows || []).map((r) => ({ month: r.month, headcount: Number(r.headcount) || 0, gross: Number(r.gross) || 0, net: Number(r.net) || 0, amount: Number(r.amount) || 0, counted: Boolean(r.counted), inPnl: Boolean(r.inPnl), reason: String(r.reason || '').split(' · ').filter((x) => x && x !== PAYROLL_REASON_BOOKED).join(' · ') }))
+      ? (pr.rows || []).map((r) => ({ month: r.month, headcount: Number(r.headcount) || 0, gross: Number(r.gross) || 0, net: Number(r.net) || 0, amount: Number(r.amount) || 0, counted: Boolean(r.counted), inPnl: Boolean(r.inPnl), reason: plainWording(String(r.reason || '').split(' · ').filter((x) => x && x !== PAYROLL_REASON_BOOKED).join(' · ')) }))
       : [],
     label: PAYROLL_LABEL,
-    note: PAYROLL_NOTE,
+    note: plainWording(PAYROLL_NOTE),
     basis: pnlMode ? 'pnl' : 'docs',
   }
 
   const notes = []
-  if (!summary.hasSnapshot) notes.push('ยังไม่มีสำเนาข้อมูล FlowAccount ในระบบ — ค่าบริการตามใบเสร็จและค่าใช้จ่ายในรายงานนี้จึงเป็นศูนย์ ต้องซิงก์ก่อนส่งผู้จัดการ')
+  if (!summary.hasSnapshot) notes.push('ยังไม่มีสำเนาข้อมูลบัญชีในระบบ — ค่าบริการตามใบเสร็จและค่าใช้จ่ายในรายงานนี้จึงเป็นศูนย์ ต้องซิงก์ก่อนส่งผู้จัดการ')
   if (parts.fee) {
     notes.push(`รายได้ที่นับจากใบเสร็จรับเงินที่บริษัทออกให้กับลูกค้า (ค่าบริการนายหน้าและประสานงาน) ของสัญญาที่นับ ${counts.included ?? included.length} ฉบับ รวมใบเสร็จรับเงิน ${counts.receipts ?? 0} ฉบับ${advanceEstimate > 0 ? ` · ประกอบด้วยค่านายหน้า ${formatBaht((Number(totals.fee) || 0) - advanceEstimate)} บาท และ Advance 2% ของวงเงิน ${formatBaht(advanceEstimate)} บาท` : ''}`)
   }
@@ -155,7 +176,7 @@ export function buildManagerReport(summary, { now = new Date(), companyName = CO
   // คำอธิบายวิธีหักในรายงานสั้นกว่าหน้า /finance (เจ้าของสั่ง 16 ธ.ค. 2569): ตามงบเขียนแค่ "งบกำไรขาดทุนของบริษัท" ไม่บอกว่ารวมค่าเสื่อม/รายการปรับปรุง เพราะรายงานไม่มีตัวเลขของส่วนนั้น
   const basisNote = pnlMode ? 'ค่าใช้จ่ายรวมในงบกำไรขาดทุนของบริษัท' : basis.note
   notes.push(`วิธีหักค่าใช้จ่าย ${basis.label}: ${basisNote}${pnlMode ? (pnlEntriesLabel ? ` · ${pnlEntriesLabel}` : '') : ` · ${counts.expenses ?? 0} ฉบับ`}`)
-  if (expenses === null) notes.push(`${pnlMode && totals.expensePnl === null ? 'คิดค่าใช้จ่ายตามงบในช่วงนี้ไม่ได้' : `คิดค่าใช้จ่ายโดยไม่นับ${RENT_LABEL}ไม่ได้`} จึงไม่แสดงตัวเลข (ไม่ใช่ศูนย์): ${summary.expenseReason || ''}`.trim())
+  if (expenses === null) notes.push(`${pnlMode && totals.expensePnl === null ? 'คิดค่าใช้จ่ายตามงบในช่วงนี้ไม่ได้' : `คิดค่าใช้จ่ายโดยไม่นับ${RENT_LABEL}ไม่ได้`} จึงไม่แสดงตัวเลข (ไม่ใช่ศูนย์): ${plainWording(summary.expenseReason)}`.trim())
   if (rent.excluded && rentRemoved !== null) {
     notes.push(rentRemoved > 0
       ? `ไม่นับ${RENT_LABEL} ${formatBaht(rentRemoved)} บาท (${rent.docs} ฉบับ) เป็นค่าใช้จ่ายในรายงานนี้ ยอดรายเดือนและยอดรวมหักออกแล้ว · ${RENT_NOTE}`
@@ -166,18 +187,18 @@ export function buildManagerReport(summary, { now = new Date(), companyName = CO
     if (payroll.inPnlMonths.length) {
       const first = payroll.inPnlMonths[0]
       const last = payroll.inPnlMonths[payroll.inPnlMonths.length - 1]
-      notes.push(`เงินเดือน ${first === last ? thaiMonth(first) : `${thaiMonth(first)} – ${thaiMonth(last)}`} (${payroll.inPnlMonths.length} เดือน) ลงผ่านโมดูลเงินเดือนของ FlowAccount อยู่ในค่าใช้จ่ายตามงบแล้ว พร้อมประกันสังคมส่วนนายจ้าง`)
+      notes.push(`เงินเดือน ${first === last ? thaiMonth(first) : `${thaiMonth(first)} – ${thaiMonth(last)}`} (${payroll.inPnlMonths.length} เดือน) อยู่ในค่าใช้จ่ายตามงบแล้ว พร้อมประกันสังคมส่วนนายจ้าง`)
     }
     if (payroll.countedMonths > 0 || !payroll.inPnlMonths.length) {
-      notes.push(`ค่าจ้างพนักงาน ${formatBaht(payroll.total)} บาท (${payroll.countedMonths} เดือน) ตามไฟล์รายงานจ่ายเงินเดือน · ${PAYROLL_NOTE}${payroll.flowaccountSalaryRemoved > 0 ? ` · หักเงินเดือนที่ FlowAccount ลงไว้ ${formatBaht(payroll.flowaccountSalaryRemoved)} บาท (${booked} เดือน) ออกจากงบ` : ''}${payroll.aheadMonths.length ? ` · ${payroll.aheadMonths.map(thaiMonth).join(', ')} นับล่วงหน้าตามไฟล์` : ''}`)
+      notes.push(`ค่าจ้างพนักงาน ${formatBaht(payroll.total)} บาท (${payroll.countedMonths} เดือน) ตามไฟล์รายงานจ่ายเงินเดือน · ${plainWording(PAYROLL_NOTE)}${payroll.flowaccountSalaryRemoved > 0 ? ` · หักเงินเดือนที่ลงบัญชีไว้ ${formatBaht(payroll.flowaccountSalaryRemoved)} บาท (${booked} เดือน) ออกจากงบ` : ''}${payroll.aheadMonths.length ? ` · ${payroll.aheadMonths.map(thaiMonth).join(', ')} นับล่วงหน้าตามไฟล์` : ''}`)
     }
   } else if (summary.hasPayroll) {
     notes.push('ยังไม่รวมค่าจ้างพนักงานจากไฟล์เงินเดือน (ไม่ได้ติ๊กหักในหน้า รายได้สุทธิ)')
   } else {
-    notes.push('ยังไม่มีไฟล์เงินเดือนในระบบ ค่าใช้จ่ายในรายงานนี้จึงยังไม่รวมค่าจ้างพนักงาน (ค่าจ้างไม่ได้ลงใน FlowAccount)')
+    notes.push('ยังไม่มีไฟล์เงินเดือนในระบบ ค่าใช้จ่ายในรายงานนี้จึงยังไม่รวมค่าจ้างพนักงาน (ค่าจ้างไม่อยู่ในเอกสารค่าใช้จ่าย)')
   }
   if (!pnlMode && summary.pnl?.length) {
-    for (const p of summary.pnl) notes.push(`เทียบงบกำไรขาดทุนใน FlowAccount ปี ${Number(p.period) + 543}: ค่าใช้จ่ายตามงบ ${formatBaht(p.totalExpenses)} บาท (ต่างจากเอกสารได้ เพราะงบคิดทรัพย์สินเป็นค่าเสื่อม)`)
+    for (const p of summary.pnl) notes.push(`เทียบงบกำไรขาดทุนของบริษัท ปี ${Number(p.period) + 543}: ค่าใช้จ่ายตามงบ ${formatBaht(p.totalExpenses)} บาท (ต่างจากเอกสารได้ เพราะงบคิดทรัพย์สินเป็นค่าเสื่อม)`)
   }
   notes.push(`ที่มา: ข้อมูล FlowAccount${summary.snapshotAt ? ` ณ วันที่ ${thaiDate(summary.snapshotAt)}` : ''} และสลิป/สัญญาในระบบ AssetX · ตัวเลขทุกตัวมาจากเอกสารและสลิปจริง ไม่มีการประมาณ`)
 
@@ -188,10 +209,10 @@ export function buildManagerReport(summary, { now = new Date(), companyName = CO
     generatedAt: formatGeneratedAt(now),
     snapshotAt: summary.snapshotAt ? thaiDate(summary.snapshotAt) : '',
     hasSnapshot: Boolean(summary.hasSnapshot),
-    formula: describeFormula(summary),
+    formula: plainWording(describeFormula(summary)),
     expenseBasis: summary.expenseBasis === 'pnl' ? 'pnl' : 'docs',
     expenseBasisLabel: basis.label,
-    expenseReason: summary.expenseReason || '',
+    expenseReason: plainWording(summary.expenseReason),
     pnlEntriesLabel,
     totals: { income, expenses, expenseFlowAccount, payroll: payroll.total, net, advanceEstimate, expenseDocs: expenseDocsTotal, rent: rentRemoved },
     counts: { contracts: counts.contracts ?? rows.length, included: counts.included ?? included.length, receipts: counts.receipts ?? 0, expenses: counts.expenses ?? 0, payrollMonths: payroll.countedMonths },
@@ -306,7 +327,7 @@ export function renderManagerReportHtml(model, { autoPrint = true, hint = '' } =
     return `<td class="num">${esc(formatBaht(sum))}${feeSplit(sum - advanceSum, advanceSum)}</td>`
   }
   const unmatchedHtml = m.unmatchedRows.map((r) => `<tr>${m.columns.map((c) => {
-    if (c.key === 'contract') return `<td><div>${esc(r.contact)}</div><div class="muted">ใบเสร็จรับเงินใน FlowAccount ที่ไม่ตรงกับสัญญาในระบบ</div></td>`
+    if (c.key === 'contract') return `<td><div>${esc(r.contact)}</div><div class="muted">ใบเสร็จรับเงินที่ไม่ตรงกับสัญญาในระบบ</div></td>`
     if (c.key === 'fee') return `<td class="num"><div>${esc(formatBaht(r.total))}</div><div class="muted">${esc(r.serial)} · ${esc(thaiDate(r.date))}</div></td>`
     if (c.key === 'counted') return `<td class="num"><b>${esc(formatBaht(r.total))}</b></td>`
     return '<td class="num">—</td>'
@@ -350,7 +371,7 @@ export function renderManagerReportHtml(model, { autoPrint = true, hint = '' } =
   const rentOff = Boolean(m.rent && m.rent.excluded && m.rent.removed > 0)
   const hasRemoval = Boolean((m.payroll && m.payroll.included && m.payroll.flowaccountSalaryRemoved > 0) || rentOff)
   const totalTags = [m.pnlEntriesLabel || '', rentOff ? `ไม่นับ${m.rent.label || RENT_LABEL}` : ''].filter(Boolean)
-  const totalTable = `<table><tfoot><tr class="total"><td>รวมค่าใช้จ่าย${m.expenseBasis === 'pnl' ? 'ตามงบ' : ''} FlowAccount${totalTags.length ? ` (${esc(totalTags.join(' · '))})` : ''}</td><td class="num">${money(flowTotal)}</td></tr></tfoot></table>`
+  const totalTable = `<table><tfoot><tr class="total"><td>รวมค่าใช้จ่าย${m.expenseBasis === 'pnl' ? 'ตามงบกำไรขาดทุน' : 'ตามเอกสาร'}${totalTags.length ? ` (${esc(totalTags.join(' · '))})` : ''}</td><td class="num">${money(flowTotal)}</td></tr></tfoot></table>`
   const monthsHtml = m.months.length
     ? `<div class="cols" style="grid-template-columns: repeat(${monthChunks.length}, 1fr)">${monthChunks.map(monthTable).join('')}</div>
        ${totalTable}`
@@ -358,14 +379,14 @@ export function renderManagerReportHtml(model, { autoPrint = true, hint = '' } =
   // ค่าจ้างพนักงาน (ไฟล์เงินเดือน นอก FlowAccount): รายเดือน คอลัมน์ละ 6 เดือน เหมือนตาราง FlowAccount · เดือนที่รอวันจ่ายแสดง — ไม่ใช่ 0
   const pay = m.payroll && m.payroll.included ? m.payroll : null
   const payChunks = pay ? chunk(pay.months, Math.max(MONTH_ROWS_PER_COLUMN, Math.ceil(pay.months.length / 4))) : []
-  const payTable = (rows) => `<table><tbody>${rows.map((r) => `<tr><td>${esc(thaiMonth(r.month))}</td><td class="muted">${r.headcount} คน${r.reason ? ` · ${esc(r.reason)}` : ''}</td><td class="num">${r.counted ? esc(formatBaht(r.amount)) : r.inPnl ? `<span class="muted">${esc(formatBaht(r.net))}</span>` : '—'}</td></tr>`).join('')}</tbody></table>`
+  const payTable = (rows) => `<table><tbody>${rows.map((r) => `<tr><td>${esc(thaiMonth(r.month))}</td><td class="muted">${r.headcount} คน${r.reason ? ` · ${esc(plainWording(r.reason))}` : ''}</td><td class="num">${r.counted ? esc(formatBaht(r.amount)) : r.inPnl ? `<span class="muted">${esc(formatBaht(r.net))}</span>` : '—'}</td></tr>`).join('')}</tbody></table>`
   // หักตามงบที่มีเดือนอยู่ในงบแล้ว: แถวรวมเป็นจ่ายสุทธิรวมทุกเดือนแบบเดียวกับหน้าเว็บ (16 ธ.ค. 2569) · ลิงก์เก่าไม่มี inPnl/netTotal = แถวรวมแบบเดิม
   const payInPnl = pay && pay.netTotal !== undefined ? pay.months.filter((r) => r.inPnl).length : 0
   const payTotalLabel = !payInPnl
     ? `รวมค่าจ้างพนักงาน (${pay ? pay.countedMonths : 0} เดือน)`
     : payInPnl === pay.months.length
-      ? `รวมค่าจ้างพนักงาน ${pay.months.length} เดือน (อยู่ในงบ FlowAccount แล้ว ไม่หักซ้ำ)`
-      : `รวมค่าจ้างพนักงาน ${pay.months.length} เดือน (อยู่ในงบ FlowAccount แล้ว ${payInPnl} เดือน ไม่หักซ้ำ · หักจากไฟล์ ${pay.countedMonths} เดือน ${money(pay.total)})`
+      ? `รวมค่าจ้างพนักงาน ${pay.months.length} เดือน (อยู่ในงบกำไรขาดทุนแล้ว ไม่หักซ้ำ)`
+      : `รวมค่าจ้างพนักงาน ${pay.months.length} เดือน (อยู่ในงบกำไรขาดทุนแล้ว ${payInPnl} เดือน ไม่หักซ้ำ · หักจากไฟล์ ${pay.countedMonths} เดือน ${money(pay.total)})`
   const payrollHtml = pay
     ? `<div class="keep">
     <h2>ค่าจ้างพนักงาน · ตามไฟล์รายงานจ่ายเงินเดือน</h2>
@@ -405,10 +426,10 @@ export function renderManagerReportHtml(model, { autoPrint = true, hint = '' } =
       <div class="period">ช่วงเวลา: ${esc(m.periodLabel)}</div>
     </div>
   </div>
-  ${m.hasSnapshot ? '' : '<div class="warn">ยังไม่มีสำเนาข้อมูล FlowAccount — ตัวเลขค่าบริการและค่าใช้จ่ายในหน้านี้เป็นศูนย์ ไม่ควรส่งผู้จัดการจนกว่าจะซิงก์</div>'}
+  ${m.hasSnapshot ? '' : '<div class="warn">ยังไม่มีสำเนาข้อมูลบัญชีในระบบ — ตัวเลขค่าบริการและค่าใช้จ่ายในหน้านี้เป็นศูนย์ ไม่ควรส่งผู้จัดการจนกว่าจะซิงก์</div>'}
   <div class="kpis">
     <div class="kpi" style="border-top-color:${BRAND_HEX.gold}"><div class="label">รายได้ที่นับ</div><div class="value">${money(m.totals.income)}</div><div class="sub">จากสัญญา ${m.counts.included} ฉบับ · ใบเสร็จรับเงิน ${m.counts.receipts} ฉบับ</div></div>
-    <div class="kpi" style="border-top-color:${BRAND_HEX.orange}"><div class="label">ค่าใช้จ่ายบริษัท</div><div class="value">${money(m.totals.expenses)}</div><div class="sub">${esc(m.totals.expenses === null ? (m.rent && m.rent.excluded && m.rent.removed === null ? 'คิดโดยไม่นับค่าเช่าไม่ได้' : 'คิดตามงบในช่วงนี้ไม่ได้') : (pay && pay.total > 0 ? `FlowAccount ${formatBaht(flowTotal)} + ค่าจ้างพนักงาน ${formatBaht(pay.total)}` : m.expenseBasis === 'pnl' ? (m.pnlEntriesLabel || 'ตามงบกำไรขาดทุน') : `เอกสารค่าใช้จ่าย ${m.counts.expenses} ฉบับ`) + (rentOff ? ` · ไม่นับ${m.rent.label || RENT_LABEL}` : ''))}</div></div>
+    <div class="kpi" style="border-top-color:${BRAND_HEX.orange}"><div class="label">ค่าใช้จ่ายบริษัท</div><div class="value">${money(m.totals.expenses)}</div><div class="sub">${esc(m.totals.expenses === null ? (m.rent && m.rent.excluded && m.rent.removed === null ? 'คิดโดยไม่นับค่าเช่าไม่ได้' : 'คิดตามงบในช่วงนี้ไม่ได้') : (pay && pay.total > 0 ? `${m.expenseBasis === 'pnl' ? 'งบกำไรขาดทุน' : 'เอกสารค่าใช้จ่าย'} ${formatBaht(flowTotal)} + ค่าจ้างพนักงาน ${formatBaht(pay.total)}` : m.expenseBasis === 'pnl' ? (m.pnlEntriesLabel || 'ตามงบกำไรขาดทุน') : `เอกสารค่าใช้จ่าย ${m.counts.expenses} ฉบับ`) + (rentOff ? ` · ไม่นับ${m.rent.label || RENT_LABEL}` : ''))}</div></div>
     <div class="kpi" style="border-top-color:${netColor}"><div class="label">รายได้สุทธิ</div><div class="value" style="color:${netColor}">${money(m.totals.net)}</div><div class="sub">${esc(m.totals.net === null ? (m.rent && m.rent.excluded && m.rent.removed === null ? 'คิดไม่ได้: แยกค่าเช่าออกจากค่าใช้จ่ายไม่ได้' : 'คิดไม่ได้: ค่าใช้จ่ายตามงบในช่วงนี้ไม่ครบ') : m.totals.net < 0 ? 'ติดลบ: ค่าใช้จ่ายมากกว่ารายได้ที่นับ' : 'รายได้ที่นับ − ค่าใช้จ่าย')}</div></div>
   </div>
   <div class="formula">${esc(m.formula)}</div>
@@ -420,7 +441,7 @@ export function renderManagerReportHtml(model, { autoPrint = true, hint = '' } =
 
   <div class="keep">
     <h2>ค่าใช้จ่ายบริษัท · ${esc(m.expenseBasisLabel)}</h2>
-    ${m.totals.expenses === null ? `<div class="warn">${m.rent && m.rent.excluded && m.rent.removed === null ? `คิดค่าใช้จ่ายโดยไม่นับ${esc(m.rent.label || RENT_LABEL)}ไม่ได้` : 'คิดค่าใช้จ่ายตามงบในช่วงนี้ไม่ได้'} จึงไม่แสดงตัวเลข (ไม่ใช่ศูนย์): ${esc(m.expenseReason)}</div>` : ''}
+    ${m.totals.expenses === null ? `<div class="warn">${m.rent && m.rent.excluded && m.rent.removed === null ? `คิดค่าใช้จ่ายโดยไม่นับ${esc(m.rent.label || RENT_LABEL)}ไม่ได้` : 'คิดค่าใช้จ่ายตามงบในช่วงนี้ไม่ได้'} จึงไม่แสดงตัวเลข (ไม่ใช่ศูนย์): ${esc(plainWording(m.expenseReason))}</div>` : ''}
     <div class="${wideMonths ? 'wide' : 'two'}">
       <div>${monthsHtml}</div>
       <div>${breakdownHtml}</div>
