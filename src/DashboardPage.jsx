@@ -570,7 +570,7 @@ export default function DashboardPage({ customers = [], paymentRecords = {}, pay
           <div>
             <div style={{ fontSize: 13, fontWeight: 700, color: BRAND.textPri, marginBottom: 4 }}>🏦 Advance 2% รายเคส</div>
             <div style={{ fontSize: 11, color: BRAND.textSec }}>
-              รวม ฿{fmtFull(Math.round(stackedAdvance))} · active {commissionCases.length + interestCases.length} ราย · ปิดแล้ว {closedCommissionCases.length} ราย
+              รวม ฿{fmtFull(Math.round(stackedAdvance))} · มี Advance {commissionCases.length + closedCommissionCases.length} ฉบับ (active {commissionCases.length} · ปิดแล้ว {closedCommissionCases.length}) · ไม่มี Advance {interestCases.length} ฉบับ
             </div>
           </div>
           <SectionToggle open={expandedSections.advance} onClick={() => toggleSection('advance')} />
@@ -578,7 +578,7 @@ export default function DashboardPage({ customers = [], paymentRecords = {}, pay
 
         {expandedSections.advance && (
         <>
-        {commissionCases.length > 0 && (
+        {(commissionCases.length > 0 || closedCommissionCases.length > 0) && (
           <div style={{ marginBottom: interestCases.length > 0 ? 16 : 0 }}>
             <div style={{ fontSize: 11, fontWeight: 700, color: BRAND.purple, marginBottom: 8 }}>รับค่าคอมมิชชั่น (มี Advance 2%)</div>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
@@ -594,10 +594,33 @@ export default function DashboardPage({ customers = [], paymentRecords = {}, pay
                   </div>
                 </div>
               ))}
+              {/* เคสที่ปิดสัญญาแล้ว: Advance รับมาแล้วจริง จึงอยู่ในรายการเดียวกัน ต่อท้ายเคส active (เจ้าของสั่ง 17 ธ.ค. 2569) แค่ติดป้ายและทำสีเทา */}
+              {closedCommissionCases.map(c => (
+                <div key={c.id} style={{ display: 'grid', gridTemplateColumns: '1fr auto auto', gap: 12, alignItems: 'center', padding: '8px 12px', borderRadius: 8, background: 'var(--ax-c-r15-23-42-a450)', border: `1px solid ${BRAND.border}`, opacity: .72 }}>
+                  <div>
+                    <div style={{ fontSize: 12, fontWeight: 600, color: BRAND.textSec, textDecoration: 'line-through' }}>{c.name}</div>
+                    <div style={{ fontSize: 11, color: BRAND.textMut }}>{c.type} · วงเงิน ฿{fmtFull(principalWithTopups(c))}</div>
+                  </div>
+                  <div style={{ padding: '3px 8px', borderRadius: 6, background: withAlpha(BRAND.textMut, '22'), border: `1px solid ${withAlpha(BRAND.textMut, '55')}` }}>
+                    <div style={{ fontSize: 10, color: BRAND.textSec, whiteSpace: 'nowrap' }}>ปิดสัญญาแล้ว</div>
+                  </div>
+                  <div style={{ textAlign: 'right' }}>
+                    <div style={{ fontSize: 10, color: BRAND.textMut }}>Advance 2%</div>
+                    <div style={{ fontSize: 13, fontWeight: 700, color: BRAND.textSec }}>฿{fmtFull(Math.round(advanceCommission(c)))}</div>
+                  </div>
+                </div>
+              ))}
             </div>
-            <div style={{ marginTop: 10, padding: '8px 12px', borderRadius: 8, background: `${withAlpha(BRAND.purple, '18')}`, border: `1px solid ${withAlpha(BRAND.purple, '44')}`, display: 'flex', justifyContent: 'space-between' }}>
-              <span style={{ fontSize: 12, color: BRAND.textSec }}>รวม Advance ทั้งหมด</span>
-              <span style={{ fontSize: 14, fontWeight: 800, color: BRAND.purple }}>฿{fmtFull(Math.round(totalAdvance))}</span>
+            <div style={{ marginTop: 10, padding: '8px 12px', borderRadius: 8, background: `${withAlpha(BRAND.purple, '18')}`, border: `1px solid ${withAlpha(BRAND.purple, '44')}` }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                <span style={{ fontSize: 12, color: BRAND.textSec }}>รวม Advance ทั้งหมด</span>
+                <span style={{ fontSize: 14, fontWeight: 800, color: BRAND.purple }}>฿{fmtFull(Math.round(stackedAdvance))}</span>
+              </div>
+              {closedCommissionCases.length > 0 && (
+                <div style={{ marginTop: 4, fontSize: 11, color: BRAND.textSec, textAlign: 'right' }}>
+                  active ฿{fmtFull(Math.round(totalAdvance))} · ปิดแล้ว ฿{fmtFull(Math.round(closedAdvance))}
+                </div>
+              )}
             </div>
           </div>
         )}
@@ -621,30 +644,6 @@ export default function DashboardPage({ customers = [], paymentRecords = {}, pay
                   </div>
                 </div>
               ))}
-            </div>
-          </div>
-        )}
-
-        {closedCommissionCases.length > 0 && (
-          <div style={{ marginTop: 16, paddingTop: 14, borderTop: `1px dashed ${BRAND.border}` }}>
-            <div style={{ fontSize: 11, fontWeight: 700, color: BRAND.textMut, marginBottom: 8 }}>ปิดสัญญาแล้ว (เก็บไว้ตรวจย้อนหลัง)</div>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-              {closedCommissionCases.map(c => (
-                <div key={c.id} style={{ display: 'grid', gridTemplateColumns: '1fr auto auto', gap: 12, alignItems: 'center', padding: '8px 12px', borderRadius: 8, background: 'var(--ax-c-r15-23-42-a450)', border: `1px solid ${BRAND.border}`, opacity: .72 }}>
-                  <div>
-                    <div style={{ fontSize: 12, fontWeight: 600, color: BRAND.textSec, textDecoration: 'line-through' }}>{c.name}</div>
-                    <div style={{ fontSize: 11, color: BRAND.textMut }}>{c.type} · วงเงิน ฿{fmtFull(principalWithTopups(c))}</div>
-                  </div>
-                  <div style={{ textAlign: 'right' }}>
-                    <div style={{ fontSize: 10, color: BRAND.textMut }}>Advance 2%</div>
-                    <div style={{ fontSize: 13, fontWeight: 700, color: BRAND.textSec }}>฿{fmtFull(Math.round(advanceCommission(c)))}</div>
-                  </div>
-                </div>
-              ))}
-            </div>
-            <div style={{ marginTop: 10, padding: '8px 12px', borderRadius: 8, background: 'rgba(148,163,184,.12)', border: `1px solid ${BRAND.border}`, display: 'flex', justifyContent: 'space-between' }}>
-              <span style={{ fontSize: 12, color: BRAND.textSec }}>รวม Advance เคสปิดแล้ว</span>
-              <span style={{ fontSize: 14, fontWeight: 800, color: BRAND.textSec }}>฿{fmtFull(Math.round(closedAdvance))}</span>
             </div>
           </div>
         )}
