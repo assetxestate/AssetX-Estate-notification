@@ -55,6 +55,7 @@ import { DeedAssessmentEditor } from "./components/DeedAssessmentEditor.jsx";
 import { PostponeModal } from "./components/PostponeModal.jsx";
 import { DisbursementModal } from "./components/DisbursementModal.jsx";
 import { TopupModal } from "./components/TopupModal.jsx";
+import { CollectedSummary } from "./components/CollectedSummary.jsx";
 import { AdvancePaymentModal } from "./components/AdvancePaymentModal.jsx";
 import { RenewContractModal } from "./components/RenewContractModal.jsx";
 import { withAlpha } from './lib/theme.js'
@@ -1605,6 +1606,8 @@ export default function App({ initialView = "main", onLogout }) {
                               </div>
                             )}
                           </div>
+                          {/* ยอดดอกเบี้ยที่เก็บแล้ว เห็นได้โดยไม่ต้องกางการ์ด */}
+                          <CollectedSummary customer={c} paymentRecords={paymentRecords} paymentAdditions={paymentAdditions} variant="line" />
                           <div style={{ marginTop: 8 }}>
                             <LineButton
                               message={msg}
@@ -2204,6 +2207,8 @@ export default function App({ initialView = "main", onLogout }) {
                                   )}
                                 </div>
                               </div>
+                              {/* รวมยอดดอกเบี้ยที่เก็บแล้วของลูกค้ารายนี้ (เห็นทั้งสองแท็บ) — เจ้าของขอ 17 ธ.ค. 2569 */}
+                              <CollectedSummary customer={c} paymentRecords={paymentRecords} paymentAdditions={paymentAdditions} />
                               {(detailTabs[c.id] || 'schedule') === 'schedule' && (
                               <div
                                 style={{

@@ -56,6 +56,40 @@ export function sumCollected(entries) {
   return { total: totalSat / 100, count }
 }
 
+// สรุปของลูกค้าหนึ่งราย สำหรับบรรทัดรวมยอดบนการ์ดลูกค้า (เจ้าของขอ 17 ธ.ค. 2569: "แต่ละคนเก็บดอกเบี้ยมาเท่าไหร่แล้ว")
+// กติกาเดียวกับ Dashboard ทุกข้อ · แยกให้เห็นว่าเป็นสัญญาหลัก / วงเงินเพิ่ม / ชำระเพิ่ม และบอกยอดหักล่วงหน้าที่ไม่ได้นับ
+// customer.topups[].records มาจากหน้าหลัก · paymentRecords/paymentAdditions เป็นชุดของทุกลูกค้า (กรองให้เอง)
+export function customerCollectedSummary(customer, { paymentRecords = {}, paymentAdditions = [] } = {}) {
+  const id = String(customer?.id ?? '')
+  const records = paymentRecords?.[id] || paymentRecords?.[customer?.id] || {}
+  const entries = collectedInterestEntries({
+    customers: [customer || {}],
+    paymentRecords: { [id]: records },
+    paymentAdditions: (paymentAdditions || []).filter((a) => String(a?.customerId) === id),
+  })
+  const all = sumCollected(entries)
+  const main = sumCollected(entries.filter((e) => !e.topupId))
+  const topup = sumCollected(entries.filter((e) => e.topupId))
+  const additionsTotal = entries.filter((e) => e.source === 'addition').reduce((s, e) => s + satang(e.amount), 0) / 100
+  let upfrontSat = 0
+  let upfrontCount = 0
+  for (const rec of Object.values(records || {})) {
+    if (!isAdvanceDeductionRecord(rec) || !(amountOf(rec) > 0)) continue
+    upfrontSat += satang(rec.amountPaid)
+    upfrontCount += 1
+  }
+  const lastPaidAt = entries.reduce((max, e) => (String(e.paidAt || '') > max ? String(e.paidAt) : max), '')
+  return {
+    total: all.total,            // เงินดอกเบี้ยที่รับจริงทั้งหมดของลูกค้ารายนี้ (ไม่รวมหักล่วงหน้า)
+    count: all.count,            // จำนวนงวดที่มีสลิป (สัญญาหลัก + วงเงินเพิ่ม)
+    main,                        // { total, count } ส่วนสัญญาหลัก (รวมชำระเพิ่มของงวดสัญญาหลัก)
+    topup,                       // { total, count } ส่วนวงเงินเพิ่ม (รวมชำระเพิ่มของงวดวงเงินเพิ่ม)
+    additionsTotal,              // เงินที่มาจ่ายเพิ่มทีหลัง (อยู่ใน total แล้ว แค่บอกให้รู้)
+    upfront: { total: upfrontSat / 100, count: upfrontCount }, // งวดหักล่วงหน้าวันทำสัญญาในตารางชำระ ไม่นับใน total
+    lastPaidAt,                  // วันที่จ่ายล่าสุด (YYYY-MM-DD) หรือ ''
+  }
+}
+
 // ยอดรับต่อเดือนตามวันที่จ่ายจริง (คีย์ YYYY-MM) — เงินส่วนที่ขาดที่มาจ่ายเดือนถัดไปอยู่ในเดือนที่จ่ายจริง
 export function collectedByMonth(entries, monthKeys) {
   const sat = Object.fromEntries((monthKeys || []).map((k) => [k, 0]))

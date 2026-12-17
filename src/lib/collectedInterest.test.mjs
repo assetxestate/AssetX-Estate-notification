@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { collectedInterestEntries, sumCollected, collectedByMonth } from './collectedInterest.js'
+import { collectedInterestEntries, sumCollected, collectedByMonth, customerCollectedSummary } from './collectedInterest.js'
 import { ADVANCE_DEDUCTION_SLIP_ID } from './advanceDeduction.js'
 
 // ลูกค้าสมมติ: สัญญาหลักงวดละ 24,000 มีวงเงินเพิ่มหนึ่งรายการงวดละ 8,400 (ไม่ใช่ข้อมูลจริง)
@@ -63,6 +63,24 @@ test('ยอดต่อเดือนตามวันที่จ่าย�
     '2026-11': 24000 + 700 + 6000 + 2400,
     '2026-12': 24000 + 10000 + 3000 + 8400,
     '2027-01': 0,
+  })
+})
+
+test('สรุปรายลูกค้า: รวมทั้งหมด แยกสัญญาหลัก/วงเงินเพิ่ม บอกชำระเพิ่มและหักล่วงหน้าที่ไม่นับ และวันจ่ายล่าสุด', () => {
+  const s = customerCollectedSummary(customers[0], { paymentRecords, paymentAdditions })
+  assert.equal(s.total, 24000 + 24000 + 8400 + 6000 + 8400 + 2400)
+  assert.equal(s.count, 5) // สัญญาหลัก 2 งวด (ไม่นับงวดหักล่วงหน้า) + วงเงินเพิ่ม 3 งวด
+  assert.deepEqual(s.main, { total: 48000, count: 2 })
+  assert.deepEqual(s.topup, { total: 8400 + 6000 + 8400 + 2400, count: 3 })
+  assert.equal(s.additionsTotal, 2400)
+  assert.deepEqual(s.upfront, { total: 24000, count: 1 })
+  assert.equal(s.lastPaidAt, '2026-12-17')
+  // ลูกค้ารายอื่นไม่ปนกัน และลูกค้าที่ไม่มีอะไรเลยได้ศูนย์
+  const s2 = customerCollectedSummary(customers[1], { paymentRecords, paymentAdditions })
+  assert.equal(s2.total, 13000)
+  assert.equal(s2.additionsTotal, 3000)
+  assert.deepEqual(customerCollectedSummary({ id: 'NEW' }, { paymentRecords, paymentAdditions }), {
+    total: 0, count: 0, main: { total: 0, count: 0 }, topup: { total: 0, count: 0 }, additionsTotal: 0, upfront: { total: 0, count: 0 }, lastPaidAt: '',
   })
 })
 
