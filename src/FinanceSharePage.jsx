@@ -44,7 +44,7 @@ export default function FinanceSharePage() {
         setExpiresAt(body.expires_at || '')
         if (typeof body.attemptsLeft === 'number') setAttempts(body.attemptsLeft)
       })
-      .catch(() => { if (alive) { setStatus('active'); setError('ตรวจสถานะลิงก์ไม่สำเร็จ ลองใส่ PIN ได้เลย') } })
+      .catch(() => { if (alive) { setStatus('active'); setError('ตรวจสถานะลิงก์ไม่สำเร็จ ใส่รหัสเข้าใช้งานได้ตามปกติ') } })
     return () => { alive = false }
   }, [token])
 
@@ -101,8 +101,7 @@ export default function FinanceSharePage() {
     <main style={{ ...pageStyle, display: 'grid', placeItems: 'center', padding: 20 }}>
       <div style={cardStyle}>
         <div style={{ fontSize: 12, color: BRAND.textSec }}>{COMPANY_NAME}</div>
-        <h1 style={{ fontSize: 20, margin: '4px 0 2px' }}>{REPORT_TITLE}</h1>
-        <div style={{ fontSize: 13, color: BRAND.textSec, marginBottom: 18 }}>ลิงก์ชั่วคราวสำหรับผู้จัดการ · ไม่ต้องเข้าสู่ระบบ</div>
+        <h1 style={{ fontSize: 20, margin: '4px 0 18px' }}>{REPORT_TITLE}</h1>
 
         {status === 'checking' && <div style={{ fontSize: 13, color: BRAND.textSec }}>กำลังตรวจลิงก์...</div>}
 
@@ -115,7 +114,7 @@ export default function FinanceSharePage() {
 
         {status === 'active' && (
           <form onSubmit={submit}>
-            <label htmlFor="share-pin" style={{ display: 'block', fontSize: 13, fontWeight: 700, marginBottom: 8 }}>ใส่ PIN {PIN_LENGTH} หลักที่ได้รับจากผู้ส่ง</label>
+            <label htmlFor="share-pin" style={{ display: 'block', fontSize: 13, fontWeight: 700, marginBottom: 8 }}>ใส่รหัสเข้าใช้งาน {PIN_LENGTH} หลักที่ได้รับจากผู้ส่ง</label>
             <input
               id="share-pin"
               type="password"
@@ -139,7 +138,8 @@ export default function FinanceSharePage() {
         )}
 
         <div style={{ fontSize: 11, color: BRAND.textMut, marginTop: 18, lineHeight: 1.6 }}>
-          หน้านี้แสดงสรุปที่ผู้ส่งจัดทำไว้ ณ เวลาที่สร้างลิงก์ ไม่ได้ดึงข้อมูลสด · ข้อมูลในหน้าเป็นข้อมูลภายในของบริษัท กรุณาไม่ส่งต่อ
+          {/* ผู้เปิดคือกรรมการบริษัท — ถ้อยคำสุภาพ ไม่สั่ง (เจ้าของสั่ง 17 ธ.ค. 2569) */}
+          สรุปฉบับนี้จัดทำ ณ เวลาที่สร้างลิงก์ ตัวเลขจึงไม่เปลี่ยนตามข้อมูลที่บันทึกภายหลัง · เอกสารนี้เป็นข้อมูลภายในของบริษัท ขอความกรุณาไม่ส่งต่อแก่บุคคลภายนอก
         </div>
       </div>
     </main>

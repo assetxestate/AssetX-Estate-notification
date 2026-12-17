@@ -23,7 +23,7 @@ export const STATUS_LABEL = Object.freeze({
   active: 'ใช้ได้',
   expired: 'หมดอายุแล้ว',
   revoked: 'ยกเลิกแล้ว',
-  locked: 'ล็อก (ใส่ PIN ผิดครบกำหนด)',
+  locked: 'ล็อก (ใส่รหัสเข้าใช้งานผิดครบกำหนด)',
   missing: 'ไม่มีลิงก์นี้',
 })
 
@@ -132,8 +132,8 @@ export function validateReportModel(model) {
 export function openFailureMessage(status, left = 0) {
   if (status === 'expired') return 'ลิงก์นี้หมดอายุแล้ว กรุณาขอลิงก์ใหม่จากผู้ส่ง'
   if (status === 'revoked') return 'ลิงก์นี้ถูกยกเลิกแล้ว กรุณาขอลิงก์ใหม่จากผู้ส่ง'
-  if (status === 'locked') return 'ลิงก์นี้ถูกล็อกเพราะใส่ PIN ผิดหลายครั้ง กรุณาขอลิงก์ใหม่จากผู้ส่ง'
+  if (status === 'locked') return 'ลิงก์นี้ถูกล็อกเพราะใส่รหัสเข้าใช้งานไม่ถูกต้องหลายครั้ง กรุณาขอลิงก์ใหม่จากผู้ส่ง'
   if (status === 'missing') return 'ไม่พบลิงก์นี้ กรุณาตรวจลิงก์ที่ได้รับอีกครั้ง'
-  if (status === 'wrong-pin') return left > 0 ? `PIN ไม่ถูกต้อง ลองได้อีก ${left} ครั้ง` : 'PIN ไม่ถูกต้อง ลิงก์นี้ถูกล็อกแล้ว'
+  if (status === 'wrong-pin') return left > 0 ? `รหัสเข้าใช้งานไม่ถูกต้อง ลองได้อีก ${left} ครั้ง` : 'รหัสเข้าใช้งานไม่ถูกต้อง ลิงก์นี้ถูกล็อกแล้ว'
   return 'เปิดลิงก์ไม่สำเร็จ กรุณาลองใหม่'
 }

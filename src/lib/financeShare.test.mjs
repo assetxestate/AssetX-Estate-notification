@@ -3,7 +3,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { sampleModel } from './financeShare.sample.mjs'
 import {
-  MAX_MODEL_BYTES, MAX_PIN_ATTEMPTS, SHARE_DEFAULT_DAYS, SHARE_PATH_PREFIX,
+  MAX_MODEL_BYTES, MAX_PIN_ATTEMPTS, SHARE_DEFAULT_DAYS, SHARE_PATH_PREFIX, STATUS_LABEL,
   attemptsLeft, cleanLabel, describeReportOptions, expiresAtFrom, isValidPin, isValidToken, openFailureMessage, parseShareToken, sameReportOptions, shareDays, shareStatus, shareUrl, validateReportModel,
 } from './financeShare.js'
 
@@ -119,5 +119,9 @@ test('ข้อความบอกผู้จัดการเมื่อ�
   assert.match(openFailureMessage('missing'), /ไม่พบ/)
   assert.match(openFailureMessage('wrong-pin', 3), /อีก 3 ครั้ง/)
   assert.match(openFailureMessage('wrong-pin', 0), /ล็อก/)
+  // ผู้เปิดลิงก์คือกรรมการบริษัท: เรียก "รหัสเข้าใช้งาน" ไม่ใช่ PIN (เจ้าของสั่ง 17 ธ.ค. 2569)
+  assert.equal(openFailureMessage('wrong-pin', 3), 'รหัสเข้าใช้งานไม่ถูกต้อง ลองได้อีก 3 ครั้ง')
+  for (const st of ['expired', 'revoked', 'locked', 'missing', 'wrong-pin', '???']) assert.doesNotMatch(openFailureMessage(st, 2), /PIN/)
+  assert.doesNotMatch(STATUS_LABEL.locked, /PIN/)
   assert.match(openFailureMessage('???'), /ลองใหม่/)
 })
