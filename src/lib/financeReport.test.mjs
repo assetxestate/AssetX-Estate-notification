@@ -14,7 +14,7 @@ const programMentions = (html) => {
 
 const customers = [
   { id: 'A', name: 'สมหญิง ใจดี', fullLabel: 'ขายฝาก A', type: 'ขายฝาก', principal: 6000000, amount: 75000, freq: 'รายเดือน', incomeType: 'commission', payments: [{ dateStr: '2026-03-06' }], disbursement: {} },
-  { id: 'B', name: 'สมชาย ทุนบริษัท', fullLabel: 'จำนอง B', type: 'จำนอง', principal: 3500000, amount: 280000, freq: 'ปีละครั้ง', incomeType: 'company', payments: [{ dateStr: '2026-11-20' }], disbursement: {} },
+  { id: 'B', name: 'สมชาย ทุนบริษัท', fullLabel: 'จำนอง B', type: 'จำนอง', principal: 3500000, amount: 280000, freq: 'ปีละครั้ง', incomeType: 'company', payments: [{ dateStr: '2026-11-20' }], disbursement: { advanceTreatment: 'before_schedule', advanceTotal: 70000, advanceMonths: 3, advanceDeductedAt: '2025-11-20' } },
   { id: 'V', name: 'ยกเลิก จริง', fullLabel: '', type: 'ขายฝาก', principal: 2000000, amount: 25000, freq: 'รายเดือน', incomeType: 'commission', isCancelled: true, payments: [], disbursement: {} },
   { id: 'X', name: 'ชื่อ <b>แปลก</b>', fullLabel: '', type: 'ขายฝาก', principal: 1000000, amount: 12500, freq: 'รายเดือน', incomeType: 'commission', payments: [{ dateStr: '2026-07-01' }], disbursement: {} },
 ]
@@ -25,7 +25,7 @@ const snapshot = {
   fetched_at: '2026-12-12T10:00:00+07:00',
   receipts: [
     { serial: 'RE1', date: '2026-02-20', contact: 'นางสาว สมหญิง ใจดี', total: 300000, status: 'paid' },
-    { serial: 'RE3', date: '2025-11-20', contact: 'นาย สมชาย ทุนบริษัท', total: 70000, status: 'paid' },   // สัญญาเงินทุนบริษัท ไม่นับ
+    { serial: 'RE3', date: '2025-11-20', contact: 'นาย สมชาย ทุนบริษัท', total: 70000, status: 'paid' },   // สัญญาเงินทุนบริษัท ไม่นับ · ใบเสร็จค่าดอกเบี้ยที่หักล่วงหน้า
     { serial: 'RE5', date: '2026-05-07', contact: 'ยกเลิก จริง', total: 1000, status: 'paid' },           // สัญญายกเลิกที่ยังมีใบเสร็จ ไม่นับ
     { serial: 'RE8', date: '2026-07-01', contact: 'ชื่อ <b>แปลก</b>', total: 50000, status: 'paid' },
     { serial: 'RE9', date: '2026-06-01', contact: 'ไม่มีในระบบ', total: 5000, status: 'paid' },          // ไม่ตรงใคร นับเป็นค่าเริ่มต้น
@@ -76,6 +76,9 @@ test('ค่าเริ่มต้น: รายงานแสดงเฉพ
   const companyEx = m.excluded.find((e) => e.name === 'สมชาย ทุนบริษัท')
   assert.equal(companyEx.principal, companyRow.principalWithTopups)
   assert.equal(companyEx.fee, companyRow.fee)
+  assert.equal(companyEx.fee, 0, 'สัญญาเงินทุนบริษัทไม่มีค่านายหน้า')
+  assert.equal(companyEx.interestReceipts, true)
+  assert.ok(m.included.every((r) => r.interestReceipts === false))
   assert.deepEqual(companyEx.receipts.map((d) => d.serial), companyRow.feeDocs.map((d) => d.serial))
   assert.ok(m.excluded.every((e) => e.counted === 0), 'สัญญาที่ไม่นับ นับเป็นรายได้ 0 เสมอ')
   assert.equal(m.excludedByReason.reduce((s, x) => s + x.count, 0), 2)
@@ -124,7 +127,10 @@ test('HTML: มีตัวเลขหลัก ชื่อสัญญาท�
   assert.ok(html.includes('tbody.excl { break-inside: avoid; }') && html.includes('tr.excl-head { break-after: avoid; }'), 'หัวส่วนกับแถวสีเทาไม่แยกหน้า')
   assert.ok(exclBlock.includes('สมชาย ทุนบริษัท') && exclBlock.includes('จำนอง · เงินทุนของบริษัท'), 'ชื่อ ประเภท และเหตุผล')
   assert.ok(exclBlock.includes('3,500,000'), 'วงเงินของสัญญาที่ไม่นับ')
-  assert.ok(exclBlock.includes('70,000') && exclBlock.includes('RE3 · 20 พ.ย. 68'), 'ใบเสร็จของสัญญาที่ไม่นับแสดงในแถวสีเทา')
+  assert.ok(exclBlock.includes('RE3 · 20 พ.ย. 68'), 'ใบเสร็จของสัญญาที่ไม่นับแสดงในแถวสีเทา')
+  // สัญญาเงินทุนบริษัท (เจ้าของแจ้ง 17 ธ.ค. 2569): ใบเสร็จเป็นค่าดอกเบี้ย คอลัมน์ค่านายหน้าเป็น — ไม่มียอด
+  assert.ok(exclBlock.includes('<td class="num"><div>—</div><div class="muted">RE3 · 20 พ.ย. 68</div><div class="muted">ใบเสร็จค่าดอกเบี้ย · ไม่มีค่านายหน้า</div></td>'))
+  assert.ok(!exclBlock.includes('70,000'), 'ติ๊กแค่ใบเสร็จ ยอดดอกเบี้ยไม่โผล่ในคอลัมน์ค่านายหน้า')
   assert.equal((exclBlock.match(/<td class="num">ไม่นับ<\/td>/g) || []).length, 2, 'ช่องนับเป็นรายได้ของทุกแถวสีเทาเขียน ไม่นับ')
   assert.ok(!html.slice(0, exclStart).includes('70,000'), 'ยอดของสัญญาที่ไม่นับไม่อยู่ในส่วนที่นับ')
   assert.ok(!html.includes('<div class="excluded">'), 'มีแถวสีเทาแล้วไม่ต้องมีรายชื่อซ้ำใต้ตาราง')

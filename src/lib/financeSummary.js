@@ -579,7 +579,12 @@ export function buildFinanceSummary(input = {}, prefs = DEFAULT_PREFS) {
   const rows = []
   for (const c of contracts) {
     const feeDocs = receiptsByContract.get(c.id) || []
-    const fee = round2(feeDocs.reduce((s, r) => s + (Number(r.total) || 0), 0))
+    const receiptTotal = round2(feeDocs.reduce((s, r) => s + (Number(r.total) || 0), 0))
+    // สัญญาเงินทุนบริษัท: บริษัทเป็นผู้ให้กู้เอง ไม่มีค่านายหน้า ใบเสร็จของสัญญานี้คือใบเสร็จค่าดอกเบี้ย
+    // (ดอกเบี้ยที่หักล่วงหน้าวันทำสัญญา + ดอกเบี้ยรายงวดที่บันทึกสลิปไว้) — เจ้าของแจ้ง 17 ธ.ค. 2569 ว่าเงินก้อนเดียวกัน
+    // ขึ้นทั้งช่องใบเสร็จและช่องดอกเบี้ย จึงไม่นับใบเสร็จเป็นค่าบริการ เก็บไว้แสดงเป็นหลักฐานของดอกเบี้ย (interestReceipts)
+    const interestReceipts = c.incomeType === 'company'
+    const fee = interestReceipts ? 0 : receiptTotal
 
     let upfront = 0
     let interest = 0
@@ -611,7 +616,7 @@ export function buildFinanceSummary(input = {}, prefs = DEFAULT_PREFS) {
     upfront = round2(upfront)
     interest = round2(interest)
 
-    const hasMoney = fee > 0 || upfront > 0 || interest > 0
+    const hasMoney = receiptTotal > 0 || upfront > 0 || interest > 0
     if ((c.status === 'hidden' || c.status === 'voided') && !hasMoney) continue
 
     const advanceEstimate = c.incomeType === 'commission' && fee > 0
@@ -619,13 +624,28 @@ export function buildFinanceSummary(input = {}, prefs = DEFAULT_PREFS) {
       : 0
     let excludeReason = defaultExcludeReason(c)
     // แถวซ่อน/ยกเลิกที่ FlowAccount ยังมีใบเสร็จ: แสดงไว้ให้เห็นจนกว่าเอกสารฝั่ง FlowAccount จะถูกยกเลิก (ซิงก์ใหม่แล้วแถวจะหายเอง)
-    let note = (c.status === 'hidden' || c.status === 'voided') && fee > 0
+    let note = (c.status === 'hidden' || c.status === 'voided') && receiptTotal > 0
       ? 'FlowAccount ยังมีใบเสร็จของรายการนี้ — ยกเลิกใบเสร็จ/ใบแจ้งหนี้ใน FlowAccount แล้วซิงก์ใหม่ แถวนี้จะหายไป'
       : ''
     const defaultIncluded = !excludeReason
     const included = typeof include[c.id] === 'boolean' ? include[c.id] : defaultIncluded
-    if (included && excludeReason) { note = [`${excludeReason} (เจ้าของสั่งนับเอง)`, note].filter(Boolean).join(' · '); excludeReason = '' }
+    // ติ๊กนับเองทับค่าเริ่มต้น: แถวซ่อน/ยกเลิกยังบอกเหตุผล · สัญญาเงินทุนบริษัทไม่ต้องมีข้อความ "(เจ้าของสั่งนับเอง)" (เจ้าของสั่ง 17 ธ.ค. 2569)
+    if (included && excludeReason) {
+      if (!interestReceipts) note = [`${excludeReason} (เจ้าของสั่งนับเอง)`, note].filter(Boolean).join(' · ')
+      excludeReason = ''
+    }
     if (!included && !excludeReason) excludeReason = 'เจ้าของไม่นับ'
+    if (interestReceipts) {
+      const inSystem = round2(upfront + interest)
+      // ใบเสร็จค่าดอกเบี้ยกับดอกเบี้ยในระบบควรเท่ากัน · ไม่เท่า = เอกสารหรือสลิปขาด/อยู่คนละงวด ให้เจ้าของตรวจ ระบบไม่เลือกตัวเลขให้เอง
+      if (receiptTotal > 0 && receiptTotal !== inSystem) {
+        note = [note, `ใบเสร็จค่าดอกเบี้ยรวม ${formatAmount(receiptTotal)} ไม่เท่ากับดอกเบี้ยในระบบ ${formatAmount(inSystem)} (หักล่วงหน้า + สลิป) — ตรวจเอกสาร`].filter(Boolean).join(' · ')
+      }
+      // สั่งนับสัญญานี้แต่ไม่ได้ติ๊กส่วนดอกเบี้ย = นับได้ศูนย์ บอกไว้ไม่ให้งง
+      if (included && inSystem > 0 && round2((parts.upfront ? upfront : 0) + (parts.interest ? interest : 0)) === 0) {
+        note = [note, 'ดอกเบี้ยของสัญญานี้นับเมื่อติ๊กดอกเบี้ยหักล่วงหน้าหรือดอกเบี้ยรายงวดตามสลิป'].filter(Boolean).join(' · ')
+      }
+    }
 
     const counted = included
       ? round2((parts.fee ? fee : 0) + (parts.upfront ? upfront : 0) + (parts.interest ? interest : 0))
@@ -636,6 +656,8 @@ export function buildFinanceSummary(input = {}, prefs = DEFAULT_PREFS) {
       principalWithTopups: c.principal + topupPrincipal,
       feeDocs,
       fee,
+      receiptTotal,
+      interestReceipts,
       advanceEstimate,
       serviceEstimate: round2(fee - advanceEstimate),
       upfront,

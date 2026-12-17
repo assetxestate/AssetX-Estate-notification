@@ -71,8 +71,8 @@ const snapshot = {
   receipts: [
     { serial: 'RE1', date: '2026-02-20', contact: 'นางสาว สมหญิง ใจดี', total: 300000, status: 'paid' },   // สัญญา A (ค่าบริการ 5%)
     { serial: 'RE2', date: '2026-08-20', contact: 'นางสาว สมหญิง ใจดี', total: 300000, status: 'paid' },   // สัญญา A2 (3%)
-    { serial: 'RE3', date: '2025-11-20', contact: 'นาย สมชาย ทุนบริษัท', total: 70000, status: 'paid' },   // B หักล่วงหน้า (ไม่นับ)
-    { serial: 'RE4', date: '2026-11-17', contact: 'นาย สมชาย ทุนบริษัท', total: 280000, status: 'paid' },  // B ดอกเบี้ยรายปี (ไม่นับ)
+    { serial: 'RE3', date: '2025-11-20', contact: 'นาย สมชาย ทุนบริษัท', total: 70000, status: 'paid' },   // B ใบเสร็จค่าดอกเบี้ยที่หักล่วงหน้า = upfront 70,000 (ไม่นับ)
+    { serial: 'RE4', date: '2026-11-17', contact: 'นาย สมชาย ทุนบริษัท', total: 280000, status: 'paid' },  // B ใบเสร็จค่าดอกเบี้ยรายปี = สลิป 280,000 (ไม่นับ)
     { serial: 'RE5', date: '2026-05-07', contact: 'นางสาว สุดา ซ่อน', total: 1187500, status: 'paid' },    // D ซ่อนในระบบ
     { serial: 'RE6', date: '2026-06-01', contact: 'ไม่มีในระบบ', total: 5000, status: 'paid' },           // ไม่ตรงใคร
     { serial: 'RE7', date: '2026-06-02', contact: 'นางสาว สมหญิง ใจดี', total: 999, status: 'void' },      // ยกเลิก
@@ -133,7 +133,10 @@ test('สรุปค่าเริ่มต้น: นับใบเสร็
   assert.equal(byId.V.excludeReason, 'สัญญายกเลิก')
   assert.equal(byId.B.included, false)
   assert.match(byId.B.excludeReason, /เงินทุนของบริษัท/)
-  assert.equal(byId.B.fee, 350000, 'ยอดของแถวที่ไม่นับยังคำนวณให้ดู')
+  assert.equal(byId.B.fee, 0, 'สัญญาเงินทุนบริษัทไม่มีค่านายหน้า — ใบเสร็จเป็นใบเสร็จค่าดอกเบี้ย')
+  assert.equal(byId.B.receiptTotal, 350000, 'ใบเสร็จค่าดอกเบี้ยยังเก็บไว้แสดง')
+  assert.equal(byId.B.interestReceipts, true)
+  assert.equal(byId.A.interestReceipts, false)
   assert.equal(byId.B.upfront, 70000)
   assert.equal(byId.A.fee, 300000)
   assert.equal(byId.A.advanceEstimate, 134000, 'Advance 2% ของวงเงินรวมวงเงินเพิ่ม')
@@ -178,28 +181,32 @@ test('ติ๊กนับเพิ่ม: หักล่วงหน้า + 
   const byId = Object.fromEntries(s.rows.map((r) => [r.id, r]))
   assert.equal(byId.B.included, true)
   assert.equal(byId.B.excludeReason, '')
-  assert.match(byId.B.note, /เจ้าของสั่งนับเอง/)
+  assert.equal(byId.B.note, '', 'สัญญาเงินทุนบริษัทที่ติ๊กนับเอง ไม่มีหมายเหตุ "(เจ้าของสั่งนับเอง)" (เจ้าของสั่ง 17 ธ.ค. 2569) · ใบเสร็จตรงกับดอกเบี้ย จึงไม่มีคำเตือน')
   assert.equal(byId.D.included, true, 'แถวซ่อนสั่งนับเองได้')
   assert.equal(byId.D.excludeReason, '')
   assert.match(byId.D.note, /เจ้าของสั่งนับเอง.*FlowAccount ยังมีใบเสร็จ/, 'เหตุผลและคำเตือนอยู่ครบ')
   assert.equal(byId.A2.included, false)
   assert.equal(byId.A2.excludeReason, 'เจ้าของไม่นับ')
   assert.equal(s.totals.unmatched, 0)
-  const fee = 300000 + 350000 + 1187500
+  const fee = 300000 + 1187500   // ใบเสร็จของ B เป็นค่าดอกเบี้ย ไม่อยู่ในยอดค่าบริการ
   const upfront = 150000 + 70000
   const interest = 160800 + 280000
   assert.equal(s.totals.fee, fee)
   assert.equal(s.totals.upfront, upfront)
   assert.equal(s.totals.interest, interest)
   assert.equal(s.totals.income, fee + upfront + interest)
-  assert.equal(byId.B.counted, 350000 + 70000 + 280000)
+  assert.equal(byId.B.counted, 70000 + 280000, 'นับดอกเบี้ยครั้งเดียว เท่ายอดใบเสร็จค่าดอกเบี้ย')
+  assert.equal(byId.B.counted, byId.B.receiptTotal)
   assert.match(describeFormula(s), /ค่าบริการตามใบเสร็จ FlowAccount \+ ดอกเบี้ยหักล่วงหน้า \+ ดอกเบี้ยรายงวดตามสลิป/)
 })
 
 test('กรองช่วงเวลา: ปี 2569 ตัดใบเสร็จและค่าใช้จ่ายปี 2568 · งบเฉพาะปีที่อยู่ในช่วง', () => {
   const s = buildFinanceSummary(input, { ...DEFAULT_PREFS, preset: 'year', year: 2026, parts: { fee: true, upfront: true, interest: false }, include: { B: true } })
   const byId = Object.fromEntries(s.rows.map((r) => [r.id, r]))
-  assert.equal(byId.B.fee, 280000, 'ใบเสร็จ 20 พ.ย. 2568 หลุดช่วง')
+  assert.equal(byId.B.receiptTotal, 280000, 'ใบเสร็จ 20 พ.ย. 2568 หลุดช่วง')
+  assert.equal(byId.B.fee, 0)
+  assert.equal(byId.B.counted, 0, 'ช่วงนี้ B มีแต่ดอกเบี้ยตามสลิป ซึ่งไม่ได้ติ๊ก')
+  assert.match(byId.B.note, /นับเมื่อติ๊กดอกเบี้ยหักล่วงหน้าหรือดอกเบี้ยรายงวดตามสลิป/)
   assert.equal(byId.B.upfront, 0, 'หักล่วงหน้า 20 พ.ย. 2568 หลุดช่วง')
   assert.equal(s.totals.expenses, 31603.93)
   assert.deepEqual(s.pnl.map((p) => p.period), ['2026'])
@@ -225,9 +232,38 @@ test('ตัวเลขไม่ถูกแต่ง: ยอดใบเสร
   const s = buildFinanceSummary(input, DEFAULT_PREFS)
   for (const r of s.rows) {
     const sum = r.feeDocs.reduce((t, d) => t + d.total, 0)
-    assert.equal(r.fee, sum, r.id)
+    assert.equal(r.receiptTotal, sum, r.id)
+    assert.equal(r.fee, r.interestReceipts ? 0 : sum, r.id)
     assert.ok(r.feeDocs.every((d) => d.status !== 'void'))
   }
+})
+
+test('สัญญาเงินทุนบริษัท (เจ้าของแจ้ง 17 ธ.ค. 2569): ใบเสร็จค่าดอกเบี้ยไม่ถูกนับซ้ำกับดอกเบี้ยในระบบ', () => {
+  // ค่าเริ่มต้น: ไม่มีค่านายหน้า ใบเสร็จตรงกับดอกเบี้ยในระบบ (70,000 + 280,000) จึงไม่มีคำเตือน
+  const s = buildFinanceSummary(input, DEFAULT_PREFS)
+  const b = s.rows.find((r) => r.id === 'B')
+  assert.equal(b.fee, 0)
+  assert.equal(b.upfront + b.interest, b.receiptTotal)
+  assert.doesNotMatch(b.note, /ไม่เท่ากับดอกเบี้ยในระบบ/)
+  // สั่งนับ + ติ๊กทุกส่วน: นับเงินก้อนนี้ครั้งเดียว ยอดค่าบริการรวมไม่มีใบเสร็จของ B
+  const all = buildFinanceSummary(input, { ...DEFAULT_PREFS, parts: { fee: true, upfront: true, interest: true }, include: { B: true } })
+  const b2 = all.rows.find((r) => r.id === 'B')
+  assert.equal(b2.counted, 350000)
+  assert.equal(all.totals.fee, 300000 + 300000, 'ยอดค่าบริการเท่าเดิม ไม่มีใบเสร็จค่าดอกเบี้ย')
+  assert.equal(all.totals.income, all.rows.filter((r) => r.included).reduce((t, r) => t + r.counted, 0) + all.totals.unmatched)
+  // สั่งนับแต่ติ๊กแค่ใบเสร็จ: นับได้ศูนย์ พร้อมบอกว่าต้องติ๊กส่วนดอกเบี้ย
+  const feeOnly = buildFinanceSummary(input, { ...DEFAULT_PREFS, include: { B: true } })
+  const b3 = feeOnly.rows.find((r) => r.id === 'B')
+  assert.equal(b3.counted, 0)
+  assert.equal(b3.note, 'ดอกเบี้ยของสัญญานี้นับเมื่อติ๊กดอกเบี้ยหักล่วงหน้าหรือดอกเบี้ยรายงวดตามสลิป')
+  assert.doesNotMatch(b3.note, /เจ้าของสั่งนับเอง|เงินทุนของบริษัท/)
+  // สลิปหาย: ยอดไม่ตรงกัน → เตือนให้ตรวจ ระบบไม่เลือกตัวเลขเอง
+  const noSlip = buildFinanceSummary({ ...input, paymentRecords: { ...input.paymentRecords, B: {} } }, DEFAULT_PREFS)
+  const b4 = noSlip.rows.find((r) => r.id === 'B')
+  assert.match(b4.note, /ใบเสร็จค่าดอกเบี้ยรวม 350,000 ไม่เท่ากับดอกเบี้ยในระบบ 70,000 \(หักล่วงหน้า \+ สลิป\) — ตรวจเอกสาร/)
+  assert.equal(b4.fee, 0)
+  // สัญญาค่านายหน้า/รับดอกเบี้ยแทน ไม่ถูกแตะ
+  for (const r of s.rows.filter((x) => x.incomeType !== 'company')) assert.equal(r.fee, r.receiptTotal, r.id)
 })
 
 test('validateSnapshot: ไฟล์ดีผ่าน · เลขที่ซ้ำ/ไม่มีวันที่ไม่ผ่าน · งบต้องเป็นงวด YYYY หรือ YYYY-MM ไม่ซ้ำ', () => {

@@ -81,6 +81,8 @@ export function buildManagerReport(summary, { now = new Date(), companyName = CO
     principal: Number(r.principalWithTopups ?? r.principal) || 0,
     receipts: (r.feeDocs || []).map((d) => ({ serial: d.serial, date: d.date, total: Number(d.total) || 0 })),
     fee: Number(r.fee) || 0,
+    // สัญญาเงินทุนบริษัท: ใบเสร็จเป็นใบเสร็จค่าดอกเบี้ย ไม่มีค่านายหน้า (เจ้าของแจ้ง 17 ธ.ค. 2569) — ลิงก์เก่าไม่มีช่องนี้ แสดงแบบเดิม
+    interestReceipts: Boolean(r.interestReceipts),
     // แยกค่านายหน้า / Advance 2% ต่อสัญญา (เจ้าของสั่ง 15 ธ.ค. 2569 ให้คืนบรรทัดนี้ในรายงาน) — ตัวเลขจาก summary ไม่คำนวณใหม่ · สัญญาที่ไม่มี Advance = advance 0
     advance: Number(r.advanceEstimate) || 0,
     service: Number(r.serviceEstimate) || 0,
@@ -312,6 +314,7 @@ export function renderManagerReportHtml(model, { autoPrint = true, hint = '' } =
     if (c.key === 'contract') return `<td><div>${esc(r.name)}</div>${r.sub ? `<div class="muted">${esc(r.sub)}</div>` : ''}</td>`
     if (c.key === 'fee') {
       const docs = r.receipts.map((d) => `<div class="muted">${esc(d.serial)} · ${esc(thaiDate(d.date))}</div>`).join('')
+      if (r.interestReceipts) return `<td class="num"><div>—</div>${docs}${docs ? '<div class="muted">ใบเสร็จค่าดอกเบี้ย · ไม่มีค่านายหน้า</div>' : ''}</td>`
       return `<td class="num"><div>${esc(formatBaht(r.fee))}</div>${docs}${feeSplit(r.service, r.advance)}</td>`
     }
     if (c.key === 'counted') return `<td class="num"><b>${esc(formatBaht(r.counted))}</b></td>`

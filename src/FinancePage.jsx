@@ -537,10 +537,12 @@ export default function FinancePage({ onBack }) {
                       </td>
                       <td style={tdStyle}>{r.statusLabel}</td>
                       <td style={numStyle}>
-                        <div style={{ fontWeight: 700 }}>{baht(r.fee)}</div>
+                        <div style={{ fontWeight: 700 }}>{r.interestReceipts ? '—' : baht(r.fee)}</div>
                         {r.feeDocs.map((d) => (
-                          <div key={d.serial} style={{ fontSize: 11, color: BRAND.textMut }}>{d.serial} · {thaiDate(d.date)} · {baht(d.total)}</div>
+                          <div key={d.serial} style={{ fontSize: 11, color: BRAND.textMut }}>{d.serial} · {thaiDate(d.date)}{r.interestReceipts ? '' : ` · ${baht(d.total)}`}</div>
                         ))}
+                        {/* สัญญาเงินทุนบริษัท (เจ้าของแจ้ง 17 ธ.ค. 2569): ใบเสร็จเป็นใบเสร็จค่าดอกเบี้ย ยอดอยู่ในช่องดอกเบี้ยแล้ว ไม่แสดงซ้ำ */}
+                        {r.interestReceipts && r.feeDocs.length > 0 && <div style={{ fontSize: 11, color: BRAND.textSec }}>ใบเสร็จค่าดอกเบี้ย ไม่มีค่านายหน้า · ยอดอยู่ในช่องหักล่วงหน้าและดอกเบี้ยตามสลิป</div>}
                         {r.advanceEstimate > 0 && <div style={{ fontSize: 11, color: BRAND.textSec }}>ค่านายหน้า {baht(r.serviceEstimate)} + Advance 2% {baht(r.advanceEstimate)}</div>}
                       </td>
                       <td style={numStyle}>{baht(r.upfront)}</td>
