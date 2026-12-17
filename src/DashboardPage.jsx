@@ -1,11 +1,12 @@
 import React, { useMemo, useState } from 'react'
 import { BRAND as BASE_BRAND } from './lib/config.js'
-import { getDiff, formatThai } from './lib/utils.js'
-import { getRecordedUpfrontDeductions, getAdvanceDeductionRecordCases, isAdvanceDeductionRecord } from './lib/advanceDeduction.js'
+import { formatThai } from './lib/utils.js'
+import { getRecordedUpfrontDeductions, getAdvanceDeductionRecordCases } from './lib/advanceDeduction.js'
 import { advanceCommission, principalWithTopups, toMonthlyAmount } from './lib/topupTotals.js'
 import { splitInterestByFunding } from './lib/fundingSplit.js'
 import { openContractSummaryForPrint } from './lib/contractSummaryReport.js'
-import { amountDue } from './lib/combinedPayment.js'
+import { collectedInterestEntries, sumCollected, collectedByMonth } from './lib/collectedInterest.js'
+import { overdueInstallments } from './lib/overdueInstallments.js'
 import { showToast } from './lib/toast.js'
 import NoticeTracking from './components/NoticeTracking.jsx'
 import { withAlpha } from './lib/theme.js'
@@ -22,10 +23,6 @@ const fmt = (n) => {
 const fmtFull = (n) => Number(n || 0).toLocaleString('th-TH')
 const thMonth = ['ม.ค.','ก.พ.','มี.ค.','เม.ย.','พ.ค.','มิ.ย.','ก.ค.','ส.ค.','ก.ย.','ต.ค.','พ.ย.','ธ.ค.']
 const dayMs = 1000 * 60 * 60 * 24
-
-const getCustomerPaymentRecord = (paymentRecords, customerId, installment) => (
-  paymentRecords?.[customerId]?.[installment] || paymentRecords?.[String(customerId)]?.[installment]
-)
 
 const getPlaceLabel = (customer) => customer.fullLabel?.split('(')[1]?.replace(')', '') || customer.locationNote || 'รอตรวจข้อมูลทรัพย์'
 
@@ -171,43 +168,24 @@ export default function DashboardPage({ customers = [], paymentRecords = {}, pay
   const toMonthly = (c) => toMonthlyAmount(c.amount, c.freq)
   const monthlyIncome = active.reduce((s, c) => s + toMonthly(c) + (c.topupMonthlyInterest || 0), 0)
 
-  // ยอดดอกเบี้ยที่ชำระแล้วทั้งหมด — อ้างอิงจาก amountPaid ของสลิปจริง
+  // ยอดดอกเบี้ยที่ชำระแล้วทั้งหมด (ทุกสัญญา รวมที่ปิดแล้ว) — อ้างอิงจาก amountPaid ของสลิปจริง
+  // กติกาชุดเดียวใน collectedInterest.js: งวดสัญญาหลัก + งวดวงเงินเพิ่ม + ชำระเพิ่มของทั้งสองแบบ
   // ไม่นับงวดที่เป็น "หักล่วงหน้าวันทำสัญญา" (ติดธง ADVANCE_DEDUCTION) เพราะไม่ใช่เงินโอนเข้ามาจริง — แยกไปที่การ์ดหักล่วงหน้า
-  const thisMonth = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}`
-  let collectedThisMonth = 0
-  let collectedCount = 0
-  Object.entries(paymentRecords).forEach(([cid, records]) => {
-    Object.values(records || {}).forEach(rec => {
-      if (rec?.amountPaid > 0 && !isAdvanceDeductionRecord(rec)) {
-        collectedThisMonth += rec.amountPaid
-        collectedCount++
-      }
-    })
-  })
-  // เงินที่ลูกค้ามาจ่ายเพิ่มของงวดสัญญาหลักที่เคยจ่ายไม่ครบ (ไม่นับการยกเว้นและรายการที่ยกเลิก · วงเงินเพิ่มไม่นับเหมือนบันทึกแรกของวงเงินเพิ่ม)
-  const mainAdditionPayments = paymentAdditions.filter(a => !a.topupId && !a.voidedAt && a.kind !== 'waiver' && a.amount > 0)
-  mainAdditionPayments.forEach(a => { collectedThisMonth += a.amount })
+  // ไม่นับการยกเว้นส่วนที่ขาดและรายการที่ยกเลิก
+  // วงเงินเพิ่มนับตั้งแต่ 17 ธ.ค. 2569 (เจ้าของสั่ง): ก่อนหน้านี้ถูกตัดออกทั้งบันทึกแรกและชำระเพิ่ม ทั้งที่การ์ดวงเงินรวมและรายได้/เดือนนับวงเงินเพิ่มแล้ว
+  const collectedEntries = useMemo(
+    () => collectedInterestEntries({ customers, paymentRecords, paymentAdditions }),
+    [customers, paymentRecords, paymentAdditions]
+  )
+  const { total: collectedTotal, count: collectedCount } = sumCollected(collectedEntries)
 
-  // ค้างชำระ — เทียบกับ "วันครบกำหนดเดิม" (ก่อนถูกเลื่อน) ไม่ใช่วันที่เลื่อนใหม่
+  // ค้างชำระ — เทียบกับ "วันครบกำหนดเดิม" (ก่อนถูกเลื่อน) ไม่ใช่วันที่เลื่อนใหม่ (กติกาอยู่ใน overdueInstallments.js)
   // เพราะยอดยังคงค้างอยู่จริงจนกว่าจะมีการชำระ ต่อให้เลื่อนกำหนดใหม่ไปแล้วก็ตาม
-  // งวดที่ครบกำหนด "วันนี้พอดี" และยังไม่เคยถูกเลื่อน — ยังไม่นับค้าง (ให้เวลาถึงสิ้นวัน)
-  // แต่ถ้าเคยถูกเลื่อนมาแล้ว (แม้จะเลื่อนตั้งแต่วันครบกำหนดเดิมพอดี) ถือว่ายอมรับแล้วว่าไม่จ่ายตรงกำหนด นับค้างทันที
-  const overduePayments = []
-  active.forEach(c => {
-    c.payments?.forEach(p => {
-      // ครบ = ยอดที่จ่ายจริงถึงยอดงวด (งวดที่จ่ายไม่ครบยังค้าง) · ไม่มีผลคิดยอดมาด้วย = ใช้กติกาเดิม (มีบันทึก = ครบ)
-      const settled = p.balance ? p.balance.state === 'paid' : Boolean(paymentRecords[c.id]?.[p.installment])
-      if (settled) return
-      const originalDueStr = p.postponedFrom || p.dateStr
-      const originalDiff = originalDueStr ? getDiff(originalDueStr, today) : null
-      if (originalDiff === null) return
-      const isOverdue = p.postponedFrom ? originalDiff <= 0 : originalDiff < 0
-      if (isOverdue) {
-        overduePayments.push({ c, p, originalDueStr, originalDiff })
-      }
-    })
-  })
-  const overdueAmount = overduePayments.reduce((s, { c, p }) => s + amountDue(c.amount, p.balance), 0)
+  // รวมงวดวงเงินเพิ่มที่เลยกำหนดด้วย (17 ธ.ค. 2569) · งวดที่จ่ายไม่ครบใช้ยอดที่ยังขาด
+  // ยังโหลดรายการชำระเพิ่มไม่ได้ = งวดวงเงินเพิ่มที่ดูเหมือนขาดยังสรุปไม่ได้ ไม่นับค้าง (แบบเดียวกับงวดสัญญาหลักที่หน้าหลักคิดมาให้)
+  const additionsKnown = additionsState === 'ready' || additionsState === 'missing'
+  const overduePayments = active.flatMap(c => overdueInstallments(c, { today, paymentRecords, additionsKnown }))
+  const overdueAmount = overduePayments.reduce((s, item) => s + item.amount, 0)
 
   // Yield
   const yieldRate = totalPrincipal > 0 ? ((monthlyIncome * 12) / totalPrincipal * 100).toFixed(1) : 0
@@ -238,30 +216,17 @@ export default function DashboardPage({ customers = [], paymentRecords = {}, pay
   ]
 
   // ── กราฟรายได้ 6 เดือนย้อนหลัง ──────────────────────────
+  // ยอดต่อเดือนตามวันที่จ่ายจริง กติกาเดียวกับการ์ดดอกเบี้ยที่ชำระแล้ว (รวมงวดวงเงินเพิ่ม · ชำระเพิ่มอยู่ในเดือนที่จ่ายจริง)
+  // ทุกบันทึกในระบบมียอดและวันที่ (ตรวจ 17 ธ.ค. 2569) จึงไม่ต้องถอยไปใช้ยอดงวดของสัญญาแทนยอดสลิปอีก
   const monthlyChart = useMemo(() => {
     const months = []
     for (let i = 5; i >= 0; i--) {
       const d = new Date(today.getFullYear(), today.getMonth() - i, 1)
-      const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`
-      let total = 0
-      Object.entries(paymentRecords).forEach(([cid, records]) => {
-        Object.values(records || {}).forEach(rec => {
-          if (isAdvanceDeductionRecord(rec)) return // หักล่วงหน้าไม่ใช่เงินที่เก็บได้ในเดือนนั้น
-          const paidStr = rec?.paidAt || rec?.paidDate || ''
-          if (paidStr.startsWith(key)) {
-            const cust = customers.find(c => String(c.id) === String(cid))
-            total += rec?.amountPaid || cust?.amount || 0
-          }
-        })
-      })
-      paymentAdditions.forEach(a => {
-        if (a.topupId || a.voidedAt || a.kind === 'waiver') return
-        if (String(a.paidAt || '').startsWith(key)) total += Number(a.amount) || 0
-      })
-      months.push({ label: thMonth[d.getMonth()], value: total })
+      months.push({ label: thMonth[d.getMonth()], key: `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}` })
     }
-    return months
-  }, [paymentRecords, customers, paymentAdditions])
+    const totals = collectedByMonth(collectedEntries, months.map(m => m.key))
+    return months.map(m => ({ label: m.label, value: totals[m.key] || 0 }))
+  }, [collectedEntries])
 
   // ── จำนอง vs ขายฝาก ─────────────────────────────────────
   const mortgage = active.filter(c => c.type === 'จำนอง')
@@ -287,24 +252,12 @@ export default function DashboardPage({ customers = [], paymentRecords = {}, pay
   const liquidationRiskProfiles = active.map(c => {
     if (c.type !== 'ขายฝาก') return null
 
-    const payments = c.payments || []
-    const overdue = payments.filter(p => {
-      // จบแล้ว = ยอดที่จ่ายจริงถึงยอดงวด (งวดที่จ่ายไม่ครบยังนับว่าค้าง) — กติกาเดียวกับรายการค้างชำระด้านบน
-      const settled = p.balance ? p.balance.state === 'paid' : Boolean(getCustomerPaymentRecord(paymentRecords, c.id, p.installment))
-      if (settled) return false
-      const dueStr = p.postponedFrom || p.dateStr
-      const diff = dueStr ? getDiff(dueStr, today) : null
-      if (diff === null) return false
-      return p.postponedFrom ? diff <= 0 : diff < 0
-    })
-    const postponed = payments.filter(p => p.postponedFrom)
+    // งวดที่เลยกำหนด (จ่ายไม่ครบยังนับว่าค้าง) รวมงวดวงเงินเพิ่ม — กติกาเดียวกับการ์ดค้างชำระด้านบน
+    const overdue = overdueInstallments(c, { today, paymentRecords, additionsKnown })
+    const postponed = [...(c.payments || []), ...(c.topups || []).flatMap(t => t.payments || [])].filter(p => p.postponedFrom)
     const end = c.contractEndDate ? new Date(c.contractEndDate) : null
     const diffDays = end ? Math.ceil((end - today) / dayMs) : null
-    const maxOverdueDays = overdue.reduce((max, p) => {
-      const dueStr = p.postponedFrom || p.dateStr
-      const diff = dueStr ? getDiff(dueStr, today) : 0
-      return Math.max(max, Math.abs(Math.min(diff || 0, 0)))
-    }, 0)
+    const maxOverdueDays = overdue.reduce((max, item) => Math.max(max, Math.abs(Math.min(item.originalDiff, 0))), 0)
 
     const name = `${c.name || ''} ${c.fullLabel || ''}`
     const manualHighRisk = name.includes('ชลากร')
@@ -358,7 +311,7 @@ export default function DashboardPage({ customers = [], paymentRecords = {}, pay
   const preMarketingCount = liquidationRiskProfiles.filter(c => c.diffDays !== null && c.diffDays >= 0 && c.diffDays <= 60 && (c.overdueCount > 0 || c.postponedCount > 0)).length
 
   // ── FSV vs วงเงิน (ความเสี่ยง) ──────────────────────────
-  const collectionRate = monthlyIncome > 0 ? Math.round((collectedThisMonth / monthlyIncome) * 100) : 0
+  const collectionRate = monthlyIncome > 0 ? Math.round((collectedTotal / monthlyIncome) * 100) : 0
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 20, padding: '4px 0 32px' }}>
@@ -393,7 +346,7 @@ export default function DashboardPage({ customers = [], paymentRecords = {}, pay
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 12 }}>
         <KpiCard icon="💰" label="วงเงินรวมที่ปล่อย" value={`฿${fmt(totalPrincipal)}`} sub={`${active.length} สัญญา active${totalTopup > 0 ? ` · รวมวงเงินเพิ่ม ฿${fmtFull(totalTopup)}` : ''}`} color={BRAND.teal} />
         <KpiCard icon="📈" label="รายได้ดอกเบี้ย/เดือน" value={`฿${fmtFull(Math.round(monthlyIncome))}`} sub={`Yield ${yieldRate}%/ปี`} color={BRAND.gold} />
-        <KpiCard icon="✅" label="ดอกเบี้ยที่ชำระแล้ว" value={`฿${fmtFull(collectedThisMonth)}`} sub={`${collectedCount} งวด · เฉพาะเงินโอนตามสลิป ไม่รวมหักล่วงหน้า`} color={BRAND.success} />
+        <KpiCard icon="✅" label="ดอกเบี้ยที่ชำระแล้ว" value={`฿${fmtFull(collectedTotal)}`} sub={`${collectedCount} งวด · รวมวงเงินเพิ่ม · เฉพาะเงินโอนตามสลิป ไม่รวมหักล่วงหน้า`} color={BRAND.success} />
         <KpiCard icon="⚠️" label="ค้างชำระ" value={`฿${fmtFull(overdueAmount)}`} sub={overduePayments.length > 0 ? `${overduePayments.length} งวด · ${overduePayments.map(x => x.c.name).filter((v,i,a)=>a.indexOf(v)===i).length} ราย` : 'ไม่มีค้างชำระ'} color={overduePayments.length > 0 ? BRAND.danger : BRAND.success} />
         <KpiCard icon="🏦" label="Advance 2%" value={`฿${fmtFull(Math.round(stackedAdvance))}`} sub={`${commissionCases.length} active + ${closedCommissionCases.length} ปิดแล้ว · 2% ของวงเงินรวม`} color={BRAND.purple} />
         <KpiCard icon="💵" label="ค่าตอบแทนหักล่วงหน้าที่บันทึก" value={`฿${fmtFull(upfrontTotal)}`} sub={`${upfrontCases.length} เคส · หักจากยอดเบิกจ่าย ไม่นับในดอกเบี้ยที่ชำระแล้ว`} color={BRAND.teal} />
@@ -415,7 +368,7 @@ export default function DashboardPage({ customers = [], paymentRecords = {}, pay
               <div style={{ fontSize: 11, color: BRAND.textSec, marginTop: 2 }}>{note}</div>
               <div style={{ marginTop: 10, fontSize: 11, color: BRAND.textSec }}>ดอกเบี้ยที่ชำระแล้ว</div>
               <div style={{ fontSize: 22, fontWeight: 800, color: BRAND.textPri }}>฿{fmtFull(g.collected)}</div>
-              <div style={{ fontSize: 11, color: BRAND.textSec }}>{g.collectedCount} งวด · เฉพาะเงินโอนตามสลิป ไม่รวมหักล่วงหน้า</div>
+              <div style={{ fontSize: 11, color: BRAND.textSec }}>{g.collectedCount} งวด · รวมวงเงินเพิ่ม · เฉพาะเงินโอนตามสลิป ไม่รวมหักล่วงหน้า</div>
               <div style={{ marginTop: 10, borderTop: `1px solid ${BRAND.border}` }}>
                 {[
                   ['ดอกเบี้ยตามสัญญา/เดือน', `฿${fmtFull(Math.round(g.monthly))}`],
@@ -717,10 +670,10 @@ export default function DashboardPage({ customers = [], paymentRecords = {}, pay
           </div>
           {expandedSections.overdue && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-            {overduePayments.slice(0, 10).map(({ c, p, originalDueStr, originalDiff }, i) => (
+            {overduePayments.slice(0, 10).map(({ c, p, topup, amount, originalDueStr, originalDiff }, i) => (
               <div key={i} style={{ display: 'grid', gridTemplateColumns: '1fr auto auto', gap: 12, alignItems: 'center', padding: '8px 12px', borderRadius: 8, background: BRAND.bg }}>
                 <div>
-                  <div style={{ fontSize: 12, fontWeight: 600, color: BRAND.textPri }}>{c.name}</div>
+                  <div style={{ fontSize: 12, fontWeight: 600, color: BRAND.textPri }}>{c.name}{topup ? ` · วงเงินเพิ่ม +${fmtFull(topup.topupAmount)} ฿` : ''}</div>
                   <div style={{ fontSize: 11, color: BRAND.textSec }}>
                     งวดที่ {p.installment} · ครบกำหนดเดิม {new Date(originalDueStr).toLocaleDateString('th-TH', { day: 'numeric', month: 'short' })}
                     {p.postponedFrom && ` · เลื่อนเป็น ${new Date(p.dateStr).toLocaleDateString('th-TH', { day: 'numeric', month: 'short' })}`}
@@ -729,7 +682,7 @@ export default function DashboardPage({ customers = [], paymentRecords = {}, pay
                     <div style={{ fontSize: 11, color: BRAND.gold, marginTop: 3 }}>💬 {p.postponeNote}</div>
                   )}
                 </div>
-                <div style={{ fontSize: 13, fontWeight: 700, color: BRAND.danger }}>฿{fmtFull(amountDue(c.amount, p.balance))}{p.balance?.state === 'partial' ? ' (ส่วนที่ขาด)' : ''}</div>
+                <div style={{ fontSize: 13, fontWeight: 700, color: BRAND.danger }}>฿{fmtFull(amount)}{p.balance?.state === 'partial' ? ' (ส่วนที่ขาด)' : ''}</div>
                 <div style={{ fontSize: 11, color: BRAND.danger }}>{originalDiff === 0 ? 'ครบกำหนดวันนี้' : `เกิน ${Math.abs(originalDiff)} วัน`}</div>
               </div>
             ))}

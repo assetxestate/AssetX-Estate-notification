@@ -29,7 +29,11 @@ test('ยอดต่อเดือนและวงเงินนับเ�
   assert.equal(g.investor.monthly, 30000)
 })
 
-test('เงินที่รับแล้วนับสลิปและชำระเพิ่ม ไม่นับหักล่วงหน้า วงเงินเพิ่ม การยกเว้น และรายการที่ยกเลิก', () => {
+test('เงินที่รับแล้วนับสลิป งวดวงเงินเพิ่ม และชำระเพิ่มทั้งสองแบบ ไม่นับหักล่วงหน้า การยกเว้น และรายการที่ยกเลิก', () => {
+  // ลูกค้า 1 (บริษัท) มีวงเงินเพิ่ม: งวด 1 จ่าย 5,000 · งวด 2 ยอดศูนย์ไม่นับ · ชำระเพิ่ม 700 ของงวด 1 อยู่ใน paymentAdditions
+  const withTopup = customers.map((c) => c.id === 1
+    ? { ...c, topups: [{ id: 'T1', interestAmount: 5000, records: { 1: { amountPaid: 5000 }, 2: { amountPaid: 0 } } }] }
+    : c)
   const paymentRecords = {
     2: { 1: { amountPaid: 120000 } },
     3: { 1: { amountPaid: 20000 }, 2: { amountPaid: 15000 }, 3: { amountPaid: 0 }, 4: { amountPaid: 20000, slipId: ADVANCE_DEDUCTION_SLIP_ID } },
@@ -42,11 +46,15 @@ test('เงินที่รับแล้วนับสลิปและ�
     { customerId: 3, installment: 2, amount: 800, kind: 'waiver' },
     { customerId: 1, installment: 1, amount: 700, topupId: 'T1' },
   ]
-  const g = splitInterestByFunding({ customers, paymentRecords, paymentAdditions })
-  assert.equal(g.company.collected, 120000)
-  assert.equal(g.company.collectedCount, 1)
+  const g = splitInterestByFunding({ customers: withTopup, paymentRecords, paymentAdditions })
+  assert.equal(g.company.collected, 120000 + 5000 + 700)
+  assert.equal(g.company.collectedCount, 2) // สลิปสัญญาหลัก 1 + สลิปวงเงินเพิ่ม 1 (ชำระเพิ่มไม่นับเป็นงวด)
   assert.equal(g.investor.collected, 20000 + 15000 + 18000 + 7000 + 5000)
   assert.equal(g.investor.collectedCount, 4)
+  // ไม่มีวงเงินเพิ่ม = ผลเท่าเดิม
+  const g0 = splitInterestByFunding({ customers, paymentRecords, paymentAdditions })
+  assert.equal(g0.company.collected, 120000 + 700) // ชำระเพิ่มของวงเงินเพิ่มยังนับ แม้รายการวงเงินเพิ่มยังโหลดไม่มา
+  assert.equal(g0.company.collectedCount, 1)
 })
 
 test('ยอดหักล่วงหน้าแยกตามสัญญา และผลรวมสองฝั่งเท่ากับยอดรวมทั้งหมด', () => {
