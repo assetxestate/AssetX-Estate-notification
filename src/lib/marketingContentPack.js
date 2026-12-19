@@ -92,7 +92,8 @@ function shotFor(beat) {
   if (PRICE_CUE.test(beat.text)) return { shot: 'ตัวหนังสือบนจอ ระบุชนิดของราคาและที่มาให้ชัด (ไม่ใช้ภาพป้ายราคาหรือเอกสารจริงของลูกค้า)', need: 'graphic' }
   if (LEGAL_CUE.test(beat.text)) return { shot: 'แผนภาพอธิบายขั้นตอนหรือความต่าง (ไม่ใช้ภาพเอกสารสิทธิ์จริงของลูกค้า)', need: 'graphic' }
   if (beat.kind === 'point') return { shot: `ข้อความขึ้นทีละข้อ พร้อมภาพประกอบของข้อนี้: ${firstClause(beat.text, 60)}`, need: 'graphic' }
-  return { shot: 'ผู้พูดหน้ากล้อง หรือภาพประกอบเชิงแนวคิด (ถ้าเป็นภาพ AI ต้องติดป้ายว่าเป็นภาพประกอบ)', need: 'presenter' }
+  // เจ้าของสั่ง 19 ธ.ค. 2569: ไม่ใส่ข้อความว่าเป็นภาพ AI ลงในภาพหรือวิดีโอ (ป้าย AI ของ Facebook ตอนโพสต์เป็นคนละเรื่อง)
+  return { shot: 'ผู้พูดหน้ากล้อง หรือภาพประกอบเชิงแนวคิด (ไม่ใส่ข้อความว่าเป็นภาพ AI ลงในภาพ)', need: 'presenter' }
 }
 
 const claimsIn = (text, claims) => (claims || []).filter((claim) => claim?.status === 'verified'
