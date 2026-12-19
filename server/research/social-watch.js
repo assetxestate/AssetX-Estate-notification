@@ -250,18 +250,23 @@ export function targetId(target) {
 }
 
 // ลิงก์โพสต์ที่คงที่: คลิป → /watch/?v= · รูป → /photo/?fbid= · permalink เก็บเฉพาะ story_fbid / id / v (ตัด tracking ทิ้ง)
+export function cleanPostLink(href) {
+  try {
+    const u = new URL(href)
+    const keep = new URLSearchParams()
+    for (const k of ['story_fbid', 'id', 'v']) if (u.searchParams.has(k)) keep.set(k, u.searchParams.get(k))
+    const q = keep.toString()
+    return `${u.origin}${u.pathname}${q ? `?${q}` : ''}`
+  } catch { return href }
+}
+
+// post_url (19 ธ.ค. 2569): เพจที่มีเครื่องหมายยืนยัน ลิงก์เวลาโพสต์เป็น "#" จนกว่าจะชี้ เหลือแค่ลิงก์ของคอมเมนต์ตัวอย่าง (…/posts/pfbid…?comment_id=…)
+// → ตัด query (comment_id/tracking) ทิ้ง ได้ลิงก์โพสต์ · ใช้เมื่อไม่มีคลิป/รูป/permalink เท่านั้น
 export function fbLink(p, pageUrl) {
   if (p.vid) return `https://www.facebook.com/watch/?v=${p.vid}`
   if (Array.isArray(p.fbids) && p.fbids.length) return `https://www.facebook.com/photo/?fbid=${p.fbids[0]}`
-  if (p.perma) {
-    try {
-      const u = new URL(p.perma)
-      const keep = new URLSearchParams()
-      for (const k of ['story_fbid', 'id', 'v']) if (u.searchParams.has(k)) keep.set(k, u.searchParams.get(k))
-      const q = keep.toString()
-      return `${u.origin}${u.pathname}${q ? `?${q}` : ''}`
-    } catch { return p.perma }
-  }
+  if (p.perma) return cleanPostLink(p.perma)
+  if (p.post_url) return cleanPostLink(p.post_url)
   return pageUrl || null
 }
 
@@ -270,9 +275,18 @@ export function fbLink(p, pageUrl) {
 export function fbKey(p) {
   if (p.vid) return `v${p.vid}`
   if (Array.isArray(p.fbids) && p.fbids.length) return `p${p.fbids[0]}`
-  if (p.perma) return `u${sha14(fbLink(p, ''))}`
+  if (p.perma || p.post_url) return `u${sha14(fbLink(p, ''))}`
   if (p.caption) return `h${sha14(String(p.caption).slice(0, 160))}`
   return null
+}
+
+// กุญแจเดิมของโพสต์เดียวกัน (ก่อน 19 ธ.ค. 2569 โพสต์ที่ไม่มีคลิป/รูป/permalink ได้ h<แคปชั่น> และแคปชั่นของเพจที่มีเครื่องหมายยืนยันเป็นส่วนหัว)
+// → mergePosts ย้ายแถวเดิมมาใต้กุญแจใหม่ (คง first_seen/ประวัติ/ธง idea ไว้ ไม่เสนอไอเดียซ้ำ) · ลองทั้งแคปชั่นแบบเก่าและแบบใหม่
+export function legacyKeys(p) {
+  if (p.vid || (Array.isArray(p.fbids) && p.fbids.length) || p.perma) return []
+  const key = fbKey(p)
+  const caps = [p.caption_old, p.caption].filter((c) => typeof c === 'string' && c)
+  return [...new Set(caps.map((c) => `h${sha14(c.slice(0, 160))}`))].filter((k) => k !== key)
 }
 
 // โพสต์เดียวกันอ่านได้หลายจอ — เก็บชุดที่ "รวยกว่า" (มีตัวเลขครบกว่า · แคปชั่นยาวกว่า)
@@ -304,6 +318,15 @@ export function mergePosts(store, posts, today) {
     if (!p?.key) continue
     const cap = scrub(cleanCaption(p.caption))
     let rec = store.posts[p.key]
+    // ย้ายแถวที่เก็บไว้ใต้กุญแจเดิม (legacyKeys) · แคปชั่นเดิมอาจเป็นส่วนหัวของเพจ จึงแทนด้วยของใหม่ ไม่ใช้กติกา "ยาวกว่าชนะ"
+    const moveFrom = !rec && (p.legacy || []).find((k) => store.posts[k])
+    if (moveFrom) {
+      rec = store.posts[p.key] = store.posts[moveFrom]
+      delete store.posts[moveFrom]
+      rec.caption = cap
+      rec.tags = tagsOf(cap)
+      rec.link = p.link || rec.link
+    }
     if (!rec) {
       rec = store.posts[p.key] = { first_seen: today, posted: p.posted || null, format: p.format || 'text', link: p.link || null, caption: cap, tags: tagsOf(cap), m0: p.m || {}, hist: [] }
     }
@@ -558,7 +581,7 @@ export async function readFacebookPage({ target, cfg = {}, oc, sleep, random = M
   return [...got.entries()]
     .sort((a, b) => (a[1].pos || 999) - (b[1].pos || 999))
     .slice(0, maxPosts)
-    .map(([key, p]) => ({ key, format: p.format || 'text', link: fbLink(p, target.url), caption: String(p.caption || ''), m: p.m || {}, posted: null }))
+    .map(([key, p]) => ({ key, format: p.format || 'text', link: fbLink(p, target.url), caption: String(p.caption || ''), m: p.m || {}, posted: null, legacy: legacyKeys(p) }))
 }
 
 export const pageStorePath = (storeDir, tid) => path.join(storeDir, 'facebook', `${tid}.json`)
@@ -695,11 +718,109 @@ export function hotReels(store, ids = [], cfg = {}) {
     .slice(0, Number(cfg.reels_max_hot ?? 3))
 }
 
+// ── คอมเมนต์ของเจ้าของเพจใต้โพสต์ตัวเอง (19 ธ.ค. 2569 · เพจที่ตั้ง owner_comments เท่านั้น · บัญชี AssetX เอง) ─────────
+// สำรวจจริง 19 ธ.ค. (My Property Pro): โพสต์มีแค่ประโยคเปิดสั้น ๆ ส่วนเนื้อหาเต็มเจ้าของเพจเขียนต่อเป็นคอมเมนต์ 2–3 ข้อความแรกใต้โพสต์ ·
+// คอมเมนต์ของเจ้าของเพจมีบรรทัดป้าย "Author" อยู่ในส่วนหัว (ชื่อเพจ · วันเวลา · Author) · หน้าโพสต์เปิดเป็นกล่อง dialog ซ้อนบนหน้าเพจ
+// เก็บข้อความเฉพาะคอมเมนต์ที่มีป้าย Author (ข้อความของเพจธุรกิจเอง) · คอมเมนต์ของคนอื่น (รวมที่ถูกปักหมุด) นับจำนวนอย่างเดียว ไม่เก็บชื่อ/ข้อความ
+// ชื่อที่ถูกแท็กในข้อความของเจ้าของเพจ (ลิงก์โปรไฟล์) แทนด้วย "@…" · ผ่านตัวลบข้อมูลบุคคลอีกชั้นฝั่ง Node
+// กดได้แค่ "See more" (โพสต์ + คอมเมนต์ของเจ้าของเพจ) และ "View N replies" ≤ 6 ครั้งต่อรอบ = ขยายข้อความ ไม่ใช่คำสั่งเขียน (ไม่ไลก์/ตอบ/ติดตาม)
+export const OWNER_EXPAND_JS = `(() => {
+  const arts = (r) => r.querySelectorAll('[role=article]')
+  const root = [...document.querySelectorAll('[role=dialog]')].sort((a, b) => arts(b).length - arts(a).length).find((d) => arts(d).length) || document
+  const isAuthor = (a) => (a.innerText || '').split('\\n').slice(0, 10).some((l) => /^(Author|ผู้เขียน)$/.test(l.trim()))
+  let clicked = 0
+  for (const b of root.querySelectorAll('[role=button]')) {
+    if (clicked >= 6) break
+    const t = (b.innerText || '').trim()
+    const art = b.closest('[role=article]')
+    const more = /^(See more|ดูเพิ่มเติม)$/i.test(t) && (!art || isAuthor(art))
+    const replies = /^(View (all )?\\d+ (more )?repl(y|ies)|ดูการตอบกลับ.{0,20})$/i.test(t)
+    if (more || replies) { b.click(); clicked++ }
+  }
+  return { clicked }
+})()`
+export const OWNER_JS = `(() => {
+  const clean = (s) => (s || '').replace(/[\\u200b-\\u200f\\u034f\\u2060\\ufeff]/g, '')
+  const split = (s) => clean(s).split('\\n').map((x) => x.trim()).filter(Boolean)
+  const arts = (r) => r.querySelectorAll('[role=article]')
+  const root = [...document.querySelectorAll('[role=dialog]')].sort((a, b) => arts(b).length - arts(a).length).find((d) => arts(d).length) || document
+  const BADGE = /^(Author|ผู้เขียน)$/
+  const PIN = /^(Pinned|Pinned by .+|ปักหมุด.*)$/i
+  const TAIL = /^(Reply|ตอบกลับ|Like|ถูกใจ|Edited|แก้ไขแล้ว|·|\\d+|\\d+[smhdwy]|Just now|See translation|ดูคำแปล|See original|ดูต้นฉบับ|Rate this translation|ให้คะแนนคำแปลนี้|Hide|Top fan|แฟนตัวยง|Follow|ติดตาม)$/i
+  const items = []
+  let others = 0, pinnedOthers = 0, total = 0
+  for (const a of arts(root)) {
+    const lines = split(a.innerText)
+    if (!lines.length) continue
+    let depth = 0
+    for (let p = a.parentElement; p && p !== root; p = p.parentElement) if (p.getAttribute && p.getAttribute('role') === 'article') depth++
+    const nested = a.querySelector('[role=article]')
+    let own = lines
+    if (nested) { const first = split(nested.innerText)[0]; const cut = first ? lines.indexOf(first, 1) : -1; if (cut > 0) own = lines.slice(0, cut) }
+    const bi = own.findIndex((l) => BADGE.test(l))
+    const pinned = own.slice(0, 10).some((l) => PIN.test(l))
+    total++
+    if (bi < 0 || bi > 8) { others++; if (pinned) pinnedOthers++; continue }
+    const body = own.slice(bi + 1)
+    let reactions = null
+    while (body.length && TAIL.test(body[body.length - 1])) { const t = body.pop(); if (reactions === null && /^\\d+$/.test(t)) reactions = Number(t) }
+    const at = own.slice(0, bi).find((l) => /\\d{4}/.test(l) && l.length <= 60) || null
+    const names = [...a.querySelectorAll('a[href]')].filter((x) => !nested || !nested.contains(x))
+      .map((x) => ({ t: clean(x.innerText).trim(), h: x.getAttribute('href') || '' }))
+      .filter((x) => x.t.length >= 3 && !/^[#\\d]/.test(x.t) && !/hashtag|comment_id=|l\\.facebook\\.com/.test(x.h))
+    let text = body.join('\\n')
+    for (const x of names) text = text.split(x.t).join('@…')
+    if (text) items.push({ reply: depth > 0, pinned, at, reactions, text: text.slice(0, 4000) })
+  }
+  const msg = root === document ? null : root.querySelector('[data-ad-comet-preview="message"], [data-ad-preview="message"], [data-ad-rendering-role="story_message"]')
+  const pass = document.querySelector('input[name=pass]')
+  const blocked = /\\/(login|checkpoint)\\b/.test(location.pathname) || (pass && !total) ? (location.pathname.includes('checkpoint') ? 'checkpoint' : 'login') : null
+  return { vis: document.visibilityState, blocked, scoped: root !== document, caption: msg ? clean(msg.innerText).slice(0, 4000) : '', items, others, pinned_others: pinnedOthers, total }
+})()`
+
+export async function readOwnerComments({ url, cfg = {}, oc, sleep, random = Math.random }) {
+  const W = ['--session', cfg.session || SESSION, '--window', 'background', '--profile', cfg.bridge_profile || DEFAULTS.bridge_profile]
+  await oc(['browser', 'open', url, ...W])
+  await sleep(6000 + random() * 2000)
+  for (let i = 0; i < 2; i++) {
+    const ex = unwrap(await oc(['browser', 'eval', OWNER_EXPAND_JS, ...W])) || {}
+    if (!ex.clicked) break
+    await sleep(1500 + random() * 1000)
+  }
+  const res = unwrap(await oc(['browser', 'eval', OWNER_JS, ...W])) || {}
+  if (res.blocked) throw new Blocked(`Facebook ขอ ${res.blocked} (บัญชีอาจหลุดล็อกอิน/ถูกขอยืนยันตัวตน)`)
+  const items = (Array.isArray(res.items) ? res.items : []).slice(0, Number(cfg.owner_comments_max_items ?? 12))
+    .map((c, i) => ({ order: i + 1, reply: Boolean(c?.reply), pinned: Boolean(c?.pinned), at: c?.at ? String(c.at).slice(0, 60) : null, reactions: Number.isFinite(c?.reactions) ? c.reactions : null, text: scrub(cleanCaption(c?.text)).slice(0, 4000) }))
+    .filter((c) => c.text)
+  return {
+    hidden: res.vis === 'hidden' && !items.length,
+    scoped: Boolean(res.scoped),
+    caption: scrub(cleanCaption(res.caption || '')),
+    items,
+    others: Number(res.others) || 0,
+    pinned_others: Number(res.pinned_others) || 0,
+  }
+}
+
+// โพสต์ที่จะเปิดอ่านคอมเมนต์: เห็นรอบนี้ · มีลิงก์โพสต์จริง (ไม่ใช่ลิงก์หน้าเพจ) · ยังไม่เคยอ่าน · ไม่ใช่โพสต์ที่รู้แน่ว่าไม่มีคอมเมนต์ · เอ็นเกจสูงก่อน
+const VIDEO_LINK = /facebook\.com\/(?:watch\/?\?|reel\/|[^/?#]+\/videos\/)/
+export function pickCommentPosts(store, seen = [], pageUrl = '', n = 2) {
+  const page = String(pageUrl || '').replace(/\/+$/, '')
+  return seen
+    .map((k) => [k, store.posts?.[k]])
+    // หน้าวิดีโอ (watch/reel/videos) วางคอมเมนต์คนละแบบ ตัวอ่านหาไม่เจอ (ลองจริง 19 ธ.ค. 2569 ได้ 0 ทั้ง 2 คลิป) — ไม่เปลืองโควตาเปิด
+    .filter(([, r]) => r && r.link && String(r.link).replace(/\/+$/, '') !== page && !VIDEO_LINK.test(r.link) && !r.owner_comments?.read && r.m?.comments !== 0)
+    .sort((a, b) => eng(b[1].m) - eng(a[1].m))
+    .slice(0, Math.max(0, n))
+    .map(([k]) => k)
+}
+
 // ── รอบของ AssetX (ลำดับตามข้อตกลงข้อ 4.6 ทุกบรรทัด) ─────────────────────────
 // คืน { status, result[], opened, pages[], rows[], visited[], warnings[], lines[] } · ไม่เขียนฐานข้อมูล (ตัวรันเอา rows ไปใส่คิวหลังปล่อยกุญแจ)
 // status: ok · blocked_shared (แถวพักบัญชีร่วม) · blocked_account (แถวพักบัญชี AssetX เอง — โหมด own) · already_today · no_due · quota_full · browser_busy · bridge_down · blocked · hidden · lost_lock
 // โหมด own (บัญชี AssetX เอง ข้อตกลงข้อ 9): อ่านเป็นชุด batch_pages เพจ ถือ/ปล่อยกุญแจร่วมต่อชุด · บันทึกการใช้/แถวพักลงสมุดของเรา (accountDir) ไม่แตะของร่วม
-export async function runFacebookWatch({ cfg = {}, targets = [], scoring = DEFAULT_SCORING, storeDir, base = defaultDir(), dryRun = false, limit = null, targetFilter = null, audience = null, deps = {} }) {
+// commentsMax: เจ้าของสั่งอ่านคอมเมนต์ของเจ้าของเพจมากกว่าค่าในคอนฟิกรอบเดียว (--comments N คู่กับ --target · สูงสุด 6 โพสต์ · ยังนับเพดาน)
+export async function runFacebookWatch({ cfg = {}, targets = [], scoring = DEFAULT_SCORING, storeDir, base = defaultDir(), dryRun = false, limit = null, targetFilter = null, audience = null, commentsMax = null, deps = {} }) {
   const {
     oc: ocImpl = null,
     sleep = (ms) => new Promise((r) => setTimeout(r, ms)),
@@ -740,7 +861,7 @@ export async function runFacebookWatch({ cfg = {}, targets = [], scoring = DEFAU
 
   const state = loadJson(path.join(storeDir, 'state.json'), { visits: {} })
   if (!state.visits || typeof state.visits !== 'object') state.visits = {}
-  const out = { day: today, dry_run: dryRun, status: 'ok', account: acct.mode, result: [], opened: { facebook: 0 }, pages: [], rows: [], reels: [], visited: [], warnings: [], lines: [], holder: null, stolen_from: null, waited_ms: 0, touched: false, picked: 0, batches: 0, chrome_flags_active: null }
+  const out = { day: today, dry_run: dryRun, status: 'ok', account: acct.mode, result: [], opened: { facebook: 0 }, pages: [], rows: [], reels: [], comments: [], visited: [], warnings: [], lines: [], holder: null, stolen_from: null, waited_ms: 0, touched: false, picked: 0, batches: 0, chrome_flags_active: null }
   const say = (s) => { out.lines.push(s); log(s) }
   const quota = () => quotaLeft({ rows: usageRows(acctBase), today, capDay: CAP_DAY, capOwn: CAP_OWN })
   const quotaText = (q) => (own ? `บัญชี AssetX เปิด ${q.own}/${CAP_OWN}` : `บัญชีร่วมเปิด ${q.total}/${CAP_DAY} · AssetX ${q.own}/${CAP_OWN}`)
@@ -928,7 +1049,10 @@ export async function runFacebookWatch({ cfg = {}, targets = [], scoring = DEFAU
           prunePosts(store, today, Number(cfg.keep_days ?? DEFAULTS.keep_days))
           const hits = outliers(store, seen, today, cfg, scoring)
           page.hits = hits.length
-          for (const h of hits) out.rows.push({ name: t.name, tid, file, key: h.key, ratio: h.ratio, row: ideaRow(t, store.posts[h.key], h, today, { audience }) })
+          // ideas: false = เพจศึกษา (19 ธ.ค. 2569 · เช่น เพจสอนนายหน้า คนอ่านไม่ใช่กลุ่มของเรา) — ยังเก็บคลัง/บทเรียน hook แต่ไม่ส่งเข้าคิวไอเดีย
+          const study = t.ideas === false
+          page.study = study
+          if (!study) for (const h of hits) out.rows.push({ name: t.name, tid, file, key: h.key, ratio: h.ratio, row: ideaRow(t, store.posts[h.key], h, today, { audience }) })
           // แท็บ Reels (เฉพาะเพจ reels: true · บัญชี AssetX เอง · ยังมีโควตาและงบเวลา) — เปิดเพิ่ม 1 เพจ
           if (own && t.reels && posts.length && quota().left > 0 && now() - t0 < NO_NEW_PAGE_MS) {
             lock.require()
@@ -958,7 +1082,7 @@ export async function runFacebookWatch({ cfg = {}, targets = [], scoring = DEFAU
                 // ไอเดียใช้แค่ยอดวิวจากไทล์บนแท็บ Reels (เชื่อได้) · ยอดหน้าคลิปเก็บแยกไว้ดูเท่านั้น
                 r.m = { views: h.views }
                 r.page_m = one.m
-                const passes = caption.length >= 20 && scoreText(caption, scoring).gated
+                const passes = !study && caption.length >= 20 && scoreText(caption, scoring).gated
                 h.caption = caption.split('\n').map((s) => s.trim()).find(Boolean)?.slice(0, 90) || ''
                 const entry = out.reels.find((x) => x.tid === tid && x.id === h.id)
                 if (entry) { entry.caption = h.caption; entry.queued = passes }
@@ -966,7 +1090,7 @@ export async function runFacebookWatch({ cfg = {}, targets = [], scoring = DEFAU
                   const key = `reel_${h.id}`
                   out.rows.push({ name: t.name, tid, file, key, ratio: h.ratio, row: ideaRow(t, { caption, m: r.m, format: 'video', link: h.link, first_seen: r.first_seen }, { key, ratio: h.ratio, by: 'views', base_v: h.median }, today, { audience }) })
                 }
-                say(`[social] ${t.name} · คลิปแรง ${h.views} วิว (${h.ratio} เท่า): ${h.caption || '(ไม่มีคำบรรยาย)'}${passes ? ' → เข้าคิวไอเดีย' : ' · ไม่เข้าคิว (คำบรรยายสั้น/ไม่ใช่เรื่องอสังหาฯ)'}`)
+                say(`[social] ${t.name} · คลิปแรง ${h.views} วิว (${h.ratio} เท่า): ${h.caption || '(ไม่มีคำบรรยาย)'}${passes ? ' → เข้าคิวไอเดีย' : study ? ' · เพจศึกษา ไม่เข้าคิว' : ' · ไม่เข้าคิว (คำบรรยายสั้น/ไม่ใช่เรื่องอสังหาฯ)'}`)
               }
             } catch (e) {
               if (e.name === 'LostLock') throw e
@@ -981,13 +1105,49 @@ export async function runFacebookWatch({ cfg = {}, targets = [], scoring = DEFAU
               say(out.warnings.at(-1))
             }
           }
+          // คอมเมนต์ของเจ้าของเพจ (เพจที่ตั้ง owner_comments · บัญชี AssetX เอง) — เปิดโพสต์ละ 1 เพจ นับเพดาน · โพสต์เอ็นเกจสูงที่ยังไม่เคยอ่านก่อน
+          const ocfg = t.owner_comments
+          if (own && ocfg && posts.length) {
+            const maxN = Math.min(Math.max(Number(commentsMax ?? ocfg.max_posts ?? 2) || 0, 0), 6)
+            for (const k of pickCommentPosts(store, seen, t.url, maxN)) {
+              if (quota().left <= 0 || now() - t0 > NO_NEW_PAGE_MS) { say(`[social] ${t.name} · คอมเมนต์: หมดโควตา/งบเวลา — โพสต์ที่เหลืออ่านรอบหน้า`); break }
+              lock.require()
+              await sleep(4000 + random() * 4000)
+              rec.usage({ facebook: 1 }, 'open', usageDay)
+              out.opened.facebook += 1
+              const r = store.posts[k]
+              try {
+                const got = await readOwnerComments({ url: r.link, cfg: rcfg, oc, sleep, random })
+                if (got.hidden) { out.warnings.push(`⚠️ [social] ${t.name}: หน้าโพสต์ถูกซ่อน อ่านคอมเมนต์ไม่ได้ — รอบหน้าอ่านใหม่`); say(out.warnings.at(-1)); break }
+                r.owner_comments = { read: today, items: got.items, others: got.others, pinned_others: got.pinned_others }
+                if (got.caption.length > String(r.caption || '').length) r.full_caption = got.caption
+                page.comments = (page.comments || 0) + got.items.length
+                out.comments.push({ name: t.name, tid, key: k, link: r.link, n: got.items.length, others: got.others })
+                say(`[social] ${t.name} · คอมเมนต์ใต้โพสต์ ${r.link}: ของเจ้าของเพจ ${got.items.length} ข้อความ · ของคนอื่น ${got.others} (นับอย่างเดียว ไม่เก็บชื่อ/ข้อความ)`)
+              } catch (e) {
+                if (e.name === 'LostLock') throw e
+                if (e.name === 'Blocked') {
+                  rec.block(e.message)
+                  out.result.push('blocked:facebook'); out.status = 'blocked'; page.fail = 'blocked'; stop = true
+                  say(`⚠️ [social] ${e.message} (ตอนเปิดหน้าโพสต์อ่านคอมเมนต์) — หยุดเลน Facebook ทันที · พักบัญชี AssetX 3 วัน`)
+                  break
+                }
+                out.warnings.push(`⚠️ [social] อ่านคอมเมนต์ใต้โพสต์ของ ${t.name} ไม่สำเร็จ: ${String(e.message || e).slice(0, 160)}`)
+                say(out.warnings.at(-1))
+              }
+            }
+            if (page.fail === 'blocked') { if (!dryRun) saveJson(file, store); break }
+          }
           if (!posts.length) say(`⚠️ [social] ${t.name}: ไม่เจอโพสต์เลย (เพจย้าย/ปิด/โหลดไม่ขึ้น?)`)
           else if (page.low) say(`⚠️ [social] ${t.name}: อ่านได้แค่ ${posts.length} โพสต์ — ยังไม่นับว่าเยี่ยมเพจนี้ รอบหน้าอ่านก่อน`)
-          else say(`[social] ${t.name}: ${seen.length} โพสต์ (ใหม่ ${page.new}) · แรงกว่าปกติ ${hits.length}`)
+          else say(`[social] ${t.name}: ${seen.length} โพสต์ (ใหม่ ${page.new}) · แรงกว่าปกติ ${hits.length}${study ? ' (เพจศึกษา ไม่เข้าคิวไอเดีย)' : ''}`)
           if (!dryRun) {
             if (!page.low) { state.visits[tid] = today; out.visited.push(tid) }
             store.target = t.name
             saveJson(file, store)
+          } else {
+            // dry-run: คลังจริง/สถานะไม่ถูกแตะ — เก็บภาพของคลังหลังรอบนี้ไว้ดูแยก (.local/research/social/dry-run/<tid>.json · ใช้ตรวจเพจใหม่และขั้นศึกษาเพจ)
+            saveJson(path.join(storeDir, 'dry-run', `${tid}.json`), { ...store, target: t.name, dry_run: today })
           }
         }
       } finally {
@@ -1018,6 +1178,7 @@ export async function runFacebookWatch({ cfg = {}, targets = [], scoring = DEFAU
   if (!dryRun && out.touched) saveJson(path.join(storeDir, 'state.json'), { ...state, last_round: { day: today, status: out.status, opened: out.opened.facebook, account: acct.mode } })
   const fails = out.pages.filter((p) => p.fail).length
   const low = out.pages.filter((p) => p.low).length
-  say(`[social] Facebook${own ? ' (บัญชี AssetX)' : ''}: เปิด ${out.opened.facebook} เพจ · โพสต์ ${out.pages.reduce((n, p) => n + p.posts, 0)} (ใหม่ ${out.pages.reduce((n, p) => n + p.new, 0)}) · แรงกว่าปกติ ${out.rows.length}${fails ? ` · ล้ม ${fails}` : ''}${low ? ` · ได้น้อยผิดปกติ ${low}` : ''}${dryRun ? ' · DRY RUN (ไม่เขียนคลัง/สถานะของเรา)' : ''}`)
+  const ownerN = out.comments.reduce((n, c) => n + c.n, 0)
+  say(`[social] Facebook${own ? ' (บัญชี AssetX)' : ''}: เปิด ${out.opened.facebook} เพจ · โพสต์ ${out.pages.reduce((n, p) => n + p.posts, 0)} (ใหม่ ${out.pages.reduce((n, p) => n + p.new, 0)}) · แรงกว่าปกติ ${out.rows.length}${out.comments.length ? ` · คอมเมนต์เจ้าของเพจ ${ownerN} ข้อความจาก ${out.comments.length} โพสต์` : ''}${fails ? ` · ล้ม ${fails}` : ''}${low ? ` · ได้น้อยผิดปกติ ${low}` : ''}${dryRun ? ' · DRY RUN (ไม่เขียนคลัง/สถานะของเรา · ภาพคลังอยู่ที่ dry-run/)' : ''}`)
   return out
 }

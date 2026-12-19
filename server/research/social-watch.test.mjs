@@ -30,7 +30,7 @@ function domPost(i, reactions, caption = `โพสต์ ${i} เรื่อ�
 const fixturePosts = () => [domPost(1, 12), domPost(2, 9), domPost(3, 11), domPost(4, 60, 'ขายฝากที่ดินโทร 081-234-5678 ไลน์ @landdeal')]
 
 // OpenCLI ปลอม: เรียก lock.require() ก่อนทุกคำสั่งเหมือนตัวจริง (ยกเว้น beat:false) · บันทึกทุกคำสั่งไว้ตรวจ
-function fakeOc({ lockRef, connected = true, daemonRunning = true, blocked = null, posts = fixturePosts, onOpen = null, vis = null, aliases = ['research'], reelTiles = null, reelCaption = null } = {}) {
+function fakeOc({ lockRef, connected = true, daemonRunning = true, blocked = null, posts = fixturePosts, onOpen = null, vis = null, aliases = ['research'], reelTiles = null, reelCaption = null, owner = null } = {}) {
   const calls = []
   const oc = async (args, opts = {}) => {
     if (opts.beat !== false && lockRef.lock) lockRef.lock.require()
@@ -48,6 +48,10 @@ function fakeOc({ lockRef, connected = true, daemonRunning = true, blocked = nul
         : { ok: true, data: { result: { vis: 'visible', page: 'เพจคลิป', caption: reelCaption, m: { reactions: '498', comments: '9', shares: '1.2K' }, blocked: null } } }
     }
     if (a === 'browser' && b === 'eval' && reelTiles && oc.lastUrl.endsWith('/reels/')) return { ok: true, data: { result: { vis: 'visible', blocked: null, tiles: reelTiles } } }
+    // หน้าโพสต์เดี่ยว (อ่านคอมเมนต์ของเจ้าของเพจ): ตัวกดขยาย = ไม่มีอะไรให้กด · ตัวอ่าน = ผลที่เทสต์กำหนด
+    if (a === 'browser' && b === 'eval' && owner && /\/photo\/\?fbid=|\/posts\//.test(oc.lastUrl)) {
+      return args[2].includes('let clicked') ? { ok: true, data: { result: { clicked: 0 } } } : { ok: true, data: { result: typeof owner === 'function' ? owner(oc.lastUrl) : owner } }
+    }
     if (a === 'browser' && b === 'eval') {
       const v = typeof vis === 'function' ? vis(calls) : vis
       return { ok: true, data: { result: blocked ? { blocked, posts: [] } : { blocked: null, posts: posts(oc.lastUrl), ...(v ? { vis: v } : {}) } } }
@@ -650,7 +654,12 @@ test('DEFAULTS ตรงกับข้อตกลง: เพดานรวม
     assert.ok(!acct.ramp || (acct.ramp.max <= 24 && acct.ramp.every_days >= 7 && acct.ramp.step <= 4), 'ขั้นบันได: เพิ่มไม่เกิน 4 ทุก ≥ 7 วัน เพดานสุด 24')
   }
   assert.ok(pages.length >= 15 && pages.length <= 40, `คัดเพจหลัก 15–40 (มี ${pages.length})`)
-  const perDay = pages.reduce((n, t) => n + (t.reels ? 2 : 1) / Number(t.every_days), 0) // เพจที่อ่านแท็บ Reels ด้วย = เปิด 2 เพจต่อครั้ง
+  // เพจที่อ่านแท็บ Reels ด้วย = เปิดเพิ่ม 1 เพจต่อครั้ง · อ่านคอมเมนต์ของเจ้าของเพจ = เปิดเพิ่มโพสต์ละ 1 เพจ (19 ธ.ค. 2569)
+  const perDay = pages.reduce((n, t) => n + (1 + (t.reels ? 1 : 0) + Number(t.owner_comments?.max_posts || 0)) / Number(t.every_days), 0)
+  for (const t of pages.filter((p) => p.owner_comments)) {
+    assert.ok(Number(t.owner_comments.max_posts) >= 1 && Number(t.owner_comments.max_posts) <= 3, `${t.name}: owner_comments.max_posts 1–3`)
+  }
+  for (const t of pages.filter((p) => 'ideas' in p)) assert.equal(typeof t.ideas, 'boolean', `${t.name}: ideas ต้องเป็น true/false`)
   assert.ok(perDay <= cap, `ภาระต่อวัน ${perDay.toFixed(2)} ต้องไม่เกินโควตา ${cap}`)
   const perDayAll = cfg.facebook.reduce((n, t) => n + 1 / Number(t.every_days), 0)
   assert.ok(perDayAll <= cap, `ภาระต่อวันเมื่อเปิดครบทุกเพจ ${perDayAll.toFixed(2)} ต้องไม่เกินโควตา ${cap}`)
@@ -884,3 +893,140 @@ test('คลิปแรง: เปิดหน้าคลิป (กด See mo
   assert.ok(samples.some((s) => s.source === 'reels' && /มีโฉนดอยู่ในมือ/.test(s.text) && s.x > 2), 'คลิปที่อ่านคำบรรยายแล้วเป็นตัวอย่างของบทเรียน hook')
 })
 function facebacebookSafe(fn, json) { return fn(json, 'เพจคลิป') }
+
+// ── 19 ธ.ค. 2569: เพจที่มีเครื่องหมายยืนยัน (post_url · story_message) · คอมเมนต์ของเจ้าของเพจ · เพจศึกษา (ideas: false) · ภาพคลังรอบ dry-run ──
+test('FB_JS ส่วนเพิ่มที่ 2: story_message สำรอง · ยอดจาก ", N comments" · post_url จากลิงก์คอมเมนต์ · caption_old ไว้ย้ายแถวเดิม', () => {
+  assert.ok(FB_JS.includes('AssetX addition 2'))
+  for (const must of ['data-ad-rendering-role="story_message"', 'post.post_url = postUrl', 'post.caption_old = captionOld', '(?:^|,\\s*)([\\d.,]+\\s*[KkMm]?)\\s+comments?$']) {
+    assert.ok(FB_JS.includes(must), `ขาด: ${must}`)
+  }
+  // ตัวเลือกเดิมยังมาก่อน (เพจทั่วไปได้แคปชั่นเหมือนเดิม กุญแจเดิมไม่เปลี่ยน)
+  assert.ok(FB_JS.indexOf('data-ad-comet-preview="message"') < FB_JS.indexOf('data-ad-rendering-role="story_message"'))
+  const rx = /(?:^|,\s*)([\d.,]+\s*[KkMm]?)\s+comments?$/i
+  assert.equal(rx.exec("Comment on My Page's post, 3 comments")[1], '3')
+  assert.equal(rx.exec('12 comments')[1], '12')
+  assert.equal(rx.exec('View 5 more comments'), null, 'ปุ่มดูคอมเมนต์เพิ่มไม่ใช่ยอด')
+})
+
+test('post_url: ตัด comment_id/tracking ได้ลิงก์โพสต์ · กุญแจ u<ลิงก์> เท่ากับกรณี permalink · ลิงก์คลิป/รูปยังมาก่อน', async () => {
+  const { legacyKeys, cleanPostLink } = await import('./social-watch.js')
+  const raw = 'https://www.facebook.com/MyPage/posts/pfbid0AbC123?comment_id=555&__cft__[0]=zz&__tn__=R'
+  const p = { post_url: raw, caption: 'โพสต์ใหม่', fbids: [] }
+  assert.equal(fbLink(p, 'https://www.facebook.com/MyPage'), 'https://www.facebook.com/MyPage/posts/pfbid0AbC123')
+  assert.equal(fbKey(p), fbKey({ perma: 'https://www.facebook.com/MyPage/posts/pfbid0AbC123' }))
+  assert.match(fbKey(p), /^u/)
+  assert.equal(cleanPostLink('https://www.facebook.com/permalink.php?story_fbid=77&id=88&comment_id=9'), 'https://www.facebook.com/permalink.php?story_fbid=77&id=88')
+  assert.equal(fbKey({ ...p, fbids: ['42'] }), 'p42', 'มีรูปใช้ fbid ตามเดิม')
+  // กุญแจเดิม: ลองทั้งแคปชั่นแบบเก่า (ส่วนหัวของเพจ) และแบบใหม่ · โพสต์ที่มีคลิป/รูป/permalink ไม่มีกุญแจเดิม
+  const old = 'Active\nMy Page\nAccounts with a verified badge'
+  const keys = legacyKeys({ ...p, caption_old: old })
+  assert.equal(keys.length, 2)
+  assert.ok(keys.includes(fbKey({ caption: old })) && keys.includes(fbKey({ caption: 'โพสต์ใหม่' })))
+  assert.deepEqual(legacyKeys({ fbids: ['1'], caption: 'x' }), [])
+  assert.deepEqual(legacyKeys({ caption: 'ไม่มีลิงก์' }), [], 'กุญแจเดิมเท่ากุญแจใหม่ = ไม่ต้องย้าย')
+})
+
+test('mergePosts: ย้ายแถวที่เก็บใต้กุญแจเดิม — คง first_seen/ประวัติ/ธง idea · แคปชั่นส่วนหัวถูกแทน · ไม่เสนอไอเดียซ้ำ', async () => {
+  const { legacyKeys } = await import('./social-watch.js')
+  const oldCap = 'Active\nMy Page\nAccounts with a verified badge\nขายฝากที่ดิน'
+  const oldKey = fbKey({ caption: oldCap })
+  const store = { posts: { [oldKey]: { first_seen: '2026-12-01', posted: null, format: 'text', link: 'https://www.facebook.com/MyPage', caption: oldCap, tags: [], m0: {}, hist: [['2026-12-01', 50, null, null, null]], idea: '2026-12-01' } } }
+  const incoming = { post_url: 'https://www.facebook.com/MyPage/posts/pfbid0X?comment_id=1', caption: 'ขายฝากที่ดิน เช็กอะไรก่อนเซ็น', caption_old: oldCap }
+  const key = fbKey(incoming)
+  const seen = mergePosts(store, [{ key, format: 'text', link: fbLink(incoming, ''), caption: incoming.caption, m: { reactions: 80 }, legacy: legacyKeys(incoming) }], TODAY)
+  assert.deepEqual(seen, [key])
+  assert.equal(Object.keys(store.posts).length, 1, 'ไม่เกิดแถวซ้ำ')
+  for (let i = 0; i < 4; i++) store.posts[`b${i}`] = { first_seen: TODAY, caption: 'โพสต์ปกติ', m: { reactions: 10 }, hist: [] }
+  const rec = store.posts[key]
+  assert.equal(rec.first_seen, '2026-12-01'); assert.equal(rec.idea, '2026-12-01'); assert.equal(rec.hist.length, 2)
+  assert.equal(rec.caption, 'ขายฝากที่ดิน เช็กอะไรก่อนเซ็น')
+  assert.equal(rec.link, 'https://www.facebook.com/MyPage/posts/pfbid0X')
+  assert.deepEqual(outliers(store, seen, TODAY), [], 'ธง idea เดิมกันเสนอซ้ำ')
+  delete rec.idea
+  assert.equal(outliers(store, seen, TODAY).length, 1, 'ตัวควบคุม: ไม่มีธงจะถูกเสนอเป็นไอเดีย')
+})
+
+test('pickCommentPosts: ลิงก์โพสต์จริงเท่านั้น (ไม่ใช่หน้าวิดีโอ) · ยังไม่เคยอ่าน · ไม่ใช่โพสต์ที่ไม่มีคอมเมนต์ · เอ็นเกจสูงก่อน', async () => {
+  const { pickCommentPosts } = await import('./social-watch.js')
+  const page = 'https://www.facebook.com/MyPage'
+  const store = { posts: {
+    a: { link: `${page}/`, m: { reactions: 999 } },
+    b: { link: `${page}/posts/b`, m: { reactions: 10 } },
+    c: { link: `${page}/posts/c`, m: { reactions: 50, comments: 0 } },
+    d: { link: `${page}/posts/d`, m: { reactions: 40 }, owner_comments: { read: '2026-12-01' } },
+    e: { link: `${page}/posts/e`, m: { reactions: 20, comments: 3 } },
+    v: { link: 'https://www.facebook.com/watch/?v=123', m: { reactions: 500, comments: 9 } },
+    r: { link: 'https://www.facebook.com/reel/456', m: { reactions: 400, comments: 9 } },
+  } }
+  assert.deepEqual(pickCommentPosts(store, ['a', 'b', 'c', 'd', 'e', 'v', 'r'], page, 5), ['e', 'b'], 'หน้าวิดีโอ/คลิปไม่เปิด')
+  assert.deepEqual(pickCommentPosts(store, ['a', 'b', 'c', 'd', 'e'], page, 1), ['e'])
+})
+
+const withComments = () => fixturePosts().map((p) => ({ ...p, m: { ...p.m, comments: 2 } }))
+const STUDY_TARGET = [{ name: 'เพจศึกษา', url: 'https://www.facebook.com/StudyPage', group: 'media', every_days: 7, ideas: false, owner_comments: { max_posts: 2 } }]
+const OWNER_RESULT = {
+  vis: 'visible', blocked: null, scoped: true, caption: '',
+  items: [
+    { reply: false, pinned: false, at: 'Thursday, December 17, 2026 at 1:35 AM', reactions: 5, text: 'วันนัดจดทะเบียน เอกสารขาดใบเดียวก็ต้องเลื่อน\nสนใจโทร 081-234-5678 ไลน์ @landdeal' },
+    { reply: false, pinned: false, at: 'Thursday, December 17, 2026 at 1:36 AM', reactions: 13, text: '1. บัตรประชาชนตัวจริง\n2. ทะเบียนบ้าน\nเตรียมให้ครบก่อนวันนัด' },
+    { reply: true, pinned: false, at: null, reactions: null, text: '@… ขอบคุณค่ะ' },
+  ],
+  others: 7, pinned_others: 1, total: 10,
+}
+
+test('คอมเมนต์ของเจ้าของเพจ (owner_comments · บัญชี AssetX): เปิดโพสต์ละ 1 เพจ นับเพดาน · เก็บเฉพาะข้อความของเจ้าของเพจที่ล้างข้อมูลบุคคลแล้ว · คนอื่นนับจำนวน · เพจศึกษาไม่เข้าคิวไอเดีย', async () => {
+  const h = harness({ aliases: ['research', 'assetx'], owner: OWNER_RESULT, posts: withComments }, { deps: { resolveChromeDir: () => 'Profile 12' } })
+  const out = await h.run({ cfg: OWN_CFG, targets: STUDY_TARGET })
+  assert.equal(out.status, 'ok')
+  assert.equal(out.opened.facebook, 3, 'หน้าเพจ + หน้าโพสต์ 2 โพสต์')
+  assert.equal(usageRows(accountDir(h.storeDir)).filter((r) => r.result === 'open').length, 3, 'จดก่อนเปิดทุกหน้า')
+  const opened = openCalls(h.oc).map((c) => c.args[2])
+  assert.ok(opened.includes('https://www.facebook.com/photo/?fbid=900004') && opened.includes('https://www.facebook.com/photo/?fbid=900001'), 'เอ็นเกจสูงสุด 2 โพสต์')
+  assert.equal(out.rows.length, 0, 'เพจศึกษา: โพสต์แรงไม่เข้าคิวไอเดีย')
+  assert.equal(out.pages[0].hits, 1, 'ยังนับโพสต์แรงไว้ดู')
+  assert.equal(out.comments.length, 2)
+  assert.match(out.lines.join('\n'), /คอมเมนต์เจ้าของเพจ 6 ข้อความจาก 2 โพสต์/)
+  const store = JSON.parse(fs.readFileSync(pageStorePath(h.storeDir, targetId(STUDY_TARGET[0])), 'utf8'))
+  const oc4 = store.posts.p900004.owner_comments
+  assert.equal(oc4.read, TODAY); assert.equal(oc4.items.length, 3); assert.equal(oc4.others, 7); assert.equal(oc4.pinned_others, 1)
+  assert.deepEqual(oc4.items.map((c) => c.order), [1, 2, 3])
+  assert.equal(oc4.items[1].reactions, 13)
+  const all = JSON.stringify(store)
+  assert.doesNotMatch(all, /081-234-5678|@landdeal/, 'เบอร์/LINE ในข้อความของเจ้าของเพจถูกลบ')
+  // รอบถัดไป: โพสต์ที่อ่านแล้วไม่เปิดซ้ำ
+  const { pickCommentPosts } = await import('./social-watch.js')
+  assert.deepEqual(pickCommentPosts(store, Object.keys(store.posts), STUDY_TARGET[0].url, 5).sort(), ['p900002', 'p900003'])
+  // บัญชีร่วม: ไม่อ่านคอมเมนต์ (ไม่เพิ่มภาระบัญชีของ DVX)
+  const sh = harness({ owner: OWNER_RESULT, posts: withComments })
+  const o2 = await sh.run({ targets: STUDY_TARGET })
+  assert.equal(o2.opened.facebook, 1)
+})
+
+test('คอมเมนต์ของเจ้าของเพจ: เพดานเหลือ 1 = เปิดได้ 1 โพสต์แล้วหยุด · commentsMax (--comments) แทนค่าคอนฟิก · เจอหน้า checkpoint = พักบัญชี หยุดเลน', async () => {
+  const tight = { ...OWN_CFG, own_account: { ...OWN_CFG.own_account, daily_cap: { facebook: 2 }, max_targets_per_run: { facebook: 2 } } }
+  const h = harness({ aliases: ['research', 'assetx'], owner: OWNER_RESULT, posts: withComments }, { deps: { resolveChromeDir: () => 'Profile 12' } })
+  const out = await h.run({ cfg: tight, targets: STUDY_TARGET })
+  assert.equal(out.opened.facebook, 2)
+  assert.match(out.lines.join('\n'), /หมดโควตา\/งบเวลา/)
+  const m = harness({ aliases: ['research', 'assetx'], owner: OWNER_RESULT, posts: withComments }, { deps: { resolveChromeDir: () => 'Profile 12' } })
+  const o3 = await m.run({ cfg: OWN_CFG, targets: STUDY_TARGET, targetFilter: 'StudyPage', commentsMax: 3 })
+  assert.equal(o3.opened.facebook, 4, 'หน้าเพจ + 3 โพสต์ตามที่เจ้าของสั่ง')
+  const b = harness({ aliases: ['research', 'assetx'], owner: { blocked: 'checkpoint', items: [] }, posts: withComments }, { deps: { resolveChromeDir: () => 'Profile 12' } })
+  const o4 = await b.run({ cfg: OWN_CFG, targets: STUDY_TARGET })
+  assert.equal(o4.status, 'blocked')
+  assert.ok(o4.result.includes('blocked:facebook'))
+  assert.equal(readState(accountDir(b.storeDir)).last_blocked, TODAY)
+  assert.equal(o4.opened.facebook, 2, 'หยุดหลังหน้าโพสต์แรกที่เจอ checkpoint')
+})
+
+test('dry-run: เก็บภาพคลังหลังรอบไว้ที่ dry-run/<tid>.json (คลังจริง/สถานะไม่ถูกแตะ) — ขั้นศึกษาเพจอ่านต่อได้', async () => {
+  const h = harness({ aliases: ['research', 'assetx'], owner: OWNER_RESULT, posts: withComments }, { deps: { resolveChromeDir: () => 'Profile 12' } })
+  const out = await h.run({ cfg: OWN_CFG, targets: STUDY_TARGET, dryRun: true })
+  assert.equal(out.status, 'ok')
+  assert.ok(!fs.existsSync(path.join(h.storeDir, 'facebook')))
+  assert.ok(!fs.existsSync(path.join(h.storeDir, 'state.json')))
+  const snap = JSON.parse(fs.readFileSync(path.join(h.storeDir, 'dry-run', `${targetId(STUDY_TARGET[0])}.json`), 'utf8'))
+  assert.equal(snap.dry_run, TODAY); assert.equal(snap.target, 'เพจศึกษา')
+  assert.equal(Object.keys(snap.posts).length, 4)
+  assert.equal(Object.values(snap.posts).filter((p) => p.owner_comments).length, 2)
+})

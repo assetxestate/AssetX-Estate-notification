@@ -10,6 +10,11 @@
 //     --dry-run  อ่านจริงแต่ไม่เขียนคลัง/สถานะ/คิวของเรา (ของร่วมใน ~/.research-browser ยังถือกุญแจ+จดตามข้อตกลง 4.7)
 //     --limit N  อ่านไม่เกิน N เพจ (รอบลองจริงครั้งแรกใช้ --limit 1)
 //     --target คำ  เจ้าของสั่งอ่านเพจเฉพาะ (ชื่อ/ลิงก์มีคำนี้): ไม่สนรอบ และไม่สนว่าวันนี้อ่านแล้ว แต่ยังเคารพแถวพักร่วมและเพดาน 12/4 เสมอ (ข้อตกลง 4.7)
+//     --comments N  (คู่กับ --target) อ่านคอมเมนต์ของเจ้าของเพจรอบนี้ N โพสต์ แทนค่า owner_comments.max_posts ในคอนฟิก (สูงสุด 6 · ยังนับเพดาน)
+// node scripts/research-social.mjs study <คำ> [--dry-run] [--no-hooks]
+//     ขั้นศึกษาเพจ (ไม่แตะ browser · ไม่ใช้โควตา): ถอดโครงคอนเทนต์ของเพจจากคลังของตัวเฝ้าเพจเป็นตัวเลข (บรรทัดแรก · สูตร hook · คอมเมนต์ของเจ้าของเพจ · Reels)
+//     → .local/research/social/study/<tid>.json · ป้อนบรรทัดแรกของโพสต์เข้าคลังตัวอย่างของเลนบทเรียน hook (คงวันรอบรายสัปดาห์เดิม)
+//     --dry-run ใช้ภาพคลังจากรอบ run --dry-run (dry-run/<tid>.json) · ไม่มีคลังจริงก็ใช้ภาพนั้นเอง · ดู docs/social-research.md หัวข้อ "ศึกษาเพจ"
 // node scripts/research-social.mjs status     ใครถือกุญแจ · แถวพักร่วม · เพจที่เปิดวันนี้ (รวม/ของเรา) · เพจถึงรอบ · เยี่ยมล่าสุด — อ่านอย่างเดียว ไม่แตะ browser
 // node scripts/research-social.mjs report     รอบล่าสุดจาก runs.jsonl
 // node scripts/research-social.mjs account check   ตรวจการตั้งบัญชี Facebook ของ AssetX เอง (อ่านอย่างเดียว ไม่แตะ browser): Chrome profile ตามชื่อ · ลงส่วนเสริม OpenCLI แล้วไหม · ชื่อเรียกใน OpenCLI · โหมดในคอนฟิก
@@ -28,6 +33,10 @@ import { withAreaWords } from '../server/research/collector.js'
 import { sendTelegramReport, telegramConfigured } from '../server/research/notify.js'
 import { Lock, blockedFor, usageRows, todayIso, defaultDir } from '../server/research/shared-browser.mjs'
 import { runFacebookWatch, dueTargets, quotaLeft, targetId, loadJson, saveJson, pageStorePath, DEFAULTS, PROJECT, accountSettings, accountDir, chromeProfiles, resolveChromeProfileDir, hasOpenCliExtension, linkAccountAlias, createOc, ownDailyCap } from '../server/research/social-watch.js'
+import { studyPage, studyLines } from '../server/research/page-study.js'
+import { facebookSamples, mergeSamples, summarizeHookLessons } from '../server/research/hook-lessons.js'
+import { loadHookPatterns, DEFAULT_LESSONS_FILE } from '../server/research/hooks.js'
+import { scrub } from '../server/research/pii.js'
 import os from 'node:os'
 
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
@@ -100,10 +109,13 @@ async function cmdRun() {
   const started = Date.now()
   const limit = flagValue('--limit')
   const targetFilter = flagValue('--target')
+  const commentsArg = flagValue('--comments')
+  const commentsMax = commentsArg !== null && targetFilter ? Math.min(Math.max(Number(commentsArg) || 0, 0), 6) : null
+  if (commentsArg !== null && !targetFilter) out('[social] --comments ใช้ได้คู่กับ --target เท่านั้น — รอบนี้ใช้ค่าในคอนฟิก')
   const acct = accountSettings(cfg)
   out(`[social] ${dryRun ? 'DRY RUN · ' : ''}เพจในรายชื่อ ${(cfg.facebook || []).filter((t) => t.enabled !== false).length} · ${acct.mode === 'own' ? `บัญชี AssetX เอง (${acct.label} · alias ${acct.bridge_profile}) เพดานวันนี้ ${ownDailyCap({ cfg, storeDir: SOCIAL_DIR, today: todayIso() })} เพจ · วันละ ${acct.roundsPerDay} รอบ · ชุดละ ${acct.batch}` : `บัญชีร่วม DVX · โควตา AssetX ${acct.capOwn}/วัน · รวมบัญชี ${acct.capDay}`}${limit ? ` · --limit ${limit}` : ''}${targetFilter ? ` · --target "${targetFilter}"` : ''}`)
 
-  const result = await runFacebookWatch({ cfg, targets: cfg.facebook || [], scoring, storeDir: SOCIAL_DIR, dryRun, limit, targetFilter, audience, deps: { log } })
+  const result = await runFacebookWatch({ cfg, targets: cfg.facebook || [], scoring, storeDir: SOCIAL_DIR, dryRun, limit, targetFilter, audience, commentsMax, deps: { log } })
 
   // ── หลังปล่อยกุญแจแล้วเท่านั้น: ส่งเข้าคิว (ไม่ถือกุญแจระหว่างคุยกับฐานข้อมูล)
   const queued = { inserted: 0, duplicates: 0, known: 0, room: null, skipped: 0 }
@@ -143,6 +155,7 @@ async function cmdRun() {
     status: result.status, account: result.account, day: result.day, dry_run: dryRun, ms: Date.now() - started, waited_ms: result.waited_ms,
     opened: result.opened.facebook, pages: result.pages.length, posts: result.pages.reduce((n, p) => n + p.posts, 0), new_posts: result.pages.reduce((n, p) => n + p.new, 0),
     low: result.pages.filter((p) => p.low).length, failed: result.pages.filter((p) => p.fail).length, hits: result.rows.length, hot_reels: (result.reels || []).length, inserted: queued.inserted,
+    owner_comments: (result.comments || []).reduce((n, c) => n + c.n, 0), comment_posts: (result.comments || []).length,
     result: result.result, holder: result.holder?.project || null, stolen_from: result.stolen_from?.project || null, warnings: result.warnings.length,
   })
 
@@ -276,11 +289,47 @@ async function cmdAccount() {
   process.exitCode = 2
 }
 
+// ── ขั้นศึกษาเพจ (19 ธ.ค. 2569) — อ่านคลังในเครื่องอย่างเดียว ไม่แตะ browser ──
+const HOOK_SAMPLES_FILE = path.join(path.dirname(DEFAULT_LESSONS_FILE), 'samples.json')
+function cmdStudy() {
+  const { cfg } = loadConfig()
+  const word = rest.find((a) => !a.startsWith('--'))
+  if (!word) { out('ระบุเพจ: node scripts/research-social.mjs study <คำในชื่อ/ลิงก์ของเพจ>'); process.exitCode = 2; return }
+  const t = (cfg.facebook || []).find((x) => JSON.stringify(x).toLowerCase().includes(word.toLowerCase()))
+  if (!t) { out(`ไม่พบเพจที่ตรงกับ "${word}" ใน research/social_watch.json`); process.exitCode = 2; return }
+  const tid = targetId(t)
+  const real = pageStorePath(SOCIAL_DIR, tid)
+  const dry = path.join(SOCIAL_DIR, 'dry-run', `${tid}.json`)
+  const file = flags.has('--dry-run') || !existsSync(real) ? dry : real
+  const json = loadJson(file, null)
+  if (!json) { out(`ยังไม่มีคลังของ ${t.name} (${path.relative(repo, file)}) — รัน run --target ก่อน`); process.exitCode = 1; return }
+  const lib = loadHookPatterns()
+  const nameOf = (id) => lib.patterns.find((p) => p.id === id)?.name || id
+  const s = studyPage({ ...json, target: json.target || t.name }, { nameOf })
+  out(`[study] อ่านจาก ${path.relative(repo, file)}${file === dry ? ' (ภาพคลังจากรอบ dry-run)' : ''}`)
+  for (const l of studyLines(s)) out(l)
+  const outFile = path.join(SOCIAL_DIR, 'study', `${tid}.json`)
+  saveJson(outFile, { at: new Date().toISOString(), source: path.relative(repo, file), ...s })
+  out(`[study] ผลเต็ม (มีตัวอย่างบรรทัดแรกของเพจ — อยู่ในเครื่องเท่านั้น): ${path.relative(repo, outFile)}`)
+  if (flags.has('--no-hooks')) return
+  // ป้อนเลนบทเรียน hook: บรรทัดแรกของโพสต์/คลิปเข้าคลังตัวอย่าง (ตัดซ้ำด้วย sampleKey) แล้วคิดบทเรียนใหม่ · คงวัน updated เดิม (รอบรายสัปดาห์ไม่เลื่อน)
+  const fresh = facebookSamples(json, tid).map((x) => ({ ...x, text: scrub(x.text).slice(0, 200) }))
+  const stored = readJson(HOOK_SAMPLES_FILE, [])
+  const merged = mergeSamples(stored, fresh, { today: todayIso() })
+  saveJson(HOOK_SAMPLES_FILE, merged)
+  const prev = readJson(DEFAULT_LESSONS_FILE, null)
+  const lessons = summarizeHookLessons(merged)
+  if (prev?.updated) lessons.updated = prev.updated
+  lessons.fed_by_study = { page: tid, day: todayIso(), samples: fresh.length }
+  saveJson(DEFAULT_LESSONS_FILE, lessons)
+  out(`[study] ป้อนเลนบทเรียน hook: ตัวอย่างจากเพจนี้ ${fresh.length}${fresh.length ? '' : ' (ต้องมีโพสต์ที่มียอด ≥ 4 โพสต์)'} · คลังตัวอย่าง ${stored.length} → ${merged.length} · แรงกว่าปกติรวม ${lessons.samples.hot}`)
+}
+
 function help() {
   out(readFileSync(fileURLToPath(import.meta.url), 'utf8').split('\n').filter((l) => l.startsWith('//')).slice(1).map((l) => l.replace(/^\/\/ ?/, '')).join('\n'))
 }
 
-const commands = { run: cmdRun, status: cmdStatus, report: cmdReport, account: cmdAccount, help }
+const commands = { run: cmdRun, status: cmdStatus, report: cmdReport, account: cmdAccount, study: cmdStudy, help }
 const fn = commands[command]
 if (!fn) { out(`ไม่รู้จักคำสั่ง "${command}"`); help(); process.exit(2) }
 Promise.resolve(fn()).catch((error) => {
