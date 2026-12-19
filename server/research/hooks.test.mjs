@@ -5,6 +5,7 @@ import { loadHookPatterns, classifyHook, primaryPattern, pickHookPatterns, hookP
 import { youtubeSamples, facebookSamples, adSamples, summarizeHookLessons, mergeSamples, cleanTitle, lessonsHeadline } from './hook-lessons.js'
 import { buildDraftPrompt, parseDraft, generateDrafts } from './drafts.js'
 import { checkText } from '../../src/lib/marketing-model/rules.js'
+import { lenderViewHit } from './audience.js'
 
 const lib = loadHookPatterns()
 const brand = JSON.parse(readFileSync(new URL('../../research/brand_facts.json', import.meta.url), 'utf8'))
@@ -42,6 +43,43 @@ test('classifyHook: ถอดสูตรจากชื่อคลิป/โ�
   assert.ok(classifyHook('มีโฉนดก็ได้เงินไว อนุมัติไว').includes('outcome-promise'))
   assert.deepEqual(classifyHook(''), [])
   assert.equal(primaryPattern('รับจำนอง ด่วน!'), 'other', 'สูตรตลาดอย่างเดียว = แต่งเอง')
+})
+
+test('สูตรพลิกไปมองจากอีกฝ่าย (19 ธ.ค. 2569): ต้องมีข้อเท็จจริง · ตระกูลของตัวเอง · จับ "ในสายตา/ในมุมของ <อีกฝ่าย>" แต่ไม่จับมุมของคนอ่านเอง · ประโยคไม่มีป้ายถูกเดาเป็นสูตรนี้ก่อนสูตรสถานการณ์', () => {
+  const flip = lib.patterns.find((p) => p.id === 'perspective-flip')
+  assert.ok(flip, 'มีสูตรในคลัง')
+  assert.equal(flip.needs_facts, true, 'สิ่งที่อีกฝ่ายเห็นต้องมาจากข้อเท็จจริง')
+  assert.equal(flip.family, 'perspective')
+  assert.ok(!flip.formats.includes('news') && !flip.formats.includes('offer'))
+  assert.match(flip.how, /ห้ามใช้มุมผู้รับซื้อฝาก\/ผู้รับจำนอง/, 'ห้ามเขียนมุมคนปล่อยเงินอยู่ในวิธีเขียน')
+  assert.ok(flip.example.line.length <= 90)
+  for (const line of [
+    'ขายฝาก เรามองวันโอนเป็นวันรับเงิน แต่ในสายตาเจ้าหน้าที่ที่ดิน คือวันตรวจเอกสารให้ตรงโฉนด',
+    'โฉนดชื่อเราคนเดียว แต่ในมุมของกฎหมาย คู่สมรสอาจต้องให้ความยินยอม',
+    'สัญญาขายฝากที่เซ็นวันนี้ ในสายตาของทายาทคือเอกสารที่ต้องอ่านเข้าใจได้เอง',
+    'ถ้ามองจากฝั่งสำนักงานที่ดิน วันไถ่คือวันที่ต้องจดทะเบียนให้ทัน',
+    // สองประโยคที่ผู้เขียนจริง (Codex) เขียนตอนลองสูตรนี้ 19 ธ.ค. 2569 — ไม่ใช้คำว่า "ในสายตา"
+    'คุณมีโฉนดอยู่ในมือ แต่ก่อนจดขายฝาก เจ้าหน้าที่ต้องดูว่าคำสั่งยึดที่ดินยังมีผลไหม',
+    'คุณมีโฉนดอยู่ในมือ แต่กฎหมายยังดูว่าโฉนดออกทับที่ดินของรัฐโดยชอบหรือไม่',
+  ]) {
+    assert.ok(classifyHook(line).includes('perspective-flip'), line)
+    assert.equal(primaryPattern(line), 'perspective-flip', `เดาสูตร: ${line}`)
+  }
+  for (const line of ['ในมุมของคุณ ขายฝากต่างจากจำนองตรงไหน', 'ในสายตาเจ้าของบ้าน โฉนดคือของมีค่าที่สุด', 'ในมุมของผู้ขายฝาก สิทธิไถ่สำคัญที่สุด', 'กู้ซื้อบ้านกับแฟน แต่ไม่จดทะเบียนสมรส']) {
+    assert.ok(!classifyHook(line).includes('perspective-flip'), line)
+  }
+  assert.equal(headlineIsLabel('สัญญาขายฝาก ในสายตาทายาท'), false, 'พาดหัวพลิกมุมไม่ใช่ป้ายชื่อเรื่อง')
+  assert.equal(headlineIsLabel('สัญญาขายฝากของคุณ'), true)
+  assert.ok(!pickHookPatterns({ format: 'explain', hasFacts: false, library: lib, count: 8 }).some((p) => p.id === 'perspective-flip'), 'ไม่มีข้อเท็จจริง = ไม่เสนอสูตรนี้')
+  const seen = new Set()
+  for (const format of ['explain', 'qa', 'checklist', 'warning']) for (let i = 0; i < 40; i += 1) for (const p of pickHookPatterns({ format, seed: `flip:${i}`, library: lib })) if (p.id === 'perspective-flip') seen.add(format)
+  assert.deepEqual([...seen].sort(), ['checklist', 'explain', 'qa', 'warning'], 'ถูกหมุนเข้ามาในทุกโครงที่รองรับ')
+  const s = scoreHook(flip.example.line, { body: 'วันโอนที่สำนักงานที่ดิน เจ้าหน้าที่ตรวจเอกสารทุกใบให้ตรงกับโฉนดก่อนจดทะเบียนขายฝาก ถ้าชื่อหรือเลขบัตรไม่ตรง ต้องแก้ก่อนถึงจะรับเงินได้' })
+  assert.ok(s.score >= 75, `ตัวอย่างได้ ${s.score} ${s.bad}`)
+})
+
+test('ตัวอย่างโครงของทุกสูตรไม่หลุดไปมุมคนปล่อยเงิน (ด่านกลุ่มคนอ่าน A)', () => {
+  for (const p of lib.patterns) assert.equal(lenderViewHit(`${p.example.headline}\n${p.example.line}`, 'A'), '', p.id)
 })
 
 test('hookIssue: คลิกเบต · ขอยอด · ระบุสถานะการเงินคนอ่าน (เงื่อนไข "ถ้า" ผ่าน) · ความเร่งปลอม · อ้างเคสจริง · เปิดด้วยแบรนด์ · ยาวเกิน', () => {

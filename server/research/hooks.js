@@ -46,7 +46,13 @@ export function loadHookLessons(file = DEFAULT_LESSONS_FILE) {
 // ── ตัวถอดสูตร (ภาษาไทย · regex) ──────────────────────────────────────────────
 // สูตรของเรา + สูตรที่พบในตลาดแต่เราไม่ใช้ (offer-led · outcome-promise · hype · big-number · local-callout) — ไว้เทียบในบทเรียนว่าอะไรแรงจริง
 const CONSEQUENCE_WORDS = /(เสีย|หลุด|ทุบ|ตัดขาด|โดน|ถูก(ยึด|ฟ้อง|ขาย|ปฏิเสธ)|พลาด|ไม่ทัน|ติด(หนี้|ภาระ)|พัง|จบ|ขายไม่ได้|กู้ไม่ผ่าน)/
+// พลิกไปมองจากอีกฝ่าย (19 ธ.ค. 2569 · บทเรียนจากเพจศึกษา My Property Pro): "ในสายตา/ในมุมของ <อีกฝ่าย>" — อีกฝ่ายต้องไม่ใช่ตัวคนอ่านเอง
+// (เจ้าของบ้าน ผู้ขายฝาก ผู้จำนอง = คนอ่านของเพจ · "ในมุมของคุณ" ก็ไม่นับ) · อยู่ต้นรายการเพราะประโยคพลิกมุมมักมี "แต่" ที่สูตรสถานการณ์เจาะจงจับด้วย
+const OTHER_SIDE_RE = /(?:ในสายตา|ในมุม(?:มอง)?|มองจาก(?:ฝั่ง|มุม))(?:ของ)?\s*(?:เจ้าหน้าที่|เจ้าพนักงาน|ผู้(?!ขายฝาก|จำนอง)|คน(?!อ่าน)|ธนาคาร|สำนักงาน|ศาล|กฎหมาย|สัญญา|ทายาท|คู่สมรส|กรม|อีกฝ่าย|ฝั่ง)/
+// แบบที่ไม่ใช้คำว่า "ในสายตา" — ผู้เขียนจริงเขียนแบบนี้ทั้งสองครั้งที่ลอง (19 ธ.ค. 2569): "…อยู่ในมือ แต่ก่อนจดขายฝาก เจ้าหน้าที่ต้องดูว่า…" · "…แต่กฎหมายยังดูว่า…"
+const OTHER_SIDE_LOOKS_RE = /แต่[^\n]{0,30}(?:เจ้าหน้าที่|เจ้าพนักงาน|สำนักงานที่ดิน|กฎหมาย|ธนาคาร|ทายาท|คู่สมรส|ศาล|สัญญา|อีกฝ่าย)[^\n]{0,6}(?:ดู|ตรวจ|มองว่า|ถือว่า|นับ)/
 const DETECTORS = {
+  'perspective-flip': (t) => OTHER_SIDE_RE.test(t) || OTHER_SIDE_LOOKS_RE.test(t),
   misconception: (t) => /ไม่ได้แปลว่า|ไม่(ได้)?(ใช่|เป็น)(เจ้าของ|ของ)|เข้าใจผิด|จำไว้|ความจริง(คือ)?|ไม่มีอำนาจ|ไม่จำเป็นต้อง|ที่จริงแล้ว|ไม่เหมือนที่คิด|เป็นของใคร/.test(t),
   'consequence-first': (t) => {
     const at = t.indexOf('เพราะ')
@@ -222,7 +228,7 @@ export function scoreHook(line = '', { body = '', recent = [] } = {}) {
 export function headlineIsLabel(headline = '') {
   const t = String(headline || '').trim()
   if (!t) return false
-  return !(TENSION_RE.test(t) || /\d/.test(t) || DETECTORS['scam-signal'](t) || DETECTORS.misconception(t) || DETECTORS.timeline(t))
+  return !(TENSION_RE.test(t) || /\d/.test(t) || DETECTORS['scam-signal'](t) || DETECTORS.misconception(t) || DETECTORS.timeline(t) || DETECTORS['perspective-flip'](t))
 }
 
 const norm = (s) => String(s || '').replace(/[\s"“”'‘’]/g, '')
