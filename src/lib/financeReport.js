@@ -175,14 +175,22 @@ export function buildManagerReport(summary, { now = new Date(), companyName = CO
 
   const notes = []
   if (!summary.hasSnapshot) notes.push('ยังไม่มีสำเนาข้อมูลบัญชีในระบบ — ค่าบริการตามใบเสร็จและค่าใช้จ่ายในรายงานนี้จึงเป็นศูนย์ ต้องซิงก์ก่อนส่งผู้จัดการ')
-  // แยกจำนวนฉบับ: ใบเสร็จค่าดอกเบี้ยของสัญญาเงินทุนบริษัทไม่ใช่ใบเสร็จค่านายหน้า
+  // ยอดรวมขึ้นก่อนให้ตรงกับการ์ด "รายได้ที่นับ" แล้วแยกเป็นส่วน (เจ้าของสั่ง 22 ธ.ค. 2569: เดิมบอกแต่ละส่วนโดยไม่มียอดรวม อ่านแล้วเหมือนไม่ตรงกับการ์ด)
   const companyIncluded = included.filter((r) => r.interestReceipts)
   const companyReceipts = companyIncluded.reduce((s, r) => s + r.receipts.length, 0)
+  const unmatchedReceipts = unmatchedCounted ? unmatched.length : 0
+  const feeAmount = Number(totals.fee) || 0
+  const sections = []
   if (parts.fee) {
-    notes.push(`รายได้ที่นับจากใบเสร็จรับเงินที่บริษัทออกให้กับลูกค้า (ค่าบริการนายหน้าและประสานงาน) ของสัญญาที่นับ ${included.length - companyIncluded.length} ฉบับ รวมใบเสร็จรับเงิน ${(counts.receipts ?? 0) - companyReceipts} ฉบับ${advanceEstimate > 0 ? ` · ประกอบด้วยค่านายหน้า ${formatBaht((Number(totals.fee) || 0) - advanceEstimate)} บาท และ Advance 2% ของวงเงิน ${formatBaht(advanceEstimate)} บาท` : ''}`)
+    sections.push(`ค่าบริการนายหน้าและประสานงาน: สัญญา ${included.length - companyIncluded.length} ฉบับ · ใบเสร็จรับเงิน ${(counts.receipts ?? 0) - companyReceipts - unmatchedReceipts} ฉบับ · ${formatBaht(feeAmount)} บาท${advanceEstimate > 0 ? ` (ค่านายหน้า ${formatBaht(feeAmount - advanceEstimate)} บาท + Advance 2% ของวงเงิน ${formatBaht(advanceEstimate)} บาท)` : ''}`)
   }
   if (parts.company && companyIncluded.length) {
-    notes.push(`ดอกเบี้ยจากสัญญาที่ใช้เงินทุนของบริษัท ${companyIncluded.length} ฉบับ ${formatBaht(totals.company)} บาท ตามใบเสร็จรับเงิน ${companyReceipts} ฉบับ เป็นรายได้ของบริษัท ไม่มีค่านายหน้า`)
+    sections.push(`ดอกเบี้ยจากสัญญาที่ใช้เงินทุนของบริษัท: สัญญา ${companyIncluded.length} ฉบับ · ใบเสร็จรับเงิน ${companyReceipts} ฉบับ · ${formatBaht(totals.company)} บาท (ไม่มีค่านายหน้า)`)
+  }
+  if (unmatchedReceipts) sections.push(`ใบเสร็จรับเงินที่ไม่ตรงกับสัญญาในระบบ: ${unmatchedReceipts} ฉบับ · ${formatBaht(totals.unmatched)} บาท`)
+  if (sections.length) {
+    notes.push(`รายได้ที่นับจากใบเสร็จรับเงินที่บริษัทออกให้กับลูกค้า รวมสัญญา ${counts.included ?? included.length} ฉบับ · ใบเสร็จรับเงิน ${counts.receipts ?? 0} ฉบับ · ${formatBaht(totals.income)} บาท${sections.length > 1 ? ` แยกเป็น ${sections.length} ส่วน` : ''}`)
+    sections.forEach((t, i) => notes.push(sections.length > 1 ? `ส่วนที่ ${i + 1} ${t}` : t))
   }
   notes.push(`ไม่รวม: ${notCounted.join(' · ')} ของสัญญาที่ไม่ได้ใช้เงินทุนบริษัท เพราะเป็นเงินของนายทุน ไม่ใช่รายได้ของบริษัท`)
   if (excluded.length) notes.push(`ไม่นับสัญญา ${excluded.length} ฉบับ: ${excludedByReason.map((x) => `${x.reason} ${x.count} ฉบับ`).join(' · ')}`)
