@@ -13,6 +13,7 @@ export const COMPANY_NAME = 'บริษัท แอสเสท เอ็ก�
 export const REPORT_TITLE = 'สรุปรายได้สุทธิของบริษัท'
 // หัวคอลัมน์ใบเสร็จในตารางสัญญาที่นับ — เจ้าของสั่ง 15 ธ.ค. 2569 ให้ใช้คำนี้แทน "ใบเสร็จ FlowAccount" (หน้า /finance ยังใช้ชื่อเดิม เพราะโชว์เลขที่ใบเสร็จ)
 export const FEE_COLUMN_LABEL = 'ค่านายหน้า+Adv2%'
+export const COMPANY_COLUMN_LABEL = 'ดอกเบี้ย (เงินทุนบริษัท)'
 export const TOP_VENDORS = 5
 export const MONTH_ROWS_PER_COLUMN = 6   // ตารางรายเดือนแบ่งคอลัมน์ละ 6 เดือน (ปีเต็ม = 2 คอลัมน์) ให้ส่วนค่าใช้จ่ายเตี้ยพอจบในหน้าแรก
 
@@ -68,12 +69,14 @@ export function buildManagerReport(summary, { now = new Date(), companyName = CO
   const pnlMode = summary.expenseBasis === 'pnl'
   const basis = EXPENSE_BASES.find((b) => b.key === (summary.expenseBasis || 'docs')) || EXPENSE_BASES[0]
 
+  // ช่วงที่ไม่มีดอกเบี้ยของสัญญาเงินทุนบริษัท ไม่แสดงกล่องยอดศูนย์
   // ส่วนประกอบรายได้: เฉพาะที่ติ๊กนับ · ที่ไม่ติ๊กบอกแค่ชื่อ (ให้ผู้จัดการรู้ว่ายังไม่รวมอะไร)
-  const incomeParts = INCOME_PARTS.filter((p) => parts[p.key]).map((p) => ({ key: p.key, label: plainWording(p.label), amount: Number(totals[p.key]) || 0 }))
+  const incomeParts = INCOME_PARTS.filter((p) => parts[p.key] && !(p.key === 'company' && !(Number(totals.company) > 0))).map((p) => ({ key: p.key, label: plainWording(p.label), amount: Number(totals[p.key]) || 0 }))
   const unmatched = Array.isArray(summary.unmatchedReceipts) ? summary.unmatchedReceipts : []
   const unmatchedCounted = Boolean(parts.fee && summary.includeUnmatched && unmatched.length)
   if (unmatchedCounted) incomeParts.push({ key: 'unmatched', label: `ใบเสร็จรับเงินที่ไม่ตรงกับสัญญาในระบบ (${unmatched.length} ฉบับ)`, amount: Number(totals.unmatched) || 0 })
-  const notCounted = INCOME_PARTS.filter((p) => !parts[p.key]).map((p) => plainWording(p.label))
+  // ดอกเบี้ยเงินทุนบริษัทไม่ใช่เงินของนายทุน จึงไม่อยู่ในบรรทัดนี้ — ไม่ติ๊กแล้วสัญญาไปอยู่ในส่วน "ไม่นับสัญญา" พร้อมเหตุผลเอง
+  const notCounted = INCOME_PARTS.filter((p) => !parts[p.key] && p.key !== 'company').map((p) => plainWording(p.label))
 
   const rows = Array.isArray(summary.rows) ? summary.rows : []
   const contractRow = (r) => ({
@@ -86,8 +89,10 @@ export function buildManagerReport(summary, { now = new Date(), companyName = CO
     // แยกค่านายหน้า / Advance 2% ต่อสัญญา (เจ้าของสั่ง 15 ธ.ค. 2569 ให้คืนบรรทัดนี้ในรายงาน) — ตัวเลขจาก summary ไม่คำนวณใหม่ · สัญญาที่ไม่มี Advance = advance 0
     advance: Number(r.advanceEstimate) || 0,
     service: Number(r.serviceEstimate) || 0,
-    upfront: Number(r.upfront) || 0,
-    interest: Number(r.interest) || 0,
+    // มีคอลัมน์ดอกเบี้ยเงินทุนบริษัท (22 ธ.ค. 2569): ยอดของสัญญานั้นอยู่คอลัมน์นี้ช่องเดียว สองคอลัมน์ของนายทุนเป็น —
+    company: r.interestReceipts ? Number(r.companyInterest) || 0 : null,
+    upfront: r.interestReceipts && parts.company ? null : Number(r.upfront) || 0,
+    interest: r.interestReceipts && parts.company ? null : Number(r.interest) || 0,
     counted: Number(r.counted) || 0,
     note: r.note || '',
   })
@@ -102,6 +107,8 @@ export function buildManagerReport(summary, { now = new Date(), companyName = CO
     { key: 'contract', label: 'สัญญา' },
     { key: 'principal', label: 'วงเงิน', num: true },
     ...(parts.fee ? [{ key: 'fee', label: FEE_COLUMN_LABEL, num: true }] : []),
+    // ช่วงที่ไม่มีสัญญาเงินทุนบริษัทไม่ต้องมีคอลัมน์ว่าง
+    ...(parts.company && rows.some((r) => r.interestReceipts) ? [{ key: 'company', label: COMPANY_COLUMN_LABEL, num: true }] : []),
     ...(parts.upfront ? [{ key: 'upfront', label: 'หักล่วงหน้าวันทำสัญญา', num: true }] : []),
     ...(parts.interest ? [{ key: 'interest', label: 'ดอกเบี้ยตามสลิป', num: true }] : []),
     { key: 'counted', label: 'นับเป็นรายได้', num: true },
@@ -170,8 +177,14 @@ export function buildManagerReport(summary, { now = new Date(), companyName = CO
 
   const notes = []
   if (!summary.hasSnapshot) notes.push('ยังไม่มีสำเนาข้อมูลบัญชีในระบบ — ค่าบริการตามใบเสร็จและค่าใช้จ่ายในรายงานนี้จึงเป็นศูนย์ ต้องซิงก์ก่อนส่งผู้จัดการ')
+  // แยกจำนวนฉบับ: ใบเสร็จค่าดอกเบี้ยของสัญญาเงินทุนบริษัทไม่ใช่ใบเสร็จค่านายหน้า
+  const companyIncluded = included.filter((r) => r.interestReceipts)
+  const companyReceipts = companyIncluded.reduce((s, r) => s + r.receipts.length, 0)
   if (parts.fee) {
-    notes.push(`รายได้ที่นับจากใบเสร็จรับเงินที่บริษัทออกให้กับลูกค้า (ค่าบริการนายหน้าและประสานงาน) ของสัญญาที่นับ ${counts.included ?? included.length} ฉบับ รวมใบเสร็จรับเงิน ${counts.receipts ?? 0} ฉบับ${advanceEstimate > 0 ? ` · ประกอบด้วยค่านายหน้า ${formatBaht((Number(totals.fee) || 0) - advanceEstimate)} บาท และ Advance 2% ของวงเงิน ${formatBaht(advanceEstimate)} บาท` : ''}`)
+    notes.push(`รายได้ที่นับจากใบเสร็จรับเงินที่บริษัทออกให้กับลูกค้า (ค่าบริการนายหน้าและประสานงาน) ของสัญญาที่นับ ${included.length - companyIncluded.length} ฉบับ รวมใบเสร็จรับเงิน ${(counts.receipts ?? 0) - companyReceipts} ฉบับ${advanceEstimate > 0 ? ` · ประกอบด้วยค่านายหน้า ${formatBaht((Number(totals.fee) || 0) - advanceEstimate)} บาท และ Advance 2% ของวงเงิน ${formatBaht(advanceEstimate)} บาท` : ''}`)
+  }
+  if (parts.company && companyIncluded.length) {
+    notes.push(`ดอกเบี้ยจากสัญญาที่ใช้เงินทุนของบริษัท ${companyIncluded.length} ฉบับ ${formatBaht(totals.company)} บาท ตามใบเสร็จรับเงิน ${companyReceipts} ฉบับ เป็นรายได้ของบริษัท ไม่มีค่านายหน้า`)
   }
   if (notCounted.length) notes.push(`ยังไม่รวม: ${notCounted.join(' · ')} (เงินส่วนนี้โดยปกติเป็นของนายทุน จึงยังไม่นับเป็นรายได้ของบริษัท)`)
   if (excluded.length) notes.push(`ไม่นับสัญญา ${excluded.length} ฉบับ: ${excludedByReason.map((x) => `${x.reason} ${x.count} ฉบับ`).join(' · ')}`)

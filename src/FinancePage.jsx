@@ -1,5 +1,5 @@
 // หน้าสรุปรายได้สุทธิ (/finance) — ผู้จัดการมอบหมายเจ้าของ 12 ธ.ค. 2569:
-// รายได้ทุกสัญญา (ยกเว้นสัญญาจำนองที่ใช้เงินทุนของบริษัท 2 ฉบับ) รวมยอดแอดวานซ์ หักค่าใช้จ่ายบริษัทจาก FlowAccount
+// รายได้ทุกสัญญา (สัญญาที่ใช้เงินทุนของบริษัทนับเฉพาะดอกเบี้ย — เจ้าของสั่ง 22 ธ.ค. 2569) รวมยอดแอดวานซ์ หักค่าใช้จ่ายบริษัทจาก FlowAccount
 // ข้อมูลสองทาง: ระบบนี้ (สัญญา สลิป ชำระเพิ่ม วงเงินเพิ่ม) + สำเนา FlowAccount จาก /api/finance (Claude ซิงก์ด้วย scripts/finance-sync.mjs)
 // ตรรกะทั้งหมดอยู่ใน src/lib/financeSummary.js — หน้านี้แค่โหลด แสดง และจำตัวเลือกของเครื่องนี้ใน localStorage
 // ไม่มีการเขียนกลับระบบใด ๆ · ตัวเลขทุกตัวมาจากเอกสาร/สลิปจริง ไม่ประมาณการ · ส่วนแยก Advance 2% = 2% ของวงเงินจริง (เจ้าของยืนยัน 14 ธ.ค. 2569 ว่าเป็นยอดจริง ไม่ใช่ค่าประมาณ)
@@ -17,19 +17,24 @@ import FinanceSharePanel from './components/FinanceSharePanel.jsx'
 const PREFS_KEY = 'assetx_finance_prefs_v1'
 const FLOWACCOUNT_URL = 'https://flowaccount.com'
 
+// หน้านี้สรุปรายได้สุทธิของปีนี้ (เจ้าของสั่ง 22 ธ.ค. 2569): เปิดมาเป็นปีปัจจุบันเสมอ ไม่จำช่วงที่เลือกครั้งก่อน · ปีอื่น/ทั้งหมดกดเลือกเอง
+// ตัวเลือกอื่น (ส่วนรายได้ วิธีหัก ติ๊กรายสัญญา) ยังจำในเครื่องเหมือนเดิม
+const thisYear = () => ({ preset: 'year', year: new Date().getFullYear() })
+
 function loadPrefs() {
   try {
     const raw = window.localStorage.getItem(PREFS_KEY)
-    if (!raw) return { ...DEFAULT_PREFS, parts: { ...DEFAULT_PREFS.parts }, include: {} }
+    if (!raw) return { ...DEFAULT_PREFS, ...thisYear(), parts: { ...DEFAULT_PREFS.parts }, include: {} }
     const saved = JSON.parse(raw)
     return {
       ...DEFAULT_PREFS,
       ...saved,
+      ...thisYear(),
       parts: { ...DEFAULT_PREFS.parts, ...(saved.parts || {}) },
       include: { ...(saved.include || {}) },
     }
   } catch {
-    return { ...DEFAULT_PREFS, parts: { ...DEFAULT_PREFS.parts }, include: {} }
+    return { ...DEFAULT_PREFS, ...thisYear(), parts: { ...DEFAULT_PREFS.parts }, include: {} }
   }
 }
 
@@ -322,11 +327,18 @@ export default function FinancePage({ onBack }) {
   }
   const months = useMemo(() => (data ? monthOptions(data.snapshot, data.paymentRecords) : []), [data])
   const years = useMemo(() => {
-    const set = new Set(months.map((m) => Number(m.slice(0, 4))))
+    const set = new Set([...months.map((m) => Number(m.slice(0, 4))), new Date().getFullYear()])   // ปีนี้มีปุ่มเสมอ แม้ต้นปียังไม่มีข้อมูล
     return [...set].sort((a, b) => b - a)
   }, [months])
 
-  const setPart = (key, on) => setPrefs((p) => ({ ...p, parts: { ...p.parts, [key]: on } }))
+  const setPart = (key, on) => setPrefs((p) => {
+    const next = { ...p, parts: { ...p.parts, [key]: on } }
+    if (key !== 'company') return next
+    // สลับส่วนเงินทุนบริษัท: ล้างติ๊กรายสัญญาของสัญญากลุ่มนี้ ไม่งั้นติ๊กที่ค้างจากก่อนหน้าทำให้สัญญายังขึ้นว่านับทั้งที่ยอดเป็นศูนย์
+    const include = { ...p.include }
+    for (const r of summary?.rows || []) if (r.interestReceipts) delete include[r.id]
+    return { ...next, include }
+  })
   const setInclude = (id, on, defaultIncluded) => setPrefs((p) => {
     const include = { ...p.include }
     if (on === defaultIncluded) delete include[id]
@@ -392,7 +404,7 @@ export default function FinancePage({ onBack }) {
       <div style={{ marginBottom: 16 }}>
         <h1 style={{ fontSize: 22, fontWeight: 800, color: BRAND.textPri, margin: 0 }}>สรุปรายได้สุทธิของบริษัท</h1>
         <div style={{ fontSize: 12, color: BRAND.textSec, marginTop: 4 }}>
-          รายได้ตามใบเสร็จที่บริษัทออกใน FlowAccount (ค่าบริการนายหน้าและประสานงาน) ทุกสัญญา ยกเว้นสัญญาที่ใช้เงินทุนของบริษัท · หักค่าใช้จ่ายบริษัทจาก FlowAccount ตามเอกสาร EXP หรือตามงบกำไรขาดทุน (เลือกในการ์ดค่าใช้จ่าย) · หักค่าจ้างพนักงานตามไฟล์รายงานจ่ายเงินเดือน (การ์ดค่าจ้างพนักงาน)
+          รายได้ตามใบเสร็จที่บริษัทออกใน FlowAccount (ค่าบริการนายหน้าและประสานงาน) และดอกเบี้ยของสัญญาที่ใช้เงินทุนของบริษัท · หักค่าใช้จ่ายบริษัทจาก FlowAccount ตามเอกสาร EXP หรือตามงบกำไรขาดทุน (เลือกในการ์ดค่าใช้จ่าย) · หักค่าจ้างพนักงานตามไฟล์รายงานจ่ายเงินเดือน (การ์ดค่าจ้างพนักงาน)
         </div>
       </div>
 
@@ -417,10 +429,10 @@ export default function FinancePage({ onBack }) {
           {/* ช่วงเวลา */}
           <div className="fin-no-print" style={{ ...card, display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginBottom: 12, padding: '12px 16px' }}>
             <span style={{ fontSize: 12, color: BRAND.textSec, fontWeight: 700 }}>ช่วงเวลา</span>
-            <button style={btn(prefs.preset === 'all')} onClick={() => setPrefs((p) => ({ ...p, preset: 'all' }))}>ทั้งหมด</button>
             {years.map((y) => (
               <button key={y} style={btn(prefs.preset === 'year' && Number(prefs.year) === y)} onClick={() => setPrefs((p) => ({ ...p, preset: 'year', year: y }))}>ปี {y + 543}</button>
             ))}
+            <button style={btn(prefs.preset === 'all')} onClick={() => setPrefs((p) => ({ ...p, preset: 'all' }))}>ทุกปีรวมกัน</button>
             <button style={btn(prefs.preset === 'custom')} onClick={() => setPrefs((p) => ({ ...p, preset: 'custom', from: p.from || months[0] || '', to: p.to || months[months.length - 1] || '' }))}>กำหนดเอง</button>
             {prefs.preset === 'custom' && (
               <>
@@ -502,7 +514,7 @@ export default function FinancePage({ onBack }) {
           <div style={{ ...card, padding: 0, overflow: 'hidden', marginBottom: 12 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '14px 18px 8px' }}>
               <div style={{ fontSize: 13, fontWeight: 800, color: BRAND.textPri }}>รายสัญญา</div>
-              <div style={{ fontSize: 11, color: BRAND.textMut }}>ติ๊กช่องซ้ายสุดเพื่อเลือกว่าจะนับสัญญานั้นเป็นรายได้หรือไม่ · ค่าเริ่มต้นไม่นับสัญญาที่ใช้เงินทุนของบริษัท สัญญาที่ยกเลิก และรายการที่ซ่อนในระบบ</div>
+              <div style={{ fontSize: 11, color: BRAND.textMut }}>ติ๊กช่องซ้ายสุดเพื่อเลือกว่าจะนับสัญญานั้นเป็นรายได้หรือไม่ · สัญญาที่ใช้เงินทุนของบริษัทนับเฉพาะดอกเบี้ย · ค่าเริ่มต้นไม่นับสัญญาที่ยกเลิกและรายการที่ซ่อนในระบบ</div>
               <div style={{ flex: 1 }} />
               {Object.keys(prefs.include).length > 0 && <button className="fin-no-print" style={btn(false)} onClick={resetIncludes}>คืนค่าเริ่มต้น</button>}
             </div>
@@ -515,6 +527,7 @@ export default function FinancePage({ onBack }) {
                     <th style={{ ...thStyle, textAlign: 'right' }}>วงเงิน</th>
                     <th style={thStyle}>สถานะ</th>
                     <th style={{ ...thStyle, textAlign: 'right' }}>ใบเสร็จรับเงิน (FlowAccount)</th>
+                    <th style={{ ...thStyle, textAlign: 'right' }}>ดอกเบี้ย (เงินทุนบริษัท)</th>
                     <th style={{ ...thStyle, textAlign: 'right' }}>หักล่วงหน้าวันทำสัญญา</th>
                     <th style={{ ...thStyle, textAlign: 'right' }}>ดอกเบี้ยตามสลิป</th>
                     <th style={{ ...thStyle, textAlign: 'right' }}>นับเป็นรายได้</th>
@@ -541,12 +554,16 @@ export default function FinancePage({ onBack }) {
                         {r.feeDocs.map((d) => (
                           <div key={d.serial} style={{ fontSize: 11, color: BRAND.textMut }}>{d.serial} · {thaiDate(d.date)}{r.interestReceipts ? '' : ` · ${baht(d.total)}`}</div>
                         ))}
-                        {/* สัญญาเงินทุนบริษัท (เจ้าของแจ้ง 17 ธ.ค. 2569): ใบเสร็จเป็นใบเสร็จค่าดอกเบี้ย ยอดอยู่ในช่องดอกเบี้ยแล้ว ไม่แสดงซ้ำ */}
-                        {r.interestReceipts && r.feeDocs.length > 0 && <div style={{ fontSize: 11, color: BRAND.textSec }}>ใบเสร็จค่าดอกเบี้ย ไม่มีค่านายหน้า · ยอดอยู่ในช่องหักล่วงหน้าและดอกเบี้ยตามสลิป</div>}
+                        {/* สัญญาเงินทุนบริษัท (เจ้าของแจ้ง 17 ธ.ค. 2569): ใบเสร็จเป็นใบเสร็จค่าดอกเบี้ย ยอดอยู่ในช่องดอกเบี้ย (เงินทุนบริษัท) ช่องเดียว ไม่แสดงซ้ำ */}
+                        {r.interestReceipts && r.feeDocs.length > 0 && <div style={{ fontSize: 11, color: BRAND.textSec }}>ใบเสร็จค่าดอกเบี้ย ไม่มีค่านายหน้า</div>}
                         {r.advanceEstimate > 0 && <div style={{ fontSize: 11, color: BRAND.textSec }}>ค่านายหน้า {baht(r.serviceEstimate)} + Advance 2% {baht(r.advanceEstimate)}</div>}
                       </td>
-                      <td style={numStyle}>{baht(r.upfront)}</td>
-                      <td style={numStyle}>{baht(r.interest)}</td>
+                      <td style={numStyle}>
+                        {r.interestReceipts ? baht(r.companyInterest) : '—'}
+                        {r.interestReceipts && r.upfront > 0 && <div style={{ fontSize: 11, color: BRAND.textMut }}>หักล่วงหน้า {baht(r.upfront)} + ตามสลิป {baht(r.interest)}</div>}
+                      </td>
+                      <td style={numStyle}>{r.interestReceipts ? '—' : baht(r.upfront)}</td>
+                      <td style={numStyle}>{r.interestReceipts ? '—' : baht(r.interest)}</td>
                       <td style={{ ...numStyle, fontWeight: 800, color: r.included ? BRAND.gold : BRAND.textMut }}>{r.included ? baht(r.counted) : '—'}</td>
                       <td style={{ ...tdStyle, fontSize: 11, color: BRAND.textSec, maxWidth: 260 }}>{[r.excludeReason, r.note].filter(Boolean).join(' · ')}</td>
                     </tr>
@@ -563,18 +580,20 @@ export default function FinancePage({ onBack }) {
                       <td style={numStyle}><div style={{ fontWeight: 700 }}>{baht(r.total)}</div><div style={{ fontSize: 11, color: BRAND.textMut }}>{r.serial} · {thaiDate(r.date)}</div></td>
                       <td style={numStyle}>—</td>
                       <td style={numStyle}>—</td>
+                      <td style={numStyle}>—</td>
                       <td style={{ ...numStyle, fontWeight: 800, color: BRAND.gold }}>{summary.includeUnmatched && summary.parts.fee ? baht(r.total) : '—'}</td>
                       <td style={{ ...tdStyle, fontSize: 11, color: BRAND.textSec }}>{r.note || 'ตรวจว่าเป็นสัญญาไหน'}</td>
                     </tr>
                   ))}
                   {summary.rows.length === 0 && (
-                    <tr><td colSpan={9} style={{ ...tdStyle, textAlign: 'center', color: BRAND.textMut }}>ไม่มีสัญญาในช่วงที่เลือก</td></tr>
+                    <tr><td colSpan={10} style={{ ...tdStyle, textAlign: 'center', color: BRAND.textMut }}>ไม่มีสัญญาในช่วงที่เลือก</td></tr>
                   )}
                 </tbody>
                 <tfoot>
                   <tr>
                     <td style={{ ...tdStyle, fontWeight: 800 }} colSpan={4}>รวมที่นับ (สัญญา {summary.counts.included} ฉบับ)</td>
                     <td style={{ ...numStyle, fontWeight: 800 }}>{baht(summary.totals.fee + summary.totals.unmatched)}</td>
+                    <td style={{ ...numStyle, fontWeight: 800 }}>{baht(summary.totals.company)}</td>
                     <td style={{ ...numStyle, fontWeight: 800 }}>{baht(summary.totals.upfront)}</td>
                     <td style={{ ...numStyle, fontWeight: 800 }}>{baht(summary.totals.interest)}</td>
                     <td style={{ ...numStyle, fontWeight: 800, color: BRAND.gold }}>{baht(summary.totals.income)}</td>
@@ -762,7 +781,7 @@ export default function FinancePage({ onBack }) {
                       {pnlNote(p) && <div style={{ fontSize: 11, color: BRAND.textMut, marginTop: 2 }}>{pnlNote(p)}</div>}
                     </div>
                   ))}
-                  <div style={{ fontSize: 11, color: BRAND.textMut, marginTop: 6 }}>รายได้ตามงบรวมดอกเบี้ยของสัญญาเงินทุนบริษัทด้วย จึงสูงกว่ารายได้ที่นับในหน้านี้</div>
+                  {!summary.parts.company && <div style={{ fontSize: 11, color: BRAND.textMut, marginTop: 6 }}>รายได้ตามงบรวมดอกเบี้ยของสัญญาเงินทุนบริษัทด้วย จึงสูงกว่ารายได้ที่นับในหน้านี้</div>}
                   {pnlMode && (
                     <div style={{ fontSize: 11, color: BRAND.textMut, marginTop: 4 }}>
                       เอกสาร EXP ในช่วงเดียวกันรวม ฿{baht(summary.totals.expenseDocs)} ({summary.counts.expenses} ฉบับ)

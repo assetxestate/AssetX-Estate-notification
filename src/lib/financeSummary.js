@@ -39,17 +39,26 @@ export const INCOME_PARTS = Object.freeze([
     defaultOn: true,
   },
   {
+    // เจ้าของสั่ง 22 ธ.ค. 2569: สัญญาที่ใช้เงินทุนบริษัทนับเป็นรายได้เฉพาะค่าดอกเบี้ย (เดิมไม่นับทั้งสัญญาตามโจทย์ 12 ธ.ค.)
+    // แยกจากสองส่วนล่างซึ่งเป็นเงินของนายทุน · ไม่ติ๊ก = ไม่นับสัญญาเหล่านี้แบบเดิม
+    key: 'company',
+    label: 'ดอกเบี้ยจากสัญญาเงินทุนบริษัท',
+    source: 'FlowAccount',
+    note: 'ใบเสร็จค่าดอกเบี้ยของสัญญาที่บริษัทใช้เงินทุนของตัวเอง ดอกเบี้ยเป็นของบริษัท ไม่มีค่านายหน้า',
+    defaultOn: true,
+  },
+  {
     key: 'upfront',
     label: 'ดอกเบี้ย/ค่าตอบแทนที่หักล่วงหน้าวันทำสัญญา',
     source: 'ระบบ',
-    note: 'งวดที่ระบุว่าหักล่วงหน้าในตารางชำระ และยอดหักล่วงหน้าที่บันทึกในใบเบิกจ่าย · เงินส่วนนี้โดยปกติเป็นของนายทุน ติ๊กเมื่อต้องการนับเป็นรายได้',
+    note: 'งวดที่ระบุว่าหักล่วงหน้าในตารางชำระ และยอดหักล่วงหน้าที่บันทึกในใบเบิกจ่าย ไม่รวมสัญญาเงินทุนบริษัท · เงินส่วนนี้โดยปกติเป็นของนายทุน ติ๊กเมื่อต้องการนับเป็นรายได้',
     defaultOn: false,
   },
   {
     key: 'interest',
     label: 'ดอกเบี้ยรายงวดตามสลิป (รวมชำระเพิ่มและวงเงินเพิ่ม)',
     source: 'ระบบ',
-    note: 'ยอดที่ลูกค้าโอนจริงตามสลิป ไม่รวมงวดหักล่วงหน้า · เงินส่วนนี้โดยปกติเป็นของนายทุน',
+    note: 'ยอดที่ลูกค้าโอนจริงตามสลิป ไม่รวมงวดหักล่วงหน้าและสัญญาเงินทุนบริษัท · เงินส่วนนี้โดยปกติเป็นของนายทุน',
     defaultOn: false,
   },
 ])
@@ -73,7 +82,7 @@ export const DEFAULT_PREFS = Object.freeze({
   year: null,             // ใช้กับ preset year (ค.ศ.)
   from: '',               // YYYY-MM ใช้กับ preset custom
   to: '',                 // YYYY-MM
-  parts: Object.freeze({ fee: true, upfront: false, interest: false }),
+  parts: Object.freeze({ fee: true, company: true, upfront: false, interest: false }),
   include: Object.freeze({}),   // { [contractId]: true|false } ทับค่าเริ่มต้นรายสัญญา
   includeUnmatched: true,       // ใบเสร็จที่ไม่ตรงกับสัญญาในระบบ ยังนับเป็นรายได้บริษัท
   expenseBasis: 'docs',         // docs | pnl (ดู EXPENSE_BASES)
@@ -357,10 +366,11 @@ export function expenseDocTags(doc) {
 // เหตุผลที่ไม่นับเป็นค่าเริ่มต้น (ว่าง = นับ)
 // แถวที่ซ่อนในระบบ (is_cancelled ไม่มีสถานะ) = ไม่ใช่สัญญาที่มีผล — เจ้าของยืนยัน 12 ธ.ค. 2569 ว่ารายการแบบนี้คือดีลที่ไม่ได้ทำจริง
 // แม้ FlowAccount ยังมีใบเสร็จก็ไม่นับ (เอกสารนั้นต้องไปยกเลิกใน FlowAccount)
-export function defaultExcludeReason(contract) {
-  if (contract.incomeType === 'company') return 'เงินทุนของบริษัท'
+// companyCounted = ติ๊กส่วน "ดอกเบี้ยจากสัญญาเงินทุนบริษัท" (ค่าเริ่มต้น) · ไม่ติ๊ก = สัญญาเงินทุนบริษัทไม่นับแบบเดิม
+export function defaultExcludeReason(contract, { companyCounted = true } = {}) {
   if (contract.status === 'voided') return 'สัญญายกเลิก'
   if (contract.status === 'hidden') return 'ซ่อน/ยกเลิกในระบบ — ไม่ใช่สัญญาที่มีผล'
+  if (contract.incomeType === 'company' && !companyCounted) return 'เงินทุนของบริษัท'
   return ''
 }
 
@@ -585,6 +595,7 @@ export function buildFinanceSummary(input = {}, prefs = DEFAULT_PREFS) {
     // ขึ้นทั้งช่องใบเสร็จและช่องดอกเบี้ย จึงไม่นับใบเสร็จเป็นค่าบริการ เก็บไว้แสดงเป็นหลักฐานของดอกเบี้ย (interestReceipts)
     const interestReceipts = c.incomeType === 'company'
     const fee = interestReceipts ? 0 : receiptTotal
+    const companyInterest = interestReceipts ? receiptTotal : 0   // ดอกเบี้ยที่เป็นรายได้ของบริษัท ตามใบเสร็จ (22 ธ.ค. 2569)
 
     let upfront = 0
     let interest = 0
@@ -622,7 +633,7 @@ export function buildFinanceSummary(input = {}, prefs = DEFAULT_PREFS) {
     const advanceEstimate = c.incomeType === 'commission' && fee > 0
       ? Math.min(fee, round2((c.principal + topupPrincipal) * ADVANCE_RATE))
       : 0
-    let excludeReason = defaultExcludeReason(c)
+    let excludeReason = defaultExcludeReason(c, { companyCounted: parts.company })
     // แถวซ่อน/ยกเลิกที่ FlowAccount ยังมีใบเสร็จ: แสดงไว้ให้เห็นจนกว่าเอกสารฝั่ง FlowAccount จะถูกยกเลิก (ซิงก์ใหม่แล้วแถวจะหายเอง)
     let note = (c.status === 'hidden' || c.status === 'voided') && receiptTotal > 0
       ? 'FlowAccount ยังมีใบเสร็จของรายการนี้ — ยกเลิกใบเสร็จ/ใบแจ้งหนี้ใน FlowAccount แล้วซิงก์ใหม่ แถวนี้จะหายไป'
@@ -638,18 +649,20 @@ export function buildFinanceSummary(input = {}, prefs = DEFAULT_PREFS) {
     if (interestReceipts) {
       const inSystem = round2(upfront + interest)
       // ใบเสร็จค่าดอกเบี้ยกับดอกเบี้ยในระบบควรเท่ากัน · ไม่เท่า = เอกสารหรือสลิปขาด/อยู่คนละงวด ให้เจ้าของตรวจ ระบบไม่เลือกตัวเลขให้เอง
-      if (receiptTotal > 0 && receiptTotal !== inSystem) {
+      // มีสำเนาแต่ยังไม่มีใบเสร็จของดอกเบี้ยที่รับแล้ว = ยังไม่ถูกนับ ต้องเตือนด้วย
+      if (snapshot && receiptTotal !== inSystem) {
         note = [note, `ใบเสร็จค่าดอกเบี้ยรวม ${formatAmount(receiptTotal)} ไม่เท่ากับดอกเบี้ยในระบบ ${formatAmount(inSystem)} (หักล่วงหน้า + สลิป) — ตรวจเอกสาร`].filter(Boolean).join(' · ')
       }
       // สั่งนับสัญญานี้แต่ไม่ได้ติ๊กส่วนดอกเบี้ย = นับได้ศูนย์ บอกไว้ไม่ให้งง
-      if (included && inSystem > 0 && round2((parts.upfront ? upfront : 0) + (parts.interest ? interest : 0)) === 0) {
-        note = [note, 'ดอกเบี้ยของสัญญานี้นับเมื่อติ๊กดอกเบี้ยหักล่วงหน้าหรือดอกเบี้ยรายงวดตามสลิป'].filter(Boolean).join(' · ')
+      if (included && receiptTotal > 0 && !parts.company) {
+        note = [note, 'ดอกเบี้ยของสัญญานี้นับเมื่อติ๊กดอกเบี้ยจากสัญญาเงินทุนบริษัท'].filter(Boolean).join(' · ')
       }
     }
 
-    const counted = included
-      ? round2((parts.fee ? fee : 0) + (parts.upfront ? upfront : 0) + (parts.interest ? interest : 0))
-      : 0
+    // สัญญาเงินทุนบริษัทนับจากใบเสร็จค่าดอกเบี้ยทางเดียว ไม่ผ่านส่วนหักล่วงหน้า/สลิป (เงินก้อนเดียวกัน) จึงไม่มีทางนับซ้ำ
+    let counted = 0
+    if (included && interestReceipts) counted = parts.company ? companyInterest : 0
+    else if (included) counted = round2((parts.fee ? fee : 0) + (parts.upfront ? upfront : 0) + (parts.interest ? interest : 0))
 
     rows.push({
       ...c,
@@ -658,6 +671,7 @@ export function buildFinanceSummary(input = {}, prefs = DEFAULT_PREFS) {
       fee,
       receiptTotal,
       interestReceipts,
+      companyInterest,
       advanceEstimate,
       serviceEstimate: round2(fee - advanceEstimate),
       upfront,
@@ -677,11 +691,14 @@ export function buildFinanceSummary(input = {}, prefs = DEFAULT_PREFS) {
   const unmatchedTotal = round2(unmatchedReceipts.reduce((s, r) => s + (Number(r.total) || 0), 0))
   const sumRows = (key) => round2(rows.filter((r) => r.included).reduce((s, r) => s + r[key], 0))
   const feeTotal = sumRows('fee')
-  const upfrontTotal = sumRows('upfront')
-  const interestTotal = sumRows('interest')
+  const companyTotal = sumRows('companyInterest')
+  // ดอกเบี้ยของนายทุนเท่านั้น — ของสัญญาเงินทุนบริษัทอยู่ใน companyTotal แล้ว
+  const sumInvestor = (key) => round2(rows.filter((r) => r.included && !r.interestReceipts).reduce((s, r) => s + r[key], 0))
+  const upfrontTotal = sumInvestor('upfront')
+  const interestTotal = sumInvestor('interest')
   const unmatchedCounted = parts.fee && includeUnmatched ? unmatchedTotal : 0
   const income = round2(
-    (parts.fee ? feeTotal : 0) + (parts.upfront ? upfrontTotal : 0) + (parts.interest ? interestTotal : 0) + unmatchedCounted,
+    (parts.fee ? feeTotal : 0) + (parts.company ? companyTotal : 0) + (parts.upfront ? upfrontTotal : 0) + (parts.interest ? interestTotal : 0) + unmatchedCounted,
   )
 
   const expenses = (snapshot?.expenses || []).filter((e) => !isVoid(e) && inPeriod(e.date, period))
@@ -770,6 +787,7 @@ export function buildFinanceSummary(input = {}, prefs = DEFAULT_PREFS) {
     unmatchedTotal,
     totals: {
       fee: feeTotal,
+      company: companyTotal,          // ดอกเบี้ยจากสัญญาเงินทุนบริษัทที่นับ (ตามใบเสร็จ)
       advanceEstimate: sumRows('advanceEstimate'),
       upfront: upfrontTotal,
       interest: interestTotal,
@@ -806,6 +824,7 @@ export function buildFinanceSummary(input = {}, prefs = DEFAULT_PREFS) {
 export function describeFormula(summary) {
   const parts = []
   if (summary.parts.fee) parts.push('ค่าบริการตามใบเสร็จ FlowAccount')
+  if (summary.parts.company) parts.push('ดอกเบี้ยจากสัญญาเงินทุนบริษัท')
   if (summary.parts.upfront) parts.push('ดอกเบี้ยหักล่วงหน้า')
   if (summary.parts.interest) parts.push('ดอกเบี้ยรายงวดตามสลิป')
   const income = parts.length ? parts.join(' + ') : '(ยังไม่เลือกส่วนประกอบรายได้)'

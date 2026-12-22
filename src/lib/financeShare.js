@@ -85,7 +85,7 @@ const isPlainObject = (v) => v !== null && typeof v === 'object' && !Array.isArr
 const isNumberOrNull = (v) => v === null || (typeof v === 'number' && Number.isFinite(v))
 
 // ชื่อสั้นของส่วนประกอบรายได้ในก้อนรายงาน (ป้ายเต็มอยู่ใน INCOME_PARTS ของ financeSummary.js)
-const INCOME_SHORT = Object.freeze({ fee: 'ค่าบริการตามใบเสร็จ', upfront: 'หักล่วงหน้า', interest: 'ดอกเบี้ยตามสลิป', unmatched: 'ใบเสร็จที่ไม่ตรงสัญญา' })
+const INCOME_SHORT = Object.freeze({ fee: 'ค่าบริการตามใบเสร็จ', company: 'ดอกเบี้ยเงินทุนบริษัท', upfront: 'หักล่วงหน้า', interest: 'ดอกเบี้ยตามสลิป', unmatched: 'ใบเสร็จที่ไม่ตรงสัญญา' })
 
 // ตัวเลือกที่ก้อนรายงานถูกแช่แข็งด้วย (ช่วงเวลา · ส่วนรายได้ที่ติ๊ก · วิธีหักค่าใช้จ่าย · หักค่าจ้างไหม) เป็นข้อความบรรทัดเดียว
 // เจ้าของเจอ 15 ธ.ค. 2569 ว่าลิงก์กับหน้า /finance ไม่ตรงกัน เพราะลิงก์สร้างตอนติ๊กต่างจากตอนดูหน้า — แผงจึงต้องบอกตัวเลือกของลิงก์แต่ละลิงก์ และของที่จะสร้างใหม่
