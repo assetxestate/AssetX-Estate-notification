@@ -40,26 +40,29 @@ export const INCOME_PARTS = Object.freeze([
   },
   {
     // เจ้าของสั่ง 22 ธ.ค. 2569: สัญญาที่ใช้เงินทุนบริษัทนับเป็นรายได้เฉพาะค่าดอกเบี้ย (เดิมไม่นับทั้งสัญญาตามโจทย์ 12 ธ.ค.)
-    // แยกจากสองส่วนล่างซึ่งเป็นเงินของนายทุน · ไม่ติ๊ก = ไม่นับสัญญาเหล่านี้แบบเดิม
+    // แยกจาก INVESTOR_PARTS ซึ่งเป็นเงินของนายทุน · ไม่ติ๊ก = ไม่นับสัญญาเหล่านี้แบบเดิม
     key: 'company',
     label: 'ดอกเบี้ยจากสัญญาเงินทุนบริษัท',
     source: 'FlowAccount',
     note: 'ใบเสร็จค่าดอกเบี้ยของสัญญาที่บริษัทใช้เงินทุนของตัวเอง ดอกเบี้ยเป็นของบริษัท ไม่มีค่านายหน้า',
     defaultOn: true,
   },
+])
+
+// เงินของนายทุน — แสดงให้ดูเท่านั้น นับเป็นรายได้บริษัทไม่ได้ (เจ้าของสั่ง 22 ธ.ค. 2569: ยอดหักล่วงหน้าของสัญญาที่ไม่ใช่เงินทุนบริษัท
+// "ไม่สามารถนำมาคิดเป็นรายได้บริษัทได้" · ดอกเบี้ยตามสลิปเป็นเงินของนายทุนเช่นกัน) · เดิมติ๊กนับได้ ค่าที่ติ๊กค้างในเครื่องถูกเพิกเฉย
+export const INVESTOR_PARTS = Object.freeze([
   {
     key: 'upfront',
     label: 'ดอกเบี้ย/ค่าตอบแทนที่หักล่วงหน้าวันทำสัญญา',
     source: 'ระบบ',
-    note: 'งวดที่ระบุว่าหักล่วงหน้าในตารางชำระ และยอดหักล่วงหน้าที่บันทึกในใบเบิกจ่าย ไม่รวมสัญญาเงินทุนบริษัท · เงินส่วนนี้โดยปกติเป็นของนายทุน ติ๊กเมื่อต้องการนับเป็นรายได้',
-    defaultOn: false,
+    note: 'งวดที่ระบุว่าหักล่วงหน้าในตารางชำระ และยอดหักล่วงหน้าที่บันทึกในใบเบิกจ่าย ไม่รวมสัญญาเงินทุนบริษัท',
   },
   {
     key: 'interest',
     label: 'ดอกเบี้ยรายงวดตามสลิป (รวมชำระเพิ่มและวงเงินเพิ่ม)',
     source: 'ระบบ',
-    note: 'ยอดที่ลูกค้าโอนจริงตามสลิป ไม่รวมงวดหักล่วงหน้าและสัญญาเงินทุนบริษัท · เงินส่วนนี้โดยปกติเป็นของนายทุน',
-    defaultOn: false,
+    note: 'ยอดที่ลูกค้าโอนจริงตามสลิป ไม่รวมงวดหักล่วงหน้าและสัญญาเงินทุนบริษัท',
   },
 ])
 
@@ -82,7 +85,7 @@ export const DEFAULT_PREFS = Object.freeze({
   year: null,             // ใช้กับ preset year (ค.ศ.)
   from: '',               // YYYY-MM ใช้กับ preset custom
   to: '',                 // YYYY-MM
-  parts: Object.freeze({ fee: true, company: true, upfront: false, interest: false }),
+  parts: Object.freeze({ fee: true, company: true }),
   include: Object.freeze({}),   // { [contractId]: true|false } ทับค่าเริ่มต้นรายสัญญา
   includeUnmatched: true,       // ใบเสร็จที่ไม่ตรงกับสัญญาในระบบ ยังนับเป็นรายได้บริษัท
   expenseBasis: 'docs',         // docs | pnl (ดู EXPENSE_BASES)
@@ -563,7 +566,8 @@ export function docsVsPnlNote({ docCount = 0, docTotal = 0, pnlTotal = 0, salary
 
 export function buildFinanceSummary(input = {}, prefs = DEFAULT_PREFS) {
   const period = resolvePeriod(prefs)
-  const parts = { ...DEFAULT_PREFS.parts, ...(prefs.parts || {}) }
+  // รับเฉพาะส่วนที่เป็นรายได้บริษัท — upfront/interest ที่เคยติ๊กไว้ในเครื่องหรือส่งมาตรง ๆ ไม่มีผล
+  const parts = Object.fromEntries(INCOME_PARTS.map((p) => [p.key, Boolean(prefs.parts?.[p.key] ?? p.defaultOn)]))
   const include = prefs.include || {}
   const includeUnmatched = prefs.includeUnmatched !== false
   const includePayroll = prefs.includePayroll !== false
@@ -662,7 +666,7 @@ export function buildFinanceSummary(input = {}, prefs = DEFAULT_PREFS) {
     // สัญญาเงินทุนบริษัทนับจากใบเสร็จค่าดอกเบี้ยทางเดียว ไม่ผ่านส่วนหักล่วงหน้า/สลิป (เงินก้อนเดียวกัน) จึงไม่มีทางนับซ้ำ
     let counted = 0
     if (included && interestReceipts) counted = parts.company ? companyInterest : 0
-    else if (included) counted = round2((parts.fee ? fee : 0) + (parts.upfront ? upfront : 0) + (parts.interest ? interest : 0))
+    else if (included) counted = parts.fee ? fee : 0
 
     rows.push({
       ...c,
@@ -698,7 +702,7 @@ export function buildFinanceSummary(input = {}, prefs = DEFAULT_PREFS) {
   const interestTotal = sumInvestor('interest')
   const unmatchedCounted = parts.fee && includeUnmatched ? unmatchedTotal : 0
   const income = round2(
-    (parts.fee ? feeTotal : 0) + (parts.company ? companyTotal : 0) + (parts.upfront ? upfrontTotal : 0) + (parts.interest ? interestTotal : 0) + unmatchedCounted,
+    (parts.fee ? feeTotal : 0) + (parts.company ? companyTotal : 0) + unmatchedCounted,
   )
 
   const expenses = (snapshot?.expenses || []).filter((e) => !isVoid(e) && inPeriod(e.date, period))
@@ -825,8 +829,6 @@ export function describeFormula(summary) {
   const parts = []
   if (summary.parts.fee) parts.push('ค่าบริการตามใบเสร็จ FlowAccount')
   if (summary.parts.company) parts.push('ดอกเบี้ยจากสัญญาเงินทุนบริษัท')
-  if (summary.parts.upfront) parts.push('ดอกเบี้ยหักล่วงหน้า')
-  if (summary.parts.interest) parts.push('ดอกเบี้ยรายงวดตามสลิป')
   const income = parts.length ? parts.join(' + ') : '(ยังไม่เลือกส่วนประกอบรายได้)'
   const expense = summary.expenseBasis === 'pnl' ? 'ค่าใช้จ่ายตามงบกำไรขาดทุนใน FlowAccount' : 'ค่าใช้จ่ายตามเอกสาร EXP ใน FlowAccount'
   const on = summary.includePayroll && summary.hasPayroll

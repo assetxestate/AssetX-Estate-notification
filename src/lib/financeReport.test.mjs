@@ -93,7 +93,7 @@ test('ค่าเริ่มต้น: รายงานแสดงเฉพ
   assert.deepEqual(m.months, [{ month: '2026-01', total: 31603.93, count: 2 }, { month: '2026-03', total: 30000, count: 1 }])
   assert.deepEqual(m.topVendors, [{ vendor: 'ค่าเช่า', total: 60000, count: 2, share: 97.4 }, { vendor: 'ค่าโทรศัพท์', total: 1603.93, count: 1, share: 2.6 }])
   assert.deepEqual(m.pnlGroups, [])
-  assert.ok(m.notes.some((n) => /ยังไม่รวม: ดอกเบี้ย\/ค่าตอบแทนที่หักล่วงหน้า/.test(n)))
+  assert.ok(m.notes.some((n) => /ไม่รวม: ดอกเบี้ย\/ค่าตอบแทนที่หักล่วงหน้า/.test(n)))
   assert.ok(m.notes.some((n) => /ไม่นับสัญญา 2 ฉบับ/.test(n)))
   assert.ok(m.notes.some((n) => /เทียบงบกำไรขาดทุนของบริษัท ปี 2569: ค่าใช้จ่ายตามงบ 65,000/.test(n)))
   assert.ok(m.notes.some((n) => /ข้อมูล FlowAccount ณ วันที่ 12 ธ.ค. 69/.test(n)))
@@ -118,13 +118,13 @@ test('ค่าเริ่มต้น (22 ธ.ค. 2569): สัญญาเ�
   assert.deepEqual(m.excluded.map((e) => e.name), ['ยกเลิก จริง'])
   assert.ok(m.notes.some((n) => n.startsWith('ดอกเบี้ยจากสัญญาที่ใช้เงินทุนของบริษัท 1 ฉบับ')))
   assert.ok(m.notes.some((n) => /ของสัญญาที่นับ 2 ฉบับ/.test(n)), 'หมายเหตุค่านายหน้าไม่นับสัญญาเงินทุนบริษัท')
-  assert.ok(m.notes.some((n) => n.startsWith('ยังไม่รวม:') && !n.includes('เงินทุนบริษัท')))
+  assert.ok(m.notes.some((n) => n.startsWith('ไม่รวม:') && !n.includes('ดอกเบี้ยจากสัญญาเงินทุนบริษัท')))
   const html = renderManagerReportHtml(m)
   assert.ok(html.includes('ดอกเบี้ย (เงินทุนบริษัท)'))
   // ไม่ติ๊กส่วนนี้: ไม่มีคอลัมน์ และไม่ถูกบอกว่าเป็นเงินของนายทุน
   const off = buildManagerReport(buildFinanceSummary(input, NO_COMPANY), { now })
   assert.ok(!off.columns.some((c) => c.key === 'company'))
-  assert.ok(off.notes.every((n) => !(n.startsWith('ยังไม่รวม:') && n.includes('เงินทุนบริษัท'))))
+  assert.ok(off.notes.every((n) => !(n.startsWith('ไม่รวม:') && n.includes('ดอกเบี้ยจากสัญญาเงินทุนบริษัท'))))
   // ติ๊กดอกเบี้ยของนายทุนด้วย: ยอดของสัญญาเงินทุนบริษัทไม่โผล่ซ้ำในสองคอลัมน์นั้น
   const all = buildManagerReport(buildFinanceSummary(input, { ...DEFAULT_PREFS, parts: { fee: true, company: true, upfront: true, interest: true } }), { now })
   const allRow = all.included.find((r) => r.name === 'สมชาย ทุนบริษัท')
@@ -168,9 +168,9 @@ test('HTML: มีตัวเลขหลัก ชื่อสัญญาท�
   assert.ok(!html.slice(0, exclStart).includes('70,000'), 'ยอดของสัญญาที่ไม่นับไม่อยู่ในส่วนที่นับ')
   assert.ok(!html.includes('<div class="excluded">'), 'มีแถวสีเทาแล้วไม่ต้องมีรายชื่อซ้ำใต้ตาราง')
   assert.ok(/tbody\.excl td \{ color: #9a9a9a; \}/.test(html), 'แถวสีเทาอ่อน')
-  // ส่วนที่ไม่ติ๊ก (ดอกเบี้ยตามสลิป 75,000 ของ A) ไม่โชว์ตัวเลข มีแต่บรรทัด "ยังไม่รวม"
+  // ส่วนที่ไม่ติ๊ก (ดอกเบี้ยตามสลิป 75,000 ของ A) ไม่โชว์ตัวเลข มีแต่บรรทัด "ไม่รวม"
   assert.ok(!html.includes('75,000'))
-  assert.ok(html.includes('ยังไม่รวม: ดอกเบี้ย/ค่าตอบแทนที่หักล่วงหน้าวันทำสัญญา'))
+  assert.ok(html.includes('ไม่รวม: ดอกเบี้ย/ค่าตอบแทนที่หักล่วงหน้าวันทำสัญญา'))
   // ไม่มีรายละเอียดระดับใบหรือรายการในใบ ไม่มีช่องกรอก
   assert.ok(!html.includes('EXP1'))
   assert.ok(!html.includes('ค่าเช่าอาคาร มกราคม'))
@@ -196,18 +196,18 @@ test('HTML: มีตัวเลขหลัก ชื่อสัญญาท�
   assert.ok(html.includes(`<h1>${'สรุปรายได้สุทธิของบริษัท'}</h1>`) && html.includes(COMPANY_NAME), 'ชื่อบริษัทและชื่อรายงานยังอยู่ที่หัว')
 })
 
-test('ติ๊กดอกเบี้ยรายงวด: ส่วนนั้นเข้ารายงานพร้อมคอลัมน์ และยอดเพิ่มตาม summary', () => {
+test('ติ๊กดอกเบี้ยรายงวดค้างจากรุ่นเก่า: ไม่เข้ารายงาน ไม่มีคอลัมน์ ยอดไม่เพิ่ม', () => {
   const summary = buildFinanceSummary(input, { ...NO_COMPANY, parts: { fee: true, company: false, upfront: false, interest: true } })
   const m = buildManagerReport(summary, { now })
-  assert.deepEqual(m.incomeParts.map((p) => p.key), ['fee', 'interest', 'unmatched'])
-  assert.deepEqual(m.columns.map((c) => c.key), ['contract', 'principal', 'fee', 'interest', 'counted'])
-  assert.equal(m.included[0].interest, 75000)
-  assert.equal(m.totals.income, 430000)
-  assert.deepEqual(m.notCounted, ['ดอกเบี้ย/ค่าตอบแทนที่หักล่วงหน้าวันทำสัญญา'])
+  assert.deepEqual(m.incomeParts.map((p) => p.key), ['fee', 'unmatched'])
+  assert.deepEqual(m.columns.map((c) => c.key), ['contract', 'principal', 'fee', 'counted'])
+  assert.equal(m.totals.income, 355000)
   const html = renderManagerReportHtml(m)
-  assert.ok(html.includes('75,000'))
-  assert.ok(html.includes('<th class="num">ดอกเบี้ยตามสลิป</th>'))
-  assert.ok(html.includes('฿430,000'))
+  assert.ok(!html.includes('75,000'))
+  assert.ok(m.notes.some((n) => n.startsWith('ไม่รวม:') && n.includes('เป็นเงินของนายทุน ไม่ใช่รายได้ของบริษัท')))
+  // ลิงก์ที่สร้างก่อนหน้านี้แช่แข็งคอลัมน์ดอกเบี้ยไว้ ยังเปิดได้ตามเดิม
+  const old = { ...m, columns: [...m.columns.slice(0, 3), { key: 'interest', label: 'ดอกเบี้ยตามสลิป', num: true }, m.columns[3]] }
+  assert.ok(renderManagerReportHtml(old).includes('75,000'))
 })
 
 test('หักตามงบที่ไม่ครบ: ค่าใช้จ่ายและสุทธิเป็น — พร้อมเหตุผล ไม่ใช่ 0 · รายเดือนมาจากงบ', () => {
@@ -316,7 +316,7 @@ test('ถ้อยคำกลาง (17 ธ.ค. 2569): รายงานไ�
   assert.ok(def.incomeParts.some((p) => p.label.startsWith('ใบเสร็จรับเงินที่ไม่ตรงกับสัญญาในระบบ (')))
   assert.ok(renderManagerReportHtml(def).includes('<td>รวมค่าใช้จ่ายตามเอกสาร</td>'))
   const pnl = buildManagerReport(buildFinanceSummary(input, cases[1][1]), { now })
-  assert.equal(pnl.formula, 'รายได้สุทธิ = ค่าบริการตามใบเสร็จรับเงิน + ดอกเบี้ยจากสัญญาเงินทุนบริษัท + ดอกเบี้ยหักล่วงหน้า + ดอกเบี้ยรายงวดตามสลิป − ค่าใช้จ่ายตามงบกำไรขาดทุนของบริษัท')
+  assert.equal(pnl.formula, 'รายได้สุทธิ = ค่าบริการตามใบเสร็จรับเงิน + ดอกเบี้ยจากสัญญาเงินทุนบริษัท − ค่าใช้จ่ายตามงบกำไรขาดทุนของบริษัท')
   assert.ok(renderManagerReportHtml(pnl).includes('<td>รวมค่าใช้จ่ายตามงบกำไรขาดทุน (งบรายปี ปี 2569)</td>'))
   const short = buildManagerReport(buildFinanceSummary(input, cases[2][1]), { now })
   assert.ok(short.expenseReason && !short.expenseReason.includes('FlowAccount'))

@@ -9,7 +9,7 @@ import { BRAND } from './lib/config.js'
 import { withAlpha } from './lib/theme.js'
 import { getAllTopups, getContractStatuses, getCustomers, getPaymentAdditions, getPaymentRecords } from './lib/api.js'
 import {
-  DEFAULT_PREFS, EXPENSE_BASES, INCOME_PARTS, INCOME_TYPE_LABEL, PAYROLL_LABEL, PAYROLL_NOTE, RENT_LABEL, RENT_NOTE, buildFinanceSummary, describeFormula, docsVsPnlNote, excludedReasonLine, expenseDocTags, formatAmount, hasExpenseItems, rentOfDoc, isoDay, thaiDate, thaiMonth, validatePayroll, validateSnapshot,
+  DEFAULT_PREFS, EXPENSE_BASES, INCOME_PARTS, INVESTOR_PARTS, INCOME_TYPE_LABEL, PAYROLL_LABEL, PAYROLL_NOTE, RENT_LABEL, RENT_NOTE, buildFinanceSummary, describeFormula, docsVsPnlNote, excludedReasonLine, expenseDocTags, formatAmount, hasExpenseItems, rentOfDoc, isoDay, thaiDate, thaiMonth, validatePayroll, validateSnapshot,
 } from './lib/financeSummary.js'
 import { openManagerReport } from './lib/financeReport.js'
 import FinanceSharePanel from './components/FinanceSharePanel.jsx'
@@ -502,6 +502,16 @@ export default function FinancePage({ onBack }) {
                 )
               })}
             </div>
+            {/* เงินของนายทุน: แสดงให้ดู ไม่มีช่องติ๊ก (เจ้าของสั่ง 22 ธ.ค. 2569) */}
+            <div style={{ marginTop: 12, paddingTop: 10, borderTop: `1px solid ${BRAND.borderLt}` }}>
+              <div style={{ fontSize: 11, fontWeight: 700, color: BRAND.textSec, marginBottom: 4 }}>เงินของนายทุน · แสดงให้ดูเท่านั้น ไม่นับเป็นรายได้บริษัท</div>
+              {INVESTOR_PARTS.map((part) => (
+                <div key={part.key} title={part.note} style={{ display: 'flex', justifyContent: 'space-between', gap: 8, fontSize: 12, color: BRAND.textSec, padding: '3px 0' }}>
+                  <span>{part.label}</span>
+                  <span style={{ whiteSpace: 'nowrap' }}>฿{baht(summary.totals[part.key])}</span>
+                </div>
+              ))}
+            </div>
             {summary.unmatchedReceipts.length > 0 && (
               <label style={{ display: 'flex', gap: 10, alignItems: 'center', marginTop: 10, fontSize: 12, color: BRAND.textPri, cursor: 'pointer' }}>
                 <input className="fin-no-print" type="checkbox" checked={summary.includeUnmatched} onChange={(e) => setPrefs((p) => ({ ...p, includeUnmatched: e.target.checked }))} />
@@ -528,8 +538,8 @@ export default function FinancePage({ onBack }) {
                     <th style={thStyle}>สถานะ</th>
                     <th style={{ ...thStyle, textAlign: 'right' }}>ใบเสร็จรับเงิน (FlowAccount)</th>
                     <th style={{ ...thStyle, textAlign: 'right' }}>ดอกเบี้ย (เงินทุนบริษัท)</th>
-                    <th style={{ ...thStyle, textAlign: 'right' }}>หักล่วงหน้าวันทำสัญญา</th>
-                    <th style={{ ...thStyle, textAlign: 'right' }}>ดอกเบี้ยตามสลิป</th>
+                    <th style={{ ...thStyle, textAlign: 'right' }}>หักล่วงหน้า (ของนายทุน)</th>
+                    <th style={{ ...thStyle, textAlign: 'right' }}>ดอกเบี้ยตามสลิป (ของนายทุน)</th>
                     <th style={{ ...thStyle, textAlign: 'right' }}>นับเป็นรายได้</th>
                     <th style={thStyle}>หมายเหตุ</th>
                   </tr>

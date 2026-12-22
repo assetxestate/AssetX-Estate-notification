@@ -4,7 +4,7 @@
 // กติกา: ตัวเลขทุกตัวมาจาก summary ของ financeSummary.js เท่านั้น ไม่คำนวณใหม่ ไม่ประมาณ · ค่า null (คิดตามงบไม่ได้) แสดง — ห้ามแสดงเป็น 0 ·
 // แสดงเฉพาะส่วนประกอบรายได้ที่ติ๊กนับ สัญญาที่นับ (สัญญาที่ไม่นับบอกแค่ชื่อกับเหตุผล) ยอดค่าใช้จ่ายรายเดือนและผู้รับเงินรายใหญ่ — ไม่มีตารางรายใบ ไม่มีรายการในใบ
 // หน้าต่างพิมพ์ไม่มีตัวแปร CSS ของธีม จึงใช้รหัสสีจริงและสีกลาง (ตามกติกาหน้าพิมพ์ใน CLAUDE.md) · ลิงก์ฟอนต์ไม่บล็อกหน้า
-import { EXPENSE_BASES, INCOME_PARTS, PAYROLL_LABEL, PAYROLL_NOTE, PAYROLL_REASON_BOOKED, RENT_LABEL, RENT_NOTE, describeFormula, formatAmount, thaiDate, thaiMonth } from './financeSummary.js'
+import { EXPENSE_BASES, INCOME_PARTS, INVESTOR_PARTS, PAYROLL_LABEL, PAYROLL_NOTE, PAYROLL_REASON_BOOKED, RENT_LABEL, RENT_NOTE, describeFormula, formatAmount, thaiDate, thaiMonth } from './financeSummary.js'
 
 // ค่าเดียวกับ BRAND_HEX ใน config.js — ไม่ import config.js เพราะใช้ import.meta.env ทำให้เทสต์บน Node ล้ม (แบบเดียวกับ landDocsPrint.js)
 const BRAND_HEX = Object.freeze({ tealDk: '#0E7490', gold: '#F59E0B', orange: '#F97316', pink: '#EC4899' })
@@ -75,8 +75,8 @@ export function buildManagerReport(summary, { now = new Date(), companyName = CO
   const unmatched = Array.isArray(summary.unmatchedReceipts) ? summary.unmatchedReceipts : []
   const unmatchedCounted = Boolean(parts.fee && summary.includeUnmatched && unmatched.length)
   if (unmatchedCounted) incomeParts.push({ key: 'unmatched', label: `ใบเสร็จรับเงินที่ไม่ตรงกับสัญญาในระบบ (${unmatched.length} ฉบับ)`, amount: Number(totals.unmatched) || 0 })
-  // ดอกเบี้ยเงินทุนบริษัทไม่ใช่เงินของนายทุน จึงไม่อยู่ในบรรทัดนี้ — ไม่ติ๊กแล้วสัญญาไปอยู่ในส่วน "ไม่นับสัญญา" พร้อมเหตุผลเอง
-  const notCounted = INCOME_PARTS.filter((p) => !parts[p.key] && p.key !== 'company').map((p) => plainWording(p.label))
+  // เงินของนายทุนไม่นับเสมอ (22 ธ.ค. 2569) · ดอกเบี้ยเงินทุนบริษัทที่ไม่ติ๊ก สัญญาไปอยู่ในส่วน "ไม่นับสัญญา" พร้อมเหตุผลเอง
+  const notCounted = INVESTOR_PARTS.map((p) => plainWording(p.label))
 
   const rows = Array.isArray(summary.rows) ? summary.rows : []
   const contractRow = (r) => ({
@@ -109,8 +109,6 @@ export function buildManagerReport(summary, { now = new Date(), companyName = CO
     ...(parts.fee ? [{ key: 'fee', label: FEE_COLUMN_LABEL, num: true }] : []),
     // ช่วงที่ไม่มีสัญญาเงินทุนบริษัทไม่ต้องมีคอลัมน์ว่าง
     ...(parts.company && rows.some((r) => r.interestReceipts) ? [{ key: 'company', label: COMPANY_COLUMN_LABEL, num: true }] : []),
-    ...(parts.upfront ? [{ key: 'upfront', label: 'หักล่วงหน้าวันทำสัญญา', num: true }] : []),
-    ...(parts.interest ? [{ key: 'interest', label: 'ดอกเบี้ยตามสลิป', num: true }] : []),
     { key: 'counted', label: 'นับเป็นรายได้', num: true },
   ]
 
@@ -186,7 +184,7 @@ export function buildManagerReport(summary, { now = new Date(), companyName = CO
   if (parts.company && companyIncluded.length) {
     notes.push(`ดอกเบี้ยจากสัญญาที่ใช้เงินทุนของบริษัท ${companyIncluded.length} ฉบับ ${formatBaht(totals.company)} บาท ตามใบเสร็จรับเงิน ${companyReceipts} ฉบับ เป็นรายได้ของบริษัท ไม่มีค่านายหน้า`)
   }
-  if (notCounted.length) notes.push(`ยังไม่รวม: ${notCounted.join(' · ')} (เงินส่วนนี้โดยปกติเป็นของนายทุน จึงยังไม่นับเป็นรายได้ของบริษัท)`)
+  notes.push(`ไม่รวม: ${notCounted.join(' · ')} ของสัญญาที่ไม่ได้ใช้เงินทุนบริษัท เพราะเป็นเงินของนายทุน ไม่ใช่รายได้ของบริษัท`)
   if (excluded.length) notes.push(`ไม่นับสัญญา ${excluded.length} ฉบับ: ${excludedByReason.map((x) => `${x.reason} ${x.count} ฉบับ`).join(' · ')}`)
   // คำอธิบายวิธีหักในรายงานสั้นกว่าหน้า /finance (เจ้าของสั่ง 16 ธ.ค. 2569): ตามงบเขียนแค่ "งบกำไรขาดทุนของบริษัท" ไม่บอกว่ารวมค่าเสื่อม/รายการปรับปรุง เพราะรายงานไม่มีตัวเลขของส่วนนั้น
   const basisNote = pnlMode ? 'ค่าใช้จ่ายรวมในงบกำไรขาดทุนของบริษัท' : basis.note

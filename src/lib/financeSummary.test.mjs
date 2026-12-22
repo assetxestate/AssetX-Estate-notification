@@ -128,7 +128,7 @@ test('matchReceipts: ชื่อซ้ำสองสัญญาเลือ�
 })
 
 test('ค่าเริ่มต้น (เจ้าของสั่ง 22 ธ.ค. 2569): สัญญาเงินทุนบริษัทนับเฉพาะดอกเบี้ย · ดอกเบี้ยของนายทุนไม่ถูกนับ', () => {
-  assert.deepEqual(DEFAULT_PREFS.parts, { fee: true, company: true, upfront: false, interest: false })
+  assert.deepEqual(DEFAULT_PREFS.parts, { fee: true, company: true })
   const s = buildFinanceSummary(input, DEFAULT_PREFS)
   const b = s.rows.find((r) => r.id === 'B')
   assert.equal(b.included, true)
@@ -208,7 +208,7 @@ test('ไม่ติ๊กดอกเบี้ยเงินทุนบร�
   assert.equal(s.rows.at(-1).included, false)
 })
 
-test('ติ๊กนับเพิ่ม: หักล่วงหน้า + ดอกเบี้ย · ทับค่าเริ่มต้นรายสัญญา · ไม่นับใบเสร็จนอกระบบ', () => {
+test('เงินของนายทุนนับไม่ได้แม้มีติ๊กค้าง (เจ้าของสั่ง 22 ธ.ค. 2569) · ทับค่าเริ่มต้นรายสัญญา · ไม่นับใบเสร็จนอกระบบ', () => {
   const prefs = {
     ...DEFAULT_PREFS,
     parts: { fee: true, upfront: true, interest: true },
@@ -234,10 +234,13 @@ test('ติ๊กนับเพิ่ม: หักล่วงหน้า + 
   assert.equal(s.totals.upfront, upfront)
   assert.equal(s.totals.interest, interest)
   assert.equal(s.totals.company, company)
-  assert.equal(s.totals.income, fee + company + upfront + interest)
+  assert.equal(s.totals.income, fee + company, 'หักล่วงหน้าและดอกเบี้ยตามสลิปของนายทุนไม่ถูกนับ แม้ส่ง upfront/interest: true')
+  assert.equal(byId.A.counted, byId.A.fee)
+  assert.deepEqual(s.parts, { fee: true, company: true })
   assert.equal(byId.B.counted, 70000 + 280000, 'นับดอกเบี้ยครั้งเดียว เท่ายอดใบเสร็จค่าดอกเบี้ย')
   assert.equal(byId.B.counted, byId.B.receiptTotal)
-  assert.match(describeFormula(s), /ค่าบริการตามใบเสร็จ FlowAccount \+ ดอกเบี้ยจากสัญญาเงินทุนบริษัท \+ ดอกเบี้ยหักล่วงหน้า \+ ดอกเบี้ยรายงวดตามสลิป/)
+  assert.match(describeFormula(s), /ค่าบริการตามใบเสร็จ FlowAccount \+ ดอกเบี้ยจากสัญญาเงินทุนบริษัท − /)
+  assert.doesNotMatch(describeFormula(s), /หักล่วงหน้า|ตามสลิป/)
 })
 
 test('กรองช่วงเวลา: ปี 2569 ตัดใบเสร็จและค่าใช้จ่ายปี 2568 · งบเฉพาะปีที่อยู่ในช่วง', () => {
