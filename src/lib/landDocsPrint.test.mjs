@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import vm from 'node:vm'
 import { emptyKhaifakCase, td21Values, computeKhaifak, poaGroupAmounts } from './landDocs.js'
 import { KHAIFAK_DOCS, printableDocs, renderKhaifakPrintHtml } from './landDocsPrint.js'
 import { normalizeKhaifakCase, validateKhaifak } from './landDocs.js'
@@ -45,7 +46,9 @@ function sampleCase(mutate = () => {}) {
   return c
 }
 
-const render = (c, docs) => renderKhaifakPrintHtml(c, { docs, today: '2026-03-01', origin: 'https://example.test/' })
+const renderRaw = (c, docs) => renderKhaifakPrintHtml(c, { docs, today: '2026-03-01', origin: 'https://example.test/' })
+// ถอด <span class="n"> ที่ครอบตัวเลขในสัญญาออก (มีไว้เลือกขนาดตัวเลขของฟอนต์อย่างเดียว) เพื่อตรวจข้อความได้ตรง ๆ
+const render = (c, docs) => renderRaw(c, docs).replace(/<span class="n">([^<]*)<\/span>/g, '$1')
 
 test('ทุกช่องที่ td21Values เติมมีตำแหน่งและชื่อช่องบนแบบฟอร์ม และไม่มีตำแหน่งที่ไม่มีค่า', () => {
   const c = normalizeKhaifakCase(sampleCase())
@@ -92,6 +95,66 @@ test('ชุดเต็ม: สัญญา 2 ฉบับ ใบสรุป�
   assert.match(html, /getElementById\('font-css'\)/)
 })
 
+// ส่วนสัญญาในหน้าพิมพ์ (ไม่รวม CSS และสคริปต์) · สคริปต์ในหน้าต่างแบ่งหน้า A4 และใส่เลขหน้าอีกที ตรวจด้วยเบราว์เซอร์ใน docs/land-docs.md
+const contractBodies = (html) => html.match(/<div class="contract">[\s\S]*?<\/section>/g) || []
+const textOf = (html) => html.replace(/<\/?(?:span|b)\b[^>]*>/g, '').replace(/<[^>]+>/g, ' ').replace(/[\s\u00a0]+/g, ' ')
+
+test('สัญญาจัดหน้าตามฉบับที่ใช้จริง: ต้นฉบับกับคู่ฉบับต่างกันแค่ป้าย · ฟอนต์ Angsana New มีฟอนต์สำรอง', () => {
+  const html = render(sampleCase((x) => { x.witnesses = ['', ''] }), ['contract'])
+  const [original, copy] = contractBodies(html)
+  assert.equal(contractBodies(html).length, 2)
+  assert.match(original, /<div class="copy-label">ต้นฉบับ<\/div>/)
+  assert.equal(copy.replace('คู่ฉบับ</div>', 'ต้นฉบับ</div>'), original)
+  assert.match(html, /\.contract-sheet \{[^}]*font-family: 'Angsana New', 'Sarabun'/)
+  // เรียงตามฉบับจริง: ป้าย ชื่อสัญญา เลขที่ จำนวนคู่สัญญา ทำที่ วันที่ คู่สัญญา ข้อ 1–9 ปิดท้าย ลายมือชื่อคอลัมน์เดียว
+  const text = textOf(original)
+  const order = ['ต้นฉบับ', 'สัญญาขายฝากที่ดิน', 'สัญญาเลขที่ 00001/06032569', 'คู่สัญญาจำนวน 2 ฉบับ', 'ทำที่ สำนักงานที่ดินจังหวัดนนทบุรี', 'วันที่ 6 มีนาคม พ.ศ. 2569', 'สัญญาฉบับนี้จัดทำขึ้นระหว่าง', 'คู่สัญญาทั้งสองฝ่ายตกลงทำสัญญา',
+    'ข้อ 1.)', 'ข้อ 2.)', '(1) ค่านายหน้า', '(4) ค่าภาษีเงินได้หัก ณ ที่จ่าย', 'ข้อ 3.)', 'ข้อ 9.)', 'คู่สัญญาทั้งสองฝ่ายได้อ่านข้อความ', 'ผู้ขายฝาก ( นายผู้ขาย สมมติ ) วันที่ 06 / 03 / 2569', 'ผู้ซื้อฝาก ( นางสาวผู้ซื้อ สมมติ )', 'พยาน ( ) วันที่']
+  let at = 0
+  for (const part of order) {
+    const found = text.indexOf(part, at)
+    assert.ok(found >= 0, `ไม่พบ "${part}" ในลำดับที่ควรอยู่`)
+    at = found + 1
+  }
+  assert.equal((original.match(/<div class="sign( witness)?">/g) || []).length, 3)
+  // ย่อหน้าปิดท้ายกับลายมือชื่ออยู่ในบล็อกเดียว ไม่แยกหน้ากัน
+  assert.match(original, /<div class="end">\s*<p class="closing">[\s\S]*<div class="signs">/)
+  // วันที่บนบัตร จำนวนกับหน่วย จำนวนเงินเป็นตัวอักษร และคำประสมไม่ถูกตัดบรรทัดกลาง
+  assert.match(original, /<span class="nw">ออกบัตรวันที่ 10 ม\.ค\. 2568<\/span>/)
+  assert.match(original, /<span class="nw">1,500,000 บาท<\/span>/)
+  assert.match(original, /\(<span class="nw">หนึ่งล้าน<\/span><span class="nw">ห้าแสน<\/span><span class="nw">บาทถ้วน<\/span>\)/)
+  for (const word of ['ร้อยละ 1.25', 'ทุกวันที่ 6 ของเดือน', 'ส่งมอบ', 'ค่าใช้จ่าย', 'สินไถ่']) assert.ok(original.includes(`<span class="nw">${word}</span>`), word)
+})
+
+test('ตัวเลขในสัญญาใช้ขนาดเดียวกับ Word ทุกตัว โดยไม่แตะแท็กและรหัสอักขระ', () => {
+  const [sheet] = contractBodies(renderRaw(sampleCase((x) => { x.terms.extraClauses = ["ข้อ 'เพิ่ม' & 7 วัน"] }), ['contract']))
+  assert.match(sheet, /ข้อ &#39;เพิ่ม&#39; &amp; /)
+  assert.match(sheet, /<span class="n">1,500,000<\/span> บาท/)
+  // เหลือตัวเลขนอก <span class="n"> ไม่ได้เลย (ไม่นับแท็กและรหัสอักขระ)
+  const outside = sheet.replace(/<span class="n">[^<]*<\/span>/g, '').replace(/<[^>]*>|&#?\w+;/g, '')
+  assert.doesNotMatch(outside, /\d/)
+  // เอกสารอื่นไม่ใช้ฟอนต์นี้ จึงไม่ถูกแตะ
+  assert.doesNotMatch(renderRaw(sampleCase(), ['summary', 'td21', 'checklist']).replace(/<script>[\s\S]*?<\/script>/g, ''), /class="n"/)
+})
+
+test('สคริปต์จัดหน้าในหน้าต่างพิมพ์: แปลภาษาได้ และไม่อ้างตัวแปรของไฟล์นี้', () => {
+  const html = renderRaw(sampleCase(), ['contract'])
+  const scripts = html.match(/<script>[\s\S]*?<\/script>/g)
+  assert.equal(scripts.length, 1)
+  const code = scripts[0].slice('<script>'.length, -'</script>'.length)
+  assert.doesNotThrow(() => new vm.Script(code))
+  assert.match(code, /หน้า <span class="n">\$\{i \+ 1\}<\/span> จาก/)
+  for (const name of ['esc(', 'prose(', 'nowrap(', 'lineHtml(', 'contractSheet(', 'TD21_', 'KHAIFAK_DOCS']) assert.equal(code.includes(name), false, name)
+})
+
+test('คำแนะนำบนแถบ: สัญญาแบ่งหน้าบนจอแล้ว เอกสารยาวอื่นดูในหน้าต่างพิมพ์', () => {
+  const hintOf = (docs) => render(sampleCase(), docs).match(/<span class="hint">([\s\S]*?)<\/span>/)[1]
+  assert.match(hintOf(['contract']), /สัญญาบนจอแบ่งหน้าตรงกับกระดาษ$/)
+  assert.match(hintOf(['summary']), /100% \(ไม่ย่อให้พอดีหน้า\) · ใบสรุปยอดดูการแบ่งหน้าในหน้าต่างพิมพ์$/)
+  assert.match(hintOf(Object.keys(KHAIFAK_DOCS)), /สัญญาบนจอแบ่งหน้าตรงกับกระดาษ · ใบสรุปยอดและรายการเอกสารดูการแบ่งหน้าในหน้าต่างพิมพ์$/)
+  assert.doesNotMatch(hintOf(['td21']), /แบ่งหน้า/)
+})
+
 test('ด่านตรวจ: มีข้อที่ต้องแก้ = พิมพ์สัญญา ใบสรุปยอด ท.ด.21 ไม่ได้ แต่รายการเอกสารพิมพ์เป็นร่างได้', () => {
   const broken = sampleCase((c) => { c.seller.idNo = '1234567890122' })
   const gate = validateKhaifak(normalizeKhaifakCase(broken), { today: '2026-03-01' })
@@ -124,8 +187,22 @@ test('ข้อความจากผู้ใช้ถูก escape ทุก
   const body = html.replace(/<script>\(function td21LayoutScript[\s\S]*?<\/script>/, '')
   assert.doesNotMatch(body, /<script>alert/)
   assert.match(html, /&lt;script&gt;alert\(1\)&lt;\/script&gt;/)
-  assert.match(html, /ข้อเพิ่ม &quot;ทดสอบ&quot; &amp; &lt;b&gt;ตัวหนา&lt;\/b&gt;<br>บรรทัดสอง/)
+  assert.match(html, /ข้อเพิ่ม &quot;ทดสอบ&quot; &amp; &lt;b&gt;ตัวหนา&lt;\/b&gt;<\/p>\s*<p>บรรทัดสอง<\/p>/)
   assert.doesNotMatch(html, /<i>/)
+  // คำบรรยายสิ่งปลูกสร้างไปอยู่ในแอตทริบิวต์ข้อความและรายการคำห้ามตัดของ ท.ด.21 ด้วย
+  const typed = `บ้าน"><img src=x onerror=alert(1)> เลขที่ 1'"/2`
+  const building = render(sampleCase((x) => { x.property.kind = 'building'; x.property.buildingText = typed }), Object.keys(KHAIFAK_DOCS))
+  assert.doesNotMatch(building, /<img src=x/)
+  assert.match(building, /data-text="[^"<>]*พร้อมบ้าน&quot;&gt;&lt;img src=x[^"<>]*" data-keep="[^"<>]*" data-size=/)
+})
+
+test('ท.ด.21 ทรัพย์มีสิ่งปลูกสร้าง: ช่องอำนาจระบุเลขที่ และส่งรายการคำห้ามตัดครบ เรียงคำยาวก่อน', () => {
+  const html = render(sampleCase((c) => { c.property.kind = 'building'; c.property.buildingText = 'อาคารพาณิชย์ 1 ชั้น เลขที่ 10/2' }), ['td21'])
+  const attr = (name) => html.match(new RegExp(`data-${name}="([^"]*)"`))[1].replace(/&quot;/g, '"')
+  assert.match(attr('text'), /ข้างบนนี้พร้อมอาคารพาณิชย์ 1 ชั้น เลขที่ 10\/2 มีกำหนด 1 ปี จาก/)
+  const keep = JSON.parse(attr('keep'))
+  for (const phrase of ['เลขที่ 10/2', '1 ชั้น', 'มีกำหนด 1 ปี', '1,500,000 บาท', '1,668,750 บาท', 'ผู้รับมอบอำนาจ', 'เจ้าหน้าที่', 'ตลอดจน']) assert.ok(keep.includes(phrase), phrase)
+  assert.deepEqual(keep.map((phrase) => phrase.length), keep.map((phrase) => phrase.length).sort((a, b) => b - a))
 })
 
 test('ท.ด.21 หลายฉบับตามตำบล: แต่ละฉบับมีราคาและสินไถ่ของตัวเอง', () => {

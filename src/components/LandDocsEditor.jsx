@@ -319,6 +319,8 @@ function PersonFields({ value, onChange, kind, signDate }) {
   const age = personAge(p, signDate)
   const forPoa = kind !== 'seller'
   const optional = kind === 'attorney' ? ' (ไม่บังคับ)' : ''
+  // ช่อง ตรอก/ซอย ใน ท.ด.21 พิมพ์ขีดเสมอ (td21PersonFields) · ที่อยู่ของผู้ซื้อฝากยังพิมพ์ครบในสัญญา
+  const laneHint = { buyer: 'พิมพ์ในสัญญา แต่ไม่พิมพ์ใน ท.ด.21', attorney: 'ไม่พิมพ์ใน ท.ด.21' }[kind]
   return (
     <>
       <div className="ld-grid">
@@ -356,8 +358,8 @@ function PersonFields({ value, onChange, kind, signDate }) {
       <div className="ld-grid">
         <Field label="บ้านเลขที่"><TextInput value={address.houseNo} onChange={setAddress('houseNo')} /></Field>
         <Field label="หมู่ที่"><TextInput value={address.moo} onChange={setAddress('moo')} inputMode="numeric" /></Field>
-        <Field label="หมู่บ้าน / อาคาร"><TextInput value={address.village} onChange={setAddress('village')} /></Field>
-        <Field label="ตรอก / ซอย"><TextInput value={address.soi} onChange={setAddress('soi')} /></Field>
+        <Field label="หมู่บ้าน / อาคาร" hint={laneHint}><TextInput value={address.village} onChange={setAddress('village')} /></Field>
+        <Field label="ตรอก / ซอย" hint={laneHint}><TextInput value={address.soi} onChange={setAddress('soi')} /></Field>
         <Field label="ถนน"><TextInput value={address.road} onChange={setAddress('road')} /></Field>
         <PlacePicker value={address} onChange={patchAddress} withPostcode source="ทะเบียนบ้าน" />
       </div>
@@ -632,7 +634,7 @@ export default function LandDocsEditor({ data, onData, c, gate, people, busy, on
             <select value={data.property.use} onChange={(event) => update(['property', 'use'], event.target.value)}><Options table={PROPERTY_USES} empty="— เลือก —" /></select>
           </Field>
           {data.property.kind === 'building' ? (
-            <Field label="สิ่งปลูกสร้าง" full hint="เช่น บ้านเดี่ยว 2 ชั้น จำนวน 1 หลัง บ้านเลขที่ …">
+            <Field label="สิ่งปลูกสร้าง" full hint="เช่น อาคารพาณิชย์ 1 ชั้น เลขที่ … หรือ บ้านเดี่ยว 2 ชั้น จำนวน 1 หลัง เลขที่ … · สัญญาข้อ 1 และ ท.ด.21 พิมพ์ตามช่องนี้">
               <TextInput value={data.property.buildingText} onChange={(v) => update(['property', 'buildingText'], v)} />
             </Field>
           ) : null}
@@ -649,7 +651,7 @@ export default function LandDocsEditor({ data, onData, c, gate, people, busy, on
       </Section>
 
       <Section id="witnesses" index={6} title="พยานในสัญญา" messages={bySection.witnesses}>
-        <p className="ld-hint">ชื่อพิมพ์ในวงเล็บใต้ช่องลงชื่อพยาน · เว้นว่างได้ถ้าจะเขียนเองในวันทำสัญญา</p>
+        <p className="ld-hint">ชื่อพิมพ์ในวงเล็บใต้ช่องลงชื่อพยาน · เว้นว่างได้ถ้าจะเขียนเองในวันทำสัญญา · สัญญามีช่องพยาน 1 ช่อง ถ้าใส่ชื่อครบ 2 คนจะมี 2 ช่อง</p>
         <WitnessInputs names={data.witnesses} onChange={(v) => update(['witnesses'], v)} people={people} onSave={onSaveWitnesses} busy={busy} prefix="" />
       </Section>
 

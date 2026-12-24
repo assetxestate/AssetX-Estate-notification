@@ -326,14 +326,22 @@ export function provinceText(province) {
   return isBangkok(name) ? 'กรุงเทพมหานคร' : `จังหวัด${name}`
 }
 
-// "ตำบลบางเลน อำเภอบางใหญ่ จังหวัดนนทบุรี" · กรุงเทพฯ → "แขวง… เขต… กรุงเทพมหานคร"
-export function localityText({ tambon, amphoe, province } = {}) {
+// แยกเป็นสามส่วน (ตำบล · อำเภอ · จังหวัด พร้อมคำนำหน้า) สำหรับเอกสารที่ขึ้นบรรทัดใหม่ระหว่างส่วน · ส่วนที่ว่างเป็น ''
+export function localityParts({ tambon, amphoe, province } = {}) {
   const labels = placeLabels(province)
   const sub = cleanPlace(tambon)
   const district = cleanPlace(amphoe)
-  return [sub ? `${labels.sub}${sub}` : '', district ? `${labels.district}${district}` : '', provinceText(province)]
-    .filter(Boolean)
-    .join(' ')
+  return {
+    sub: sub ? `${labels.sub}${sub}` : '',
+    district: district ? `${labels.district}${district}` : '',
+    province: provinceText(province),
+  }
+}
+
+// "ตำบลตัวอย่าง อำเภอเมืองนนทบุรี จังหวัดนนทบุรี" · กรุงเทพฯ → "แขวง… เขต… กรุงเทพมหานคร"
+export function localityText(place) {
+  const { sub, district, province } = localityParts(place)
+  return [sub, district, province].filter(Boolean).join(' ')
 }
 
 const withPrefix = (value, prefixes, prefix) => {
@@ -349,7 +357,7 @@ export const mooText = (value) => {
   return text ? `หมู่ที่ ${text}` : ''
 }
 
-// ที่อยู่ต่อจากคำว่า "อยู่บ้านเลขที่": "77 หมู่ที่ 8 ซอยวัดใหม่ ถนนบางกรวย ตำบลบางเลน อำเภอบางใหญ่ จังหวัดนนทบุรี 11140"
+// ที่อยู่ต่อจากคำว่า "อยู่บ้านเลขที่": "99 หมู่ที่ 1 ซอยตัวอย่าง ถนนตัวอย่าง ตำบลบางกร่าง อำเภอเมืองนนทบุรี จังหวัดนนทบุรี 11000"
 export function addressText(address = {}) {
   return [
     cleanText(address.houseNo, 40),

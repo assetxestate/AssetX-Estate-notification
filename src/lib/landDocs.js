@@ -21,7 +21,7 @@ import {
   idDigits,
   isBangkok,
   isValidThaiId,
-  localityText,
+  localityParts,
   moneyText,
   numberText,
   parseIsoDate,
@@ -380,12 +380,29 @@ export function poaGroupAmounts(c, k) {
 
 const subjectText = (c) => (c.property.kind === 'building' ? 'ที่ดินพร้อมสิ่งปลูกสร้าง' : 'ที่ดิน')
 
+// สิ่งปลูกสร้างตามที่กรอก ("อาคารพาณิชย์ 1 ชั้น เลขที่ …") · ตัดคำที่เอกสารเติมให้เองออก กันพิมพ์ซ้ำเมื่อกรอกว่า "พร้อมสิ่งปลูกสร้าง…"
+//   พร้อม… = ท.ด.21 · พร้อมสิ่งปลูกสร้าง… = สัญญาข้อ 1
+const withBuilding = (c) => `พร้อม${cleanText(c.property.buildingText, 200).replace(/^พร้อม\s*/, '') || 'สิ่งปลูกสร้าง'}`
+const buildingDetail = (c) => withBuilding(c).replace(/^พร้อม(?:สิ่งปลูกสร้าง\s*)?/, '')
+
+// ทรัพย์มีสิ่งปลูกสร้าง: ระบุว่าเป็นอะไรและเลขที่เท่าไร ตามใบที่เจ้าของใช้จริง ("ที่ดินแปลงเครื่องหมายข้างบนนี้พร้อมบ้านเดี่ยว จำนวน 1 หลัง เลขที่ …")
 export function poaPowersText(c, k, group) {
   const count = group.deeds.length > 1 ? ` จำนวน ${group.deeds.length} แปลง` : ''
-  return `รับซื้อฝาก${subjectText(c)}แปลงเครื่องหมายข้างบนนี้${count} มีกำหนด ${termText(k.term)} จาก${personName(c.seller)} `
+  const building = c.property.kind === 'building' ? `${count ? ' ' : ''}${withBuilding(c)}` : ''
+  return `รับซื้อฝากที่ดินแปลงเครื่องหมายข้างบนนี้${count}${building} มีกำหนด ${termText(k.term)} จาก${personName(c.seller)} `
     + `ในราคา ${moneyText(group.price)} บาท (${bahtText(group.price)}) `
     + `กำหนดสินไถ่ในราคา ${moneyText(group.redemption)} บาท (${bahtText(group.redemption)}) `
     + 'ตลอดจนให้ถ้อยคำต่าง ๆ ต่อหน้าพนักงานเจ้าหน้าที่ และยินยอมให้ผู้รับมอบอำนาจเข้าทำการแทนในนามตนเอง และหรือเป็นตัวแทนของอีกฝ่ายหนึ่งด้วย'
+}
+
+// คำในช่องอำนาจที่ห้ามถูกตัดคนละบรรทัด: ชื่อผู้ขายฝาก กำหนดเวลา และคำบรรยายสิ่งปลูกสร้าง ("อาคารพาณิชย์" "1 ชั้น" "เลขที่ 10/2" · ตัวตัดคำแยก 10 / 2 ออกจากกัน)
+// ตัวเลขโดด ๆ ไม่ใส่ (จะไปตรงกับกลางจำนวนเงินแล้วทำให้จำนวนเงินถูกตัด) · คำที่ยาวมากปล่อยให้ตัดตามปกติ · จำนวนเงินและคำร่วมกับสัญญาอยู่ใน KEEP_TOGETHER ของตัวพิมพ์
+const POA_WHOLE_WORDS = ['ตลอดจน', 'ต่าง ๆ', 'เจ้าหน้าที่', 'ผู้รับมอบอำนาจ']
+export function poaKeepPhrases(c, k) {
+  const building = c.property.kind === 'building'
+    ? withBuilding(c).slice('พร้อม'.length).match(/[^\s\d]*เลขที่\s?\S+|\d\S* [ก-๙]+|\d+\/\S+|[^\s\d]{4,}/g) || []
+    : []
+  return [...personName(c.seller).split(/\s+/), `มีกำหนด ${termText(k.term)}`, ...POA_WHOLE_WORDS, ...building.filter((phrase) => phrase.length <= 40)].filter(Boolean)
 }
 
 // สระบน-ล่างและวรรณยุกต์ไม่กินที่ในบรรทัด: นับเฉพาะตัวที่กินที่ เพื่อประมาณว่าข้อความอำนาจล้น 4 บรรทัดของแบบฟอร์มหรือไม่
@@ -398,13 +415,12 @@ export function visibleLength(text) {
 const dashIfEmpty = (value) => cleanText(value, 120) || '-'
 const stripLead = (value, pattern) => cleanText(value, 120).replace(pattern, '').trim()
 
+// ช่อง ตรอก/ซอย พิมพ์ขีดเสมอทั้งผู้มอบและผู้รับมอบอำนาจ แม้กรอกหมู่บ้านหรือซอยไว้ (เจ้าของสั่ง 24 ธ.ค. 2569 · ใบที่เคยใช้จริงก็ไม่ได้ระบุ)
 function td21PersonFields(person, start, onIso) {
   const a = person.address || {}
   const digits = idDigits(person.idNo)
   const id = {}
   for (let i = 0; i < 13; i += 1) id[`Text${start + 1 + i}`] = digits[i] || ''
-  const village = cleanText(a.village, 120)
-  const soi = stripLead(a.soi, /^(ซอย|ซ\.)\s*/)
   return {
     [`Text${start}`]: personName(person),
     ...id,
@@ -415,7 +431,7 @@ function td21PersonFields(person, start, onIso) {
     [`Text${start + 18}`]: dashIfEmpty(person.mother),
     [`Text${start + 19}`]: cleanText(a.houseNo, 40),
     [`Text${start + 20}`]: dashIfEmpty(stripLead(a.moo, /^(หมู่ที่|หมู่|ม\.)\s*/)),
-    [`Text${start + 21}`]: dashIfEmpty([village, soi].filter(Boolean).join(' ')),
+    [`Text${start + 21}`]: '-',
     [`Text${start + 22}`]: dashIfEmpty(stripLead(a.road, /^(ถนน|ถ\.)\s*/)),
     [`Text${start + 23}`]: cleanPlace(a.tambon),
     [`Text${start + 24}`]: cleanPlace(a.amphoe),
@@ -458,32 +474,64 @@ export function contractNumber(c) {
   return `${String(running).padStart(5, '0')}/${date}`
 }
 
+// ข้อความสัญญาเป็นบรรทัด ๆ: หนึ่งบรรทัด = รายการชิ้นข้อความ (สตริงธรรมดา หรือ { t, b, w }) ให้ตัวพิมพ์ทำ HTML เอง
+//   b = ตัวหนา ตามจุดที่สัญญาฉบับที่ใช้จริงเน้นไว้ · w = ทั้งชิ้นอยู่บรรทัดเดียวกัน
+//   ขึ้นบรรทัดใหม่เฉพาะจุดที่ฉบับจริงขึ้น ที่เหลือตัดบรรทัดตามความกว้างกระดาษ · text = ข้อความล้วนของทุกบรรทัดต่อกัน
+const bold = (t) => ({ t, b: true })
+const whole = (t) => ({ t, w: true })
+// ชื่อและที่อยู่: ขึ้นบรรทัดใหม่ได้เฉพาะตรงเว้นวรรค และเลขอยู่กับคำหน้าเสมอ ("หมู่ที่ 1" "จังหวัดนนทบุรี 11000")
+export const wordRuns = (text, extra = {}) => text.split(/ (?!\d)/).flatMap((word, i) => (i ? [' ', { ...extra, ...whole(word) }] : [{ ...extra, ...whole(word) }]))
+export const lineText = (line) => line.map((run) => (typeof run === 'string' ? run : run.t)).join('')
+const block = (lines, extra = {}) => ({ text: lines.map(lineText).join(' '), lines, ...extra })
+
 const Q = (text) => `“${text}”`
 const SELLER = Q('ผู้ขายฝาก')
 const BUYER = Q('ผู้ซื้อฝาก')
 
-function idCardText(person) {
+function partyRuns(person, onIso) {
+  const age = personAge(person, onIso)
   const issue = thaiDateShort(person.idIssueDate)
   const expiry = person.idLifetime ? 'ตลอดชีพ' : thaiDateShort(person.idExpiryDate)
-  return `ถือบัตรประจำตัวประชาชนเลขที่ ${formatThaiId(person.idNo)}${issue ? ` ออกบัตรวันที่ ${issue}` : ''}${expiry ? ` บัตรหมดอายุ${person.idLifetime ? ' ' : 'วันที่ '}${expiry}` : ''}`
+  return [
+    ...wordRuns(personName(person), { b: true }),
+    `${age !== null ? ` อายุ ${age} ปี` : ''} ถือบัตรประจำตัวประชาชนเลขที่ ${formatThaiId(person.idNo)} `,
+    ...(issue ? [whole(`ออกบัตรวันที่ ${issue}`), ' '] : []),
+    ...(expiry ? [whole(`บัตรหมดอายุ${person.idLifetime ? ' ' : 'วันที่ '}${expiry}`), ' '] : []),
+    ...wordRuns(`อยู่บ้านเลขที่ ${addressText(person.address)}`),
+  ]
 }
 
-function partyText(person, onIso) {
-  const age = personAge(person, onIso)
-  return `${personName(person)}${age !== null ? ` อายุ ${age} ปี` : ''} ${idCardText(person)} อยู่บ้านเลขที่ ${addressText(person.address)}`
+// เนื้อที่ตามแบบสัญญาฉบับจริง: ทุกแปลงไม่ถึง 1 ไร่ เขียนรวมเป็นตารางวา ("เนื้อที่รวม 150 ตารางวา") · มีแปลงตั้งแต่ 1 ไร่ เขียน ไร่ งาน ตารางวา ทุกแปลง
+function contractAreaText(deed, inSquareWa) {
+  return inSquareWa ? `เนื้อที่รวม ${numberText(areaSqw(deed))} ตารางวา` : `เนื้อที่ ${areaText(deed)}`
 }
 
-export function deedLine(deed) {
+// โฉนดในข้อ 1 สองบรรทัด ตามฉบับจริง · แปลงเดียว: ขึ้นบรรทัดใหม่ก่อนตำบล · หลายแปลง: "- โฉนดที่ 1 : เลขที่ …" ขึ้นบรรทัดใหม่ก่อนอำเภอ
+// (บรรทัดแรกยาวเกินราว 100 ตัวอักษร เช่น มีเลขระวาง: ตำบลลงไปบรรทัดที่สอง ไม่ให้กลายเป็นสามบรรทัด)
+function deedBlocks(deeds) {
+  const inSquareWa = deeds.every((deed) => !(parseNumber(deed.rai) > 0))
+  return deeds.map((deed, i) => deedBlock(deed, i, deeds.length, inSquareWa))
+}
+
+function deedBlock(deed, index, count, inSquareWa) {
   const mapSheet = cleanText(deed.mapSheet, 60)
-  return `โฉนดที่ดินเลขที่ ${cleanText(deed.deedNo, 40)} เนื้อที่ ${areaText(deed)} เลขที่ดิน ${cleanText(deed.landNo, 40)} `
-    + `หน้าสำรวจ ${cleanText(deed.surveyPage, 40)}${mapSheet ? ` ระวาง ${mapSheet}` : ''} ${localityText(deed)}`
+  const numbers = [
+    `${cleanText(deed.deedNo, 40)} ${contractAreaText(deed, inSquareWa)} เลขที่ดิน ${cleanText(deed.landNo, 40)} หน้าสำรวจ ${cleanText(deed.surveyPage, 40)}`,
+    ...(mapSheet ? [' ', whole(`ระวาง ${mapSheet}`)] : []),
+  ]
+  const { sub, district, province } = localityParts(deed)
+  const place = (...parts) => wordRuns(parts.filter(Boolean).join(' '))
+  if (count <= 1) return block([['โฉนดที่ดินเลขที่ ', ...numbers], place(sub, district, province)])
+  const first = ['- ', bold(`โฉนดที่ ${index + 1}`), ' : เลขที่ ', ...numbers]
+  if (lineText(first).length + sub.length > 100) return block([first, place(sub, district, province)])
+  return block([[...first, ' ', whole(sub)], place(district, province)])
 }
 
 function deductionItems(k) {
   const items = []
   if (k.brokerFee > 0) items.push(`ค่านายหน้า เป็นจำนวนเงิน ${moneyText(k.brokerFee)} บาท`)
-  items.push('ค่าธรรมเนียมการโอนกรรมสิทธิ์', 'ค่าอากรแสตมป์', 'ค่าภาษีเงินได้หัก ณ ที่จ่าย และค่าใช้จ่ายอื่นใดที่สำนักงานที่ดินเรียกเก็บ')
-  return items.map((text, i) => `(${i + 1}) ${text}`).join(' ')
+  items.push('ค่าธรรมเนียมการโอนกรรมสิทธิ์', 'ค่าอากรแสตมป์', 'ค่าภาษีเงินได้หัก ณ ที่จ่าย')
+  return items.map((text, i) => `(${i + 1}) ${text}`)
 }
 
 function clauseNine(c) {
@@ -506,61 +554,70 @@ function clauseNine(c) {
     + `หากมีการฝ่าฝืน ${SELLER} ต้องรื้อถอนและคืนสภาพเดิมด้วยค่าใช้จ่ายของตนเองทั้งหมด หรือชดใช้ค่าเสียหายให้แก่ ${BUYER} ตามมูลค่าความเสียหายที่เกิดขึ้นจริง`
 }
 
-// โครงสัญญาเป็นข้อความล้วน (ตัวพิมพ์ทำ HTML เอง) · ถ้อยคำตามสัญญาฉบับล่าสุดของเจ้าของ แก้คำผิดแล้ว
+// โครงสัญญา (ตัวพิมพ์ทำ HTML เอง) · ถ้อยคำตามสัญญาฉบับล่าสุดของเจ้าของ แก้คำผิดแล้ว
+// การขึ้นบรรทัดและตัวหนาตามสัญญาฉบับที่ใช้จริง (เจ้าของขอ 24 ธ.ค. 2569: "รูปแบบเอกสารสัญญาและการจัดเรียงข้อความยังไม่ค่อยเหมือนกับฉบับที่เคยใช้งานจริง")
 export function buildKhaifakContract(c, k) {
   const deeds = filledDeeds(c)
   const building = c.property.kind === 'building'
-  const buildingText = cleanText(c.property.buildingText, 200)
   const rate = numberText(k.rate)
   const principalAfter = parseWholeNumber(c.terms.principalAfterMonths) ?? 0
   const day = k.installmentDay
 
   const clauses = []
-  clauses.push({
-    text: `${SELLER} เป็นเจ้าของกรรมสิทธิ์ที่ดินรวม ${deeds.length} โฉนด${building && buildingText ? ` พร้อมสิ่งปลูกสร้าง${buildingText}` : ''} `
-      + `ซึ่งต่อไปในสัญญานี้จะเรียกว่า ${Q('ทรัพย์สิน')} ที่ขายฝาก โดยมีรายละเอียดของโฉนดดังต่อไปนี้`,
-    items: deeds.map((deed, i) => (deeds.length > 1 ? `โฉนดที่ ${i + 1} : ${deedLine(deed)}` : deedLine(deed))),
+  const add = (lines, extra) => clauses.push(block(lines, extra))
+  const addText = (text) => add([[text]])
+  add([
+    [`${SELLER} เป็นเจ้าของกรรมสิทธิ์ที่ดินรวม ${deeds.length} โฉนด${building ? ` พร้อมสิ่งปลูกสร้าง${buildingDetail(c)}` : ''}`],
+    ['ซึ่งต่อไปในสัญญานี้จะเรียกว่า ', bold(`${Q('ทรัพย์สิน')} ที่ขายฝาก`), ' โดยมีรายละเอียดของโฉนดดังต่อไปนี้'],
+  ], {
+    items: deedBlocks(deeds),
     note: c.property.conditionNote ? { title: 'สภาพทรัพย์สิน', text: c.property.conditionNote } : null,
   })
-  clauses.push({
-    text: `${SELLER} ตกลงทำการขายฝาก และ ${BUYER} ตกลงรับซื้อฝากทรัพย์สินในราคา ${moneyText(k.price)} บาท (${bahtText(k.price)}) `
-      + `โดย ${BUYER} ได้ชำระเงินค่าซื้อฝากดังกล่าวให้แก่ ${SELLER} เป็น${PAYMENT_METHODS[c.terms.paymentMethod]}ต่อหน้าพยานในวันทำสัญญานี้ ณ สถานที่ทำสัญญา `
-      + `ทั้งนี้ คู่สัญญาตกลงให้หักค่าใช้จ่ายอันเกี่ยวเนื่องกับการทำนิติกรรมขายฝาก ได้แก่ ${deductionItems(k)} `
-      + `โดย ${SELLER} ยอมรับว่าได้รับเงินสุทธิหลังหักค่าใช้จ่ายครบถ้วนแล้ว`,
-  })
-  clauses.push({
-    text: `${SELLER} ตกลงขายฝากทรัพย์สินนี้กับ ${BUYER} เป็นระยะเวลา ${termText(k.term)} นับตั้งแต่วันที่ ${thaiDateLong(k.signDate, { era: false })} - ${thaiDateLong(k.endDate, { era: false })} `
-      + `และกำหนดสินไถ่ไว้เป็นจำนวนเงิน ${moneyText(k.redemption)} บาท (${bahtText(k.redemption)}) `
-      + `ซึ่ง ${SELLER} ตกลงจะชำระสินไถ่ร้อยละ ${rate} ต่อเดือน (เดือนละ ${moneyText(k.monthly)} บาท) ให้กับ ${BUYER}`
+  // รายการที่หัก ข้อละบรรทัด (ตามสัญญาฉบับที่แจกแจงรายการ)
+  add([
+    [`${SELLER} ตกลงทำการขายฝาก และ ${BUYER} ตกลงรับซื้อฝาก`, bold(`ทรัพย์สินในราคา ${moneyText(k.price)} บาท (${bahtText(k.price)})`)],
+    [`โดย ${BUYER} ได้ชำระเงินค่าซื้อฝากดังกล่าวให้แก่ ${SELLER} เป็น${PAYMENT_METHODS[c.terms.paymentMethod]}ต่อหน้าพยานในวันทำสัญญานี้ ณ สถานที่ทำสัญญา `
+      + 'ทั้งนี้ คู่สัญญาตกลงให้หักค่าใช้จ่ายอันเกี่ยวเนื่องกับการทำนิติกรรมขายฝาก ได้แก่'],
+    ...deductionItems(k).map((text) => [text]),
+    [`และค่าใช้จ่ายอื่นใดที่สำนักงานที่ดินเรียกเก็บ โดย ${SELLER} ยอมรับว่าได้รับเงินสุทธิหลังหักค่าใช้จ่ายครบถ้วนแล้ว`],
+  ])
+  // "(รวมสินไถ่ N เดือน)" = เดือนที่รวมอยู่ในยอดสินไถ่จริง (ระยะเวลา − เดือนที่ชำระล่วงหน้า) คำนวณจากข้อมูลดีล ไม่พิมพ์ซ้ำ
+  add([[
+    `${SELLER} ตกลงขายฝากทรัพย์สินนี้กับ ${BUYER} `,
+    bold(`เป็นระยะเวลา ${termText(k.term)} นับตั้งแต่วันที่ ${thaiDateLong(k.signDate, { era: false })} - ${thaiDateLong(k.endDate, { era: false })}`),
+    ' และ',
+    bold(`กำหนดสินไถ่${k.installments > 0 ? ` (รวมสินไถ่ ${k.installments} เดือน) ` : ''}ไว้เป็นจำนวนเงิน ${moneyText(k.redemption)} บาท (${bahtText(k.redemption)})`),
+    ` ซึ่ง ${SELLER} ตกลงจะชำระสินไถ่ร้อยละ ${rate} ต่อเดือน (เดือนละ ${moneyText(k.monthly)} บาท) ให้กับ ${BUYER}`
       + (k.prepaid > 0 ? ` และในวันที่ลงนามในสัญญาฉบับนี้ ${SELLER} ตกลงชำระสินไถ่ล่วงหน้า ${k.prepaid} เดือนให้กับ ${BUYER}` : ''),
-  })
-  clauses.push({
-    text: `หาก ${SELLER} ต้องการชำระเงินต้น สามารถชำระได้${principalAfter > 0 ? `หลังจากทำสัญญาฉบับนี้ไปแล้ว ${principalAfter} เดือน` : 'ตั้งแต่วันทำสัญญาฉบับนี้'} `
+  ]])
+  addText(
+    `หาก ${SELLER} ต้องการชำระเงินต้น สามารถชำระได้${principalAfter > 0 ? `หลังจากทำสัญญาฉบับนี้ไปแล้ว ${principalAfter} เดือน` : 'ตั้งแต่วันทำสัญญาฉบับนี้'} `
       + `และในการชำระแต่ละครั้งมียอดคงเหลือเท่าใด ${BUYER} ตกลงคิดสินไถ่ร้อยละ ${rate} ต่อเดือน ตามยอดเงินต้นคงเหลือตามจริง โดยคิดยอดสินไถ่ทุกวันที่ ${day} ของเดือน`
       + (day > 28 ? ' หากเดือนใดไม่มีวันที่ดังกล่าว ให้คิดในวันสุดท้ายของเดือนนั้น' : ''),
-  })
-  clauses.push({
-    text: c.terms.halfMonthPayments
+  )
+  addText(
+    c.terms.halfMonthPayments
       ? `${SELLER} สามารถแบ่งชำระสินไถ่ราย 15 วันหรือรายเดือนได้ โดยใช้สลิปการโอนเงินเป็นหลักฐานในการชำระสินไถ่ทุกครั้ง`
       : `${SELLER} ต้องใช้สลิปการโอนเงินเป็นหลักฐานในการชำระสินไถ่ทุกครั้ง`,
-  })
-  clauses.push({
-    text: `ในกรณี ${BUYER} ตกลงขยายสัญญาให้ ${SELLER} ${SELLER} จะต้อง${fireInsuranceOn(c) ? 'ทำประกันอัคคีภัย และต้อง' : ''}ไม่มีการค้างชำระภาษีที่ดินและสิ่งปลูกสร้าง${c.terms.commonFee ? ' และค่าส่วนกลาง' : ''} `
+  )
+  addText(
+    `ในกรณี ${BUYER} ตกลงขยายสัญญาให้ ${SELLER} ${SELLER} จะต้อง${fireInsuranceOn(c) ? 'ทำประกันอัคคีภัย และต้อง' : ''}ไม่มีการค้างชำระภาษีที่ดินและสิ่งปลูกสร้าง${c.terms.commonFee ? ' และค่าส่วนกลาง' : ''} `
       + `โดยต้องส่งเอกสารให้ ${BUYER} ตรวจดูก่อนทุกครั้ง ล่วงหน้าก่อนวันนัดขยายสัญญาขายฝากเป็นเวลา 7 วัน`,
-  })
-  clauses.push({
-    text: `ในระหว่างที่ ${SELLER} ยังไม่ได้ไถ่ถอนทรัพย์สินออกไป ${SELLER} ต้องรับผิดชอบ${c.terms.commonFee ? 'ค่าส่วนกลาง ' : ''}ภาษีที่ดินและสิ่งปลูกสร้าง ค่าน้ำ และค่าไฟฟ้า`,
-  })
-  clauses.push({
-    text: `ค่าใช้จ่ายในการทำนิติกรรมที่สำนักงานที่ดินในแต่ละครั้ง เช่น ขยายสัญญา ไถ่คืน หรือโอนกรรมสิทธิ์ ${SELLER} เป็นผู้ชำระทั้งหมด`,
-  })
-  clauses.push({ text: clauseNine(c) })
+  )
+  addText(
+    `ในระหว่างที่ ${SELLER} ยังไม่ได้ไถ่ถอนทรัพย์สินออกไป ${SELLER} ต้องรับผิดชอบ${c.terms.commonFee ? 'ค่าส่วนกลาง ' : ''}ภาษีที่ดินและสิ่งปลูกสร้าง ค่าน้ำ และค่าไฟฟ้า`,
+  )
+  addText(
+    `ค่าใช้จ่ายในการทำนิติกรรมที่สำนักงานที่ดินในแต่ละครั้ง เช่น ขยายสัญญา ไถ่คืน หรือโอนกรรมสิทธิ์ ${SELLER} เป็นผู้ชำระทั้งหมด`,
+  )
+  addText(clauseNine(c))
   for (const extra of c.terms.extraClauses) {
     const text = cleanMultiline(extra, 1500)
-    if (text) clauses.push({ text })
+    if (text) add(text.split('\n').map((line) => [line]))
   }
 
-  const witnesses = c.witnesses.map((w) => cleanText(w, 120))
+  // ฉบับจริงมีพยานช่องเดียว: ช่องที่สองพิมพ์เมื่อใส่ชื่อพยานคนที่ 2 (ไม่ใส่ชื่อเลย = ช่องว่างหนึ่งช่องให้เขียนเอง)
+  const [witness1, witness2] = c.witnesses.map((w) => cleanText(w, 120))
   return {
     title: building ? 'สัญญาขายฝากที่ดินพร้อมสิ่งปลูกสร้าง' : 'สัญญาขายฝากที่ดิน',
     contractNo: contractNumber(c),
@@ -568,19 +625,24 @@ export function buildKhaifakContract(c, k) {
     madeAt: cleanText(c.contract.madeAt, 200) || cleanText(c.contract.landOffice, 160),
     dateLong: thaiDateLong(k.signDate),
     parties: [
-      `สัญญาฉบับนี้จัดทำขึ้นระหว่าง ${partyText(c.seller, k.signDate)} ผู้เป็นเจ้าของที่ดินโฉนดที่ดินเลขที่ ${uniqueJoin(deeds.map((d) => d.deedNo))} `
-        + `ซึ่งต่อไปในสัญญานี้จะเรียกว่า ${SELLER} ฝ่ายหนึ่ง`,
-      `กับ ${partyText(c.buyer, k.signDate)} ซึ่งต่อไปในสัญญานี้จะเรียกว่า ${BUYER} อีกฝ่ายหนึ่ง`,
-      'คู่สัญญาทั้งสองฝ่ายตกลงทำสัญญาฉบับนี้ร่วมกัน โดยมีรายละเอียดและสาระสำคัญต่าง ๆ ดังต่อไปนี้',
+      block([
+        ['สัญญาฉบับนี้จัดทำขึ้นระหว่าง ', ...partyRuns(c.seller, k.signDate)],
+        ['ผู้เป็นเจ้าของที่ดิน ', bold(`โฉนดที่ดินเลขที่ ${uniqueJoin(deeds.map((d) => d.deedNo))}`), ' ซึ่งต่อไปในสัญญานี้จะเรียกว่า ', bold(SELLER), ' ฝ่ายหนึ่ง'],
+      ]),
+      block([
+        ['กับ ', ...partyRuns(c.buyer, k.signDate)],
+        ['ซึ่งต่อไปในสัญญานี้จะเรียกว่า ', bold(BUYER), ' อีกฝ่ายหนึ่ง'],
+      ]),
     ],
+    agreement: 'คู่สัญญาทั้งสองฝ่ายตกลงทำสัญญาฉบับนี้ร่วมกัน โดยมีรายละเอียดและสาระสำคัญต่าง ๆ ดังต่อไปนี้',
     clauses: clauses.map((clause, i) => ({ no: i + 1, ...clause })),
     closing: 'คู่สัญญาทั้งสองฝ่ายได้อ่านข้อความ และเข้าใจความหมายในสัญญาฉบับนี้โดยตลอด และเห็นว่าถูกต้องตรงตามเจตนาแล้ว จึงลงลายมือชื่อไว้ต่อหน้าพยาน '
       + 'และต่างก็ถือคู่ฉบับที่มีข้อความถูกต้องตรงกันทุกประการไว้เป็นหลักฐานสำคัญต่อกันคนละฉบับ',
     signatures: [
       { role: 'ผู้ขายฝาก', name: personName(c.seller) },
       { role: 'ผู้ซื้อฝาก', name: personName(c.buyer) },
-      { role: 'พยาน', name: witnesses[0] },
-      { role: 'พยาน', name: witnesses[1] },
+      { role: 'พยาน', name: witness1 || witness2 },
+      ...(witness1 && witness2 ? [{ role: 'พยาน', name: witness2 }] : []),
     ],
     dateSlash: thaiDateSlash(k.signDate),
   }
@@ -765,7 +827,10 @@ export function validateKhaifak(c, { today = '' } = {}) {
     if (cleanText(deed.deedNo) && seen.has(key)) err('property', `${label}: เลขที่โฉนดซ้ำกับแปลงก่อนหน้าในจังหวัดเดียวกัน`)
     seen.add(key)
   })
-  if (c.property.kind === 'building' && !cleanText(c.property.buildingText)) err('property', 'บรรยายสิ่งปลูกสร้าง เช่น บ้านเดี่ยว 2 ชั้น จำนวน 1 หลัง บ้านเลขที่ …')
+  if (c.property.kind === 'building') {
+    if (!buildingDetail(c)) err('property', 'บรรยายสิ่งปลูกสร้างว่าเป็นอะไร เช่น อาคารพาณิชย์ 1 ชั้น เลขที่ … (สัญญาข้อ 1 และ ท.ด.21 พิมพ์ตามช่องนี้)')
+    else if (!/เลขที่\s*\S/.test(buildingDetail(c))) warn('property', 'คำบรรยายสิ่งปลูกสร้างยังไม่มี "เลขที่ …" — ถ้ามีบ้านเลขที่แล้วให้ใส่ต่อท้าย สัญญาข้อ 1 และ ท.ด.21 พิมพ์ตามช่องนี้')
+  }
   if (c.property.kind === 'tenant' && !cleanMultiline(c.property.conditionNote)) warn('property', 'ที่ดินมีผู้เช่าแต่ยังไม่มีข้อความสภาพทรัพย์สิน — เลือกสภาพทรัพย์ใหม่เพื่อเติมถ้อยคำตั้งต้น')
 
   // พ.ร.บ.ขายฝาก 2562 (ผู้ขายฝากเป็นบุคคลธรรมดาเสมอในชุดนี้)
@@ -820,6 +885,7 @@ export function validateKhaifak(c, { today = '' } = {}) {
     const groups = poaGroupAmounts(c, k)
     if (groups.length > 1) {
       note('poa', `โฉนดอยู่ ${groups.length} กลุ่ม (${c.poa.split === 'deed' ? 'แยกโฉนดละฉบับ' : 'ต่างตำบล'}) ระบบทำ ท.ด.21 ${groups.length} ฉบับ`)
+      if (c.property.kind === 'building') warn('poa', `ท.ด.21 ทั้ง ${groups.length} ฉบับระบุสิ่งปลูกสร้างเดียวกัน — ถ้าตั้งอยู่บนแปลงเดียว ฉบับของแปลงอื่นจะไม่ตรงกับของจริง ตรวจก่อนยื่นสำนักงานที่ดิน`)
       const missing = groups.filter((g) => !(g.price > 0) || !(g.redemption > 0))
       if (missing.length) err('poa', `ท.ด.21 มี ${groups.length} ฉบับ: ใส่ราคาและสินไถ่ของแต่ละฉบับเอง (ระบบไม่แบ่งเงินให้) และต้องรวมได้เท่ากับสัญญา`)
       else if (k.ready) {

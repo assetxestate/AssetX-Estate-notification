@@ -16,6 +16,7 @@ import {
   cleanPlace,
   formatThaiId,
   isValidThaiId,
+  localityParts,
   localityText,
   moneyText,
   numberText,
@@ -213,10 +214,13 @@ test('ระยะเวลา เนื้อที่ ที่อยู่ �
   assert.equal(termText(24), '2 ปี')
   assert.equal(termText(0), '')
   assert.equal(areaText({ rai: '2', ngan: '1', wa: '40.90' }), '2 ไร่ 1 งาน 40.9 ตารางวา')
-  assert.equal(areaText({ rai: '', ngan: '1', wa: '75.4' }), '0 ไร่ 1 งาน 75.4 ตารางวา')
+  assert.equal(areaText({ rai: '', ngan: '1', wa: '20.5' }), '0 ไร่ 1 งาน 20.5 ตารางวา')
   assert.equal(areaSqw({ rai: '1', ngan: '2', wa: '30.5' }), 630.5)
-  assert.equal(cleanPlace('ต.บางเลน'), 'บางเลน')
+  assert.equal(cleanPlace('ต.ตัวอย่าง'), 'ตัวอย่าง')
   assert.equal(localityText({ tambon: 'ต.ตัวอย่าง', amphoe: 'อ.เมืองตัวอย่าง', province: 'จ.นนทบุรี' }), 'ตำบลตัวอย่าง อำเภอเมืองตัวอย่าง จังหวัดนนทบุรี')
+  assert.deepEqual(localityParts({ tambon: 'ตัวอย่าง', amphoe: 'เมืองตัวอย่าง', province: 'นนทบุรี' }), { sub: 'ตำบลตัวอย่าง', district: 'อำเภอเมืองตัวอย่าง', province: 'จังหวัดนนทบุรี' })
+  assert.deepEqual(localityParts({ tambon: 'ตัวอย่าง', amphoe: 'ทดสอบ', province: 'กรุงเทพฯ' }), { sub: 'แขวงตัวอย่าง', district: 'เขตทดสอบ', province: 'กรุงเทพมหานคร' })
+  assert.deepEqual(localityParts({}), { sub: '', district: '', province: '' })
   assert.equal(
     addressText({ houseNo: '99/1', moo: '3', soi: 'ตัวอย่าง 20', road: 'ถ.ทดสอบ', tambon: 'แขวงตัวอย่าง', amphoe: 'เขตทดสอบ', province: 'กรุงเทพฯ', postcode: '10140' }),
     '99/1 หมู่ที่ 3 ซอยตัวอย่าง 20 ถ.ทดสอบ แขวงตัวอย่าง เขตทดสอบ กรุงเทพมหานคร 10140',

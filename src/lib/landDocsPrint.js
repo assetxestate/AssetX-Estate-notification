@@ -1,5 +1,6 @@
 // ตัวพิมพ์ชุดเอกสารขายฝาก: สัญญา (ต้นฉบับ + คู่ฉบับ) · ใบสรุปยอด + ตารางงวด · ท.ด.21 · รายการเอกสารที่ต้องเตรียม
 // ทำ HTML หน้าเดียวแล้วเปิดในหน้าต่างใหม่ให้ตรวจก่อน ผู้ใช้กดพิมพ์เอง (ระบบไม่สั่งพิมพ์)
+// สัญญาจัดหน้าตามฉบับที่เจ้าของใช้จริง (24 ธ.ค. 2569): Angsana New · ขอบกระดาษและระยะบรรทัดวัดจากไฟล์ Word/PDF เดิม · แบ่งเป็นหน้า A4 พร้อม "หน้า X จาก Y" ต่อฉบับ
 // @page margin 0 ทุกหน้า: Chrome ไม่มีที่พิมพ์หัว/ท้ายกระดาษ (about:blank วันที่) ลงบนสัญญา · ขอบบน/ล่างของเอกสารยาวใช้ thead/tfoot ของตารางที่ซ้ำทุกหน้า
 // ท.ด.21 วางข้อความบนภาพแบบฟอร์มเปล่าด้วย SVG (y = เส้นฐานของตัวอักษร ตรงเส้นประ) แล้วสคริปต์ในหน้าต่างย่อช่องที่ยาวและตัดบรรทัดข้อความอำนาจหลังฟอนต์โหลด
 // หน้าต่างใหม่ไม่มีตัวแปร CSS ของแอป จึงใช้รหัสสีจริง (CLAUDE.md) · ไม่ import config.js เพราะใช้ import.meta.env ทำให้เทสต์บน Node ล้ม
@@ -9,13 +10,16 @@ import {
   buildKhaifakSummary,
   caseLabel,
   khaifakChecklist,
+  lineText,
   normalizeKhaifakCase,
   poaGroupAmounts,
+  poaKeepPhrases,
   poaPowersText,
   td21Values,
   validateKhaifak,
+  wordRuns,
 } from './landDocs.js'
-import { moneyText, personName } from './thaiDocText.js'
+import { moneyText } from './thaiDocText.js'
 import { TD21_FIELDS, TD21_FONT_SIZE, TD21_LABELS, TD21_MIN_FONT_SIZE, TD21_PAGE, TD21_POWERS } from './td21Fields.js'
 
 // สีปุ่มบนแถบ = BRAND_HEX.teal แบบเดียวกับ src/lib/contractSummaryReport.js
@@ -46,15 +50,34 @@ export function printableDocs(c, gate) {
 const ESCAPES = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }
 const esc = (value) => String(value ?? '').replace(/[&<>"']/g, (ch) => ESCAPES[ch])
 const multiline = (value) => esc(value).replace(/\r?\n/g, '<br>')
-// ข้อความสัญญา: ห้ามตัดบรรทัดกลางเลขบัตรประชาชน และกลางคำนิยามในเครื่องหมายคำพูด (“ผู้ขายฝาก” ถูกตัดเป็น “ผู้ / ขายฝาก”)
-const prose = (value) => multiline(value).replace(/\d-\d{4}-\d{5}-\d{2}-\d|“[^”<]{1,24}”/g, (match) => `<span class="nw">${match}</span>`)
+// ข้อความสัญญา: ชิ้นที่ห้ามถูกตัดคนละบรรทัด
+// คำประสมที่ตัวตัดคำไทยของเบราว์เซอร์แยกเป็นสองท่อน ("ส่ง / มอบ" "บาท / ถ้วน") · ตรวจคำใหม่ได้ด้วย Intl.Segmenter('th', { granularity: 'word' })
+const WHOLE_WORDS = [
+  'ขายฝาก', 'ซื้อฝาก', 'สินไถ่', 'ไถ่ถอน', 'ไถ่คืน', 'ส่งมอบ', 'คู่สัญญา', 'คู่ฉบับ', 'ลงนาม', 'ลายมือชื่อ', 'ต่อหน้า', 'ล่วงหน้า', 'ดังกล่าว', 'ดังต่อไปนี้',
+  'บาทถ้วน', 'จำนวนเงิน', 'เงินต้น', 'เงินได้', 'คงเหลือ', 'ค่าใช้จ่าย', 'ค่านายหน้า', 'ค่าธรรมเนียม', 'ค่าอากรแสตมป์', 'ค่าส่วนกลาง', 'ค่าไฟฟ้า', 'หลักฐาน',
+  'วันที่', 'ระยะเวลา', 'กำหนดเวลา', 'ครบกำหนด', 'ทุกครั้ง', 'ทุกประการ', 'รายละเอียด', 'ความหมาย', 'ถูกต้อง', 'สำคัญ', 'ร่วมกัน', 'สถานที่',
+  'สิ่งปลูกสร้าง', 'ว่างเปล่า', 'ต่อเติม', 'ถมดิน', 'ขุดดิน', 'พืชยืนต้น', 'รื้อถอน', 'ครอบครอง', 'ผู้เช่า', 'ผู้อื่น', 'ผู้ชำระ', 'บอกเลิก', 'ดำเนินการ', 'รับผิดชอบ', 'เสียหาย', 'ใกล้เคียง',
+  'อัคคีภัย', 'เฟอร์นิเจอร์', 'บิวท์อิน', 'เครื่องปรับอากาศ', 'ผ้าม่าน', 'ปั๊มน้ำ',
+]
+const KEEP_TOGETHER = new RegExp([
+  String.raw`\d-\d{4}-\d{5}-\d{2}-\d`, // เลขบัตรประชาชน
+  '“[^”<]{1,24}”', // คำนิยาม (เคยถูกตัดเป็น “ผู้ / ขายฝาก”)
+  String.raw`\d{1,2} [ก-๙.]+ (?:พ\.ศ\. )?\d{4}(?!\d)`, // วันที่
+  String.raw`\d[\d,.]* (?:บาท|เดือน|ปี|วัน|ตารางวา)`,
+  String.raw`ร้อยละ [\d.]+`,
+  String.raw`ทุกวันที่ \d{1,2} ของเดือน`,
+  '(?:หนึ่ง|สอง|ยี่|สาม|สี่|ห้า|หก|เจ็ด|แปด|เก้า)(?:สิบ(?:เอ็ด)?|ร้อย|พัน|หมื่น|แสน|ล้าน)', // จำนวนเงินเป็นตัวอักษร ตัดได้ระหว่างหลัก
+  ...WHOLE_WORDS,
+].join('|'), 'g')
+const nowrap = (html) => `<span class="nw">${html}</span>`
+const prose = (value) => multiline(value).replace(KEEP_TOGETHER, nowrap)
 const money2 = (value) => (value === null || value === undefined || value === '' ? '' : moneyText(value, { decimals: 2 }))
 const coord = (n) => String(Math.round(n * 10) / 10)
 
 // เอกสารยาว: ตารางหนึ่งแถวที่ thead/tfoot ซ้ำทุกหน้า = ขอบบน/ล่างของทุกหน้า (เพราะ @page margin 0)
-function paper(inner, { first = false } = {}) {
+function paper(inner, { first = false, kind = '' } = {}) {
   return `
-<section class="sheet flow${first ? '' : ' next'}">
+<section class="sheet flow${kind ? ` ${kind}` : ''}${first ? '' : ' next'}">
 <table class="paper">
 <thead><tr><td><div class="pad-top"></div></td></tr></thead>
 <tfoot><tr><td><div class="pad-bottom"></div></td></tr></tfoot>
@@ -70,45 +93,194 @@ function screenLabel(text) {
 
 // ---------- สัญญา ----------
 
-function contractSheet(contract, copyLabel, first) {
-  const parties = contract.parties.map((text) => `\n  <p class="indent">${prose(text)}</p>`).join('')
-  const clauses = contract.clauses.map((clause) => {
-    const items = clause.items?.length
-      ? `\n      <ul class="deeds">${clause.items.map((item) => `<li>${prose(item)}</li>`).join('')}</ul>`
-      : ''
-    const note = clause.note
-      ? `\n      <p class="clause-note"><b>${esc(clause.note.title)}:</b> ${prose(clause.note.text)}</p>`
-      : ''
-    return `
+// ชิ้นที่ต้องอยู่บรรทัดเดียวกัน (ตัวตัดคำของเบราว์เซอร์ไม่รู้จักชื่อ เคยตัดชื่อตำบลเป็นสองท่อน) · ยาวผิดปกติปล่อยให้ตัดได้ กันล้นขอบกระดาษ
+function runHtml(run) {
+  if (typeof run === 'string') return prose(run)
+  const inner = run.w && run.t.length <= 45 ? nowrap(esc(run.t)) : prose(run.t)
+  return run.b ? `<b>${inner}</b>` : inner
+}
+const lineHtml = (line) => line.map(runHtml).join('')
+
+// "(1) …" ที่ยาวเกินบรรทัด: บรรทัดต่อไปเยื้องตรงกับข้อความ ไม่ใช่ตรงกับเลข
+const lineClass = (value) => (/^\(\d+\)\s/.test(value) ? ' class="step"' : '')
+
+const DOTS = '…'.repeat(40)
+const space = (n) => '\u00a0'.repeat(n)
+// หัวสัญญาเว้นสองวรรคระหว่างคำ ตามฉบับจริง · คำที่ไม่ยาวกว่าช่องขวาไม่ถูกตัดกลางคำ
+const spaced = (value) => value.split(' ').map((word) => (word.length <= 30 ? nowrap(esc(word)) : esc(word))).join(`${space(1)} `)
+// Angsana New มีตัวเลขสองขนาด: Word พิมพ์ตัวใหญ่ แต่เบราว์เซอร์สลับเป็นตัวเล็กเมื่ออยู่ในข้อความไทย (ฟีเจอร์ ccmp ของฟอนต์)
+// class n ปิดฟีเจอร์นี้เฉพาะที่ตัวเลข (ปิดทั้งข้อความไม่ได้ สระและวรรณยุกต์จะลอยผิดที่) · ความกว้างเท่าเดิม · ข้ามแท็กและรหัสอักขระอย่าง &#39;
+const wordDigits = (html) => html.replace(/<[^>]*>|&#?\w+;|\d[\d.,/-]*/g, (part) => (/^\d/.test(part) ? `<span class="n">${part}</span>` : part))
+
+function clauseSheet(clause) {
+  const lines = clause.lines.map((line) => `<p${lineClass(lineText(line))}>${lineHtml(line) || '&nbsp;'}</p>`)
+  const many = clause.items?.length > 1
+  for (const item of clause.items || []) {
+    const [numbers, place] = item.lines
+    lines.push(`<div class="deed${many ? ' many' : ''}"><p>${lineHtml(numbers)}</p><p>${lineHtml(place)}</p></div>`)
+  }
+  if (clause.note) {
+    clause.note.text.split('\n').forEach((line, i) => {
+      const title = i === 0 ? `<b>${esc(clause.note.title)}:</b> ` : ''
+      lines.push(`<p${i === 0 ? ' class="note"' : lineClass(line)}>${title}${prose(line) || '&nbsp;'}</p>`)
+    })
+  }
+  return `
   <div class="clause">
     <div class="clause-no">ข้อ ${clause.no}.)</div>
     <div class="clause-body">
-      <p>${prose(clause.text)}</p>${items}${note}
+      ${lines.join('\n      ')}
     </div>
   </div>`
-  }).join('')
-  const signs = contract.signatures.map((sign) => `
-    <div class="sign">
-      <div class="sign-line"><span>ลงชื่อ</span><span class="dots"></span><span>${esc(sign.role)}</span></div>
-      <div class="sign-name"><span>(</span><span class="nm">${String(sign.name || '').split(/\s+/).filter(Boolean).map((part) => `<span class="nw">${esc(part)}</span>`).join(' ')}</span><span>)</span></div>
-      <div class="sign-date">วันที่ ${esc(contract.dateSlash)}</div>
-    </div>`).join('')
-  // ย่อหน้าปิดท้ายไปหน้าเดียวกับลายมือชื่อเสมอ: ไม่มีหน้าที่มีแต่ลายมือชื่อ
-  return paper(`
+}
+
+function signSheet(sign, dateSlash) {
+  const name = sign.name ? lineHtml(wordRuns(sign.name, { b: true })) : '<span class="blank"></span>'
+  return `
+      <div class="sign${sign.role === 'พยาน' ? ' witness' : ''}">
+        <b>ลงชื่อ</b><b class="dots">${DOTS}</b><b>${esc(sign.role)}</b>
+        <div class="under">(${space(1)} ${name}${space(1)} )</div>
+        <div class="under">วันที่ ${esc(dateSlash)}</div>
+      </div>`
+}
+
+// บล็อกลูกของ .contract คือหน่วยที่ paginateContract วางลงหน้า: หัวสัญญา คู่สัญญา ข้อละบล็อก และย่อหน้าปิดท้าย + ลายมือชื่อเป็นบล็อกเดียว (ไม่มีหน้าที่มีแต่ลายมือชื่อ)
+function contractSheet(contract, copyLabel, first) {
+  const parties = contract.parties.map((party) => `
+  <div class="party">${party.lines.map((line) => `<p>${lineHtml(line)}</p>`).join('')}</div>`).join('')
+  return paper(wordDigits(`
 <div class="contract">
   <div class="copy-label">${esc(copyLabel)}</div>
-  ${contract.contractNo ? `<div class="contract-no">เลขที่สัญญา ${esc(contract.contractNo)}</div>` : ''}
   <h1>${esc(contract.title)}</h1>
   <div class="head">
-    ${contract.madeAt ? `<div>ทำที่ ${esc(contract.madeAt)}</div>` : ''}
-    <div>วันที่ ${esc(contract.dateLong)}</div>
-  </div>${parties}${clauses}
+    <div class="head-no">${contract.contractNo ? `สัญญาเลขที่ <span class="du">${space(2)}${esc(contract.contractNo)}</span>` : ''}</div>
+    <div class="head-side">
+      <p>คู่สัญญาจำนวน<span class="du">${space(15)}${contract.copies}${space(10)}</span>ฉบับ</p>${contract.madeAt ? `
+      <p>${spaced(`ทำที่ ${contract.madeAt}`)}</p>` : ''}
+      <p>${spaced(`วันที่ ${contract.dateLong}`)}</p>
+    </div>
+  </div>${parties}
+  <p class="agreement">${prose(contract.agreement)}</p>${contract.clauses.map(clauseSheet).join('')}
   <div class="end">
-    <p class="indent closing">${prose(contract.closing)}</p>
-    <div class="signs">${signs}
+    <p class="closing">${prose(contract.closing)}</p>
+    <div class="signs">${contract.signatures.map((sign) => signSheet(sign, contract.dateSlash)).join('')}
     </div>
   </div>
-</div>`, { first })
+</div>`), { first, kind: 'contract-sheet' })
+}
+
+// จัดหน้าสัญญาในหน้าต่างพิมพ์ (ส่งเป็นข้อความผ่าน toString ห้ามอ้างตัวแปรนอกฟังก์ชัน) · คืน true ถ้ามีย่อหน้าที่ยาวเกินหนึ่งหน้า
+// - ย้ายบล็อกลงกล่องหน้า A4 จริง บนจอจึงเห็นการแบ่งหน้าตรงกับกระดาษ และเลขหน้านับแยกฉบับ (ตัวนับหน้าของ CSS นับรวมทั้งงานพิมพ์)
+// - ข้อสัญญาอยู่หน้าเดียวกันทั้งข้อ ยกเว้นข้อที่ยาวเกิน 40% ของหน้า (โฉนดหลายแปลง) แบ่งตรงจุดที่ขึ้นบรรทัดใหม่
+// - ย่อหน้าปิดท้ายกับลายมือชื่ออยู่ด้วยกันเสมอ และหน้านั้นต้องมีข้อสัญญาอย่างน้อยหนึ่งข้อ (ไม่ให้หน้าลงชื่อแยกจากเนื้อสัญญา)
+// - ระยะระหว่างข้อหนึ่งบรรทัดตามฉบับจริง ลดเท่าที่จำเป็นเฉพาะเมื่อทำให้จำนวนหน้าน้อยลง (ฉบับจริงจบใน 2 หน้า)
+// - เรียกซ้ำได้: เก็บเนื้อหาต้นทางไว้กับแผ่นแล้วจัดใหม่ทั้งหมด · สคริปต์ไม่ทำงาน = พิมพ์แบบไหลต่อกันจากตาราง .paper ข้อความไม่หาย
+function paginateContract(sheet) {
+  if (!sheet.contractSource) sheet.contractSource = sheet.querySelector('.contract')
+  const blocks = Array.from(sheet.contractSource.children)
+  const make = (className) => {
+    const el = document.createElement('div')
+    el.className = className
+    return el
+  }
+  let tooLong = false
+
+  const build = (gap) => {
+    tooLong = false
+    const holder = make('contract-pages')
+    holder.style.setProperty('--gap', `${gap}pt`)
+    sheet.replaceChildren(holder)
+    const pages = []
+    let body = null
+    let limit = 0
+    const newPage = () => {
+      const page = make('contract-page')
+      const area = make('page-area')
+      body = make('contract')
+      area.appendChild(body)
+      page.appendChild(area)
+      holder.appendChild(page)
+      pages.push(page)
+      if (!limit) limit = area.getBoundingClientRect().height
+    }
+    const fits = () => body.getBoundingClientRect().height <= limit + 0.5
+    // หน้าเปล่าทั้งหน้ายังไม่พอ: ปล่อยให้หน้านั้นยาวเกิน (ห้ามตัดข้อความทิ้ง) แล้วเตือนบนแถบ
+    const checkLong = () => {
+      if (fits()) return
+      tooLong = true
+      pages[pages.length - 1].classList.add('long')
+    }
+    const placeWhole = (block) => {
+      body.appendChild(block)
+      if (!fits() && body.children.length > 1) {
+        block.remove()
+        newPage()
+        body.appendChild(block)
+      }
+      checkLong()
+    }
+    const openClause = (clause, numbered) => {
+      const shell = clause.cloneNode(false)
+      const inner = clause.querySelector('.clause-body').cloneNode(false)
+      shell.append(clause.querySelector('.clause-no').cloneNode(numbered), inner)
+      body.appendChild(shell)
+      return inner
+    }
+    const placeSplit = (clause) => {
+      const lines = Array.from(clause.querySelector('.clause-body').children, (line) => line.cloneNode(true))
+      let inner = openClause(clause, true)
+      inner.append(...lines.slice(0, 2))
+      if (!fits() && body.children.length > 1) {
+        inner.parentNode.remove()
+        newPage()
+        inner = openClause(clause, true)
+      }
+      inner.replaceChildren()
+      for (const line of lines) {
+        inner.appendChild(line)
+        if (!fits() && inner.children.length > 1) {
+          line.remove()
+          newPage()
+          inner = openClause(clause, false)
+          inner.appendChild(line)
+        }
+        checkLong()
+      }
+    }
+
+    newPage()
+    for (const block of blocks) {
+      const copy = block.cloneNode(true)
+      if (block.classList.contains('clause')) {
+        body.appendChild(copy)
+        const split = !fits() && copy.getBoundingClientRect().height > limit * 0.4
+        copy.remove()
+        if (split) {
+          placeSplit(block)
+          continue
+        }
+      }
+      placeWhole(copy)
+    }
+    const before = pages.length > 1 && body.children.length === 1 ? pages[pages.length - 2].querySelector('.contract') : null
+    if (before && before.children.length > 1 && before.lastElementChild.classList.contains('clause')) {
+      body.prepend(before.lastElementChild)
+      if (!fits()) before.appendChild(body.firstElementChild)
+    }
+    pages.forEach((page, i) => {
+      const foot = make('page-no')
+      foot.innerHTML = `หน้า <span class="n">${i + 1}</span> จาก <span class="n">${pages.length}</span>`
+      page.appendChild(foot)
+    })
+    return pages.length
+  }
+
+  sheet.classList.add('paged')
+  const fewest = build(9)
+  for (const gap of [17.2, 15, 13, 11, 9]) {
+    if (build(gap) === fewest) break
+  }
+  return tooLong
 }
 
 // ---------- ใบสรุปยอด + ตารางงวด ----------
@@ -176,7 +348,7 @@ function checklistSheet(sections, label, errorCount, first) {
 
 // ---------- ท.ด.21 ----------
 
-// keep = คำที่ห้ามตัดกลางคำตอนขึ้นบรรทัดใหม่ในข้อความอำนาจ (ชื่อและนามสกุลผู้ขายฝาก)
+// keep = คำที่ห้ามตัดกลางคำตอนขึ้นบรรทัดใหม่ในข้อความอำนาจ (poaKeepPhrases + KEEP_TOGETHER: ชื่อผู้ขายฝาก สิ่งปลูกสร้าง กำหนดเวลา จำนวนเงิน)
 function td21Sheet(values, powersText, keep, imageUrl, first) {
   const fields = Object.entries(TD21_FIELDS).map(([name, [left, right, baseline, align]]) => {
     const value = values[name]
@@ -202,10 +374,27 @@ function td21Sheet(values, powersText, keep, imageUrl, first) {
 // 3) เปิดปุ่มพิมพ์เมื่อฟอนต์และภาพพร้อม (หรือครบ 6 วินาที) และจัดใหม่อีกรอบเมื่อฟอนต์โหลดเสร็จช้า
 //    ไฟล์ฟอนต์ของ Google ต้องไม่บล็อกสคริปต์นี้ (ลิงก์ใช้ media=print + onload) ไม่งั้นเน็ตค้างแล้วหน้าว่างและปุ่มไม่ขึ้นเลย
 // 4) ช่องที่ต้องบีบหรือเหลือตัวเล็กกว่า 8 pt ขึ้นชื่อช่องบนแถบ ให้ย่อข้อความในหน้ากรอกหรือตรวจว่าอ่านออก
-function td21LayoutScript(minFont) {
+// 5) สัญญา: แบ่งหน้าด้วย paginate (paginateContract) · เครื่องที่ไม่มีฟอนต์ Angsana New ใช้ Sarabun ขนาดที่ตัดบรรทัดใกล้เคียงกันแทน แล้วเตือนบนแถบ
+function td21LayoutScript(minFont, paginate) {
   const wordSeg = typeof Intl !== 'undefined' && Intl.Segmenter ? new Intl.Segmenter('th', { granularity: 'word' }) : null
   const graphemeSeg = typeof Intl !== 'undefined' && Intl.Segmenter ? new Intl.Segmenter('th', { granularity: 'grapheme' }) : null
   const segment = (text) => (wordSeg ? Array.from(wordSeg.segment(text), (s) => s.segment) : text.split(/(\s+)/).filter(Boolean))
+  // วงเล็บเปิดอยู่บรรทัดเดียวกับคำหลัง วงเล็บปิดอยู่บรรทัดเดียวกับคำหน้า
+  const glueBrackets = (parts) => {
+    const out = []
+    let open = ''
+    for (const part of parts) {
+      if (part === '(') {
+        open += part
+        continue
+      }
+      if (part[0] === ')' && !open && out.length) out[out.length - 1] += part
+      else out.push(open + part)
+      open = ''
+    }
+    if (open) out.push(open)
+    return out
+  }
   // คำใน keep เป็นหนึ่งหน่วยเสมอ (ชื่อคนไม่ถูกตัดกลางชื่อ) ที่เหลือตัดตามคำไทย
   const words = (text, keep) => {
     const out = []
@@ -228,7 +417,7 @@ function td21LayoutScript(minFont) {
       out.push(phrase)
       rest = rest.slice(at + phrase.length)
     }
-    return out
+    return glueBrackets(out)
   }
   const graphemes = (text) => (graphemeSeg
     ? Array.from(graphemeSeg.segment(text), (s) => s.segment)
@@ -330,7 +519,25 @@ function td21LayoutScript(minFont) {
     return overflow || size < 8
   }
 
+  // document.fonts.check ตอบ true แม้เครื่องไม่มีฟอนต์นั้น จึงวัดความกว้างเทียบกับฟอนต์พื้นฐานสองตัว
+  const hasFont = (name) => {
+    const ctx = document.createElement('canvas').getContext('2d')
+    const widthOf = (family) => {
+      ctx.font = `40px ${family}`
+      return ctx.measureText('ผู้ขายฝาก กขคง 0123456789 mmmlli').width
+    }
+    return ['monospace', 'serif'].some((base) => widthOf(`"${name}", ${base}`) !== widthOf(base))
+  }
+
   function run() {
+    const notes = []
+    const contracts = Array.from(document.querySelectorAll('.contract-sheet'))
+    if (contracts.length) {
+      const angsana = hasFont('Angsana New')
+      document.body.classList.toggle('no-angsana', !angsana)
+      if (!angsana) notes.push('เครื่องนี้ไม่มีฟอนต์ Angsana New สัญญาจึงใช้ฟอนต์ Sarabun แทน ตัวหนังสือจะไม่เหมือนฉบับเดิม — พิมพ์จากคอมที่มีฟอนต์นี้')
+      if (contracts.map((sheet) => paginate(sheet)).some(Boolean)) notes.push('สัญญามีย่อหน้าที่ยาวเกินหนึ่งหน้า — แบ่งเป็นหลายบรรทัดในหน้ากรอก แล้วเปิดดูอีกครั้ง')
+    }
     const tight = []
     document.querySelectorAll('svg.td21 text[data-w]').forEach((el) => {
       if (fit(el)) tight.push(el.getAttribute('data-label'))
@@ -341,10 +548,9 @@ function td21LayoutScript(minFont) {
     const warning = document.getElementById('layout-warning')
     if (warning) {
       const names = Array.from(new Set(tight))
-      warning.hidden = names.length === 0
-      warning.textContent = names.length
-        ? `ท.ด.21 ข้อความยาวจนตัวอักษรเล็กหรือถูกบีบ: ${names.join(' · ')} — ย่อข้อความในหน้ากรอก หรือตรวจว่าอ่านออกก่อนพิมพ์`
-        : ''
+      if (names.length) notes.push(`ท.ด.21 ข้อความยาวจนตัวอักษรเล็กหรือถูกบีบ: ${names.join(' · ')} — ย่อข้อความในหน้ากรอก หรือตรวจว่าอ่านออกก่อนพิมพ์`)
+      warning.hidden = notes.length === 0
+      warning.textContent = notes.join(' | ')
     }
     const button = document.getElementById('print-btn')
     if (button) {
@@ -406,27 +612,51 @@ const CSS = `
   h2 { font-size: 13pt; font-weight: 700; margin: 5mm 0 1.5mm; line-height: 1.4; }
   .sub { text-align: center; }
   .muted { color: #374151; }
-  .indent { text-indent: 12mm; margin: 0 0 2mm; }
   .nw { white-space: nowrap; }
 
-  .copy-label { text-align: center; font-weight: 700; font-size: 13pt; margin: 0 0 1mm; }
-  .copy-label::before, .copy-label::after { content: ''; display: inline-block; width: 18mm; border-top: 1px solid #000; vertical-align: middle; margin: 0 3mm; }
-  .contract-no { text-align: right; font-weight: 600; }
-  .contract .head { margin: 0 0 4mm 50%; }
-  .clause { display: flex; gap: 1.5mm; margin: 0 0 2mm; }
-  .clause-no { flex: 0 0 13mm; font-weight: 700; white-space: nowrap; }
+  /* สัญญา: ระยะทั้งหมดเป็น pt วัดจากไฟล์ Word/PDF ของสัญญาที่ใช้จริง (ขอบบน 12.5 ขวา 15 ล่าง 20 ซ้าย 25.4 มม. · ตัวหนังสือ 13.5pt บรรทัดละ 18.3pt)
+     geometricPrecision = ความกว้างตัวอักษรบนจอเท่ากับตอนพิมพ์ การตัดบรรทัดและการแบ่งหน้าจึงตรงกัน */
+  .contract-sheet { position: relative; font-family: 'Angsana New', 'Sarabun', 'Leelawadee UI', Tahoma, serif; font-size: 13.5pt; line-height: 18.3pt; text-rendering: geometricPrecision; --gap: 17.2pt; }
+  .no-angsana .contract-sheet { font-family: 'Sarabun', 'Leelawadee UI', Tahoma, sans-serif; font-size: 9.2pt; }
+  .contract-sheet .n { font-feature-settings: 'ccmp' 0; }
+  .contract-sheet .pad-top { height: 35.45pt; }
+  .contract-sheet .pad-bottom { height: 56.75pt; }
+  .contract-sheet .paper-body { padding: 0 42.45pt 0 72pt; }
+  .contract-page { position: relative; width: 210mm; height: 296.6mm; padding: 35.45pt 42.45pt 0 72pt; background: #fff; }
+  .contract-page + .contract-page { break-before: page; }
+  .contract-page.long { height: auto; min-height: 296.6mm; padding-bottom: 56.75pt; }
+  .page-area { height: 749pt; }
+  .contract-page.long .page-area { height: auto; min-height: 749pt; }
+  .page-no { position: absolute; right: 42.45pt; bottom: 15.6pt; font-size: 1.037em; font-weight: 700; }
+  .contract { display: flow-root; }
+  .contract p { text-wrap: pretty; }
+  .contract > * { margin-top: var(--gap); }
+  .contract-page .contract > :first-child { margin-top: 0; }
+  .contract > .copy-label { position: absolute; top: 18pt; left: 508.6pt; width: 72pt; margin: 0; text-align: center; color: #f00; font-size: 1.333em; line-height: 24pt; }
+  .contract h1 { margin: 16.4pt 0 0; font-size: 1.037em; line-height: inherit; text-decoration: underline; text-decoration-thickness: .4pt; text-underline-offset: 1.4pt; text-decoration-skip-ink: none; }
+  .contract .head { display: flex; margin-top: 14.4pt; padding-bottom: 2.6pt; font-weight: 700; line-height: 17.3pt; }
+  .head-no { flex: 1; }
+  .head-side { flex: 0 0 161.8pt; }
+  .head-side p { padding-left: 24pt; text-indent: -24pt; }
+  .du { text-decoration: underline dotted; text-decoration-thickness: .8pt; text-underline-offset: 1.6pt; text-decoration-skip-ink: none; }
+  .party p:first-child, .closing { text-indent: 35.45pt; }
+  .agreement { font-weight: 700; }
+  .clause { display: flex; }
+  .clause-no { flex: 0 0 35.3pt; white-space: nowrap; }
   .clause-body { flex: 1; min-width: 0; }
-  .deeds { list-style: none; margin: 1mm 0 0; padding: 0 0 0 4mm; }
-  .clause-note { margin-top: 1mm; }
-  .end { break-inside: avoid; padding-top: 2mm; }
-  .closing { margin: 2mm 0 10mm; }
-  .signs { display: grid; grid-template-columns: 1fr 1fr; gap: 12mm 12mm; }
-  .sign { break-inside: avoid; }
-  .sign-line { display: flex; align-items: flex-end; gap: 1.5mm; white-space: nowrap; }
-  .sign-line .dots { flex: 1; border-bottom: 1px dotted #000; height: 1.3em; }
-  .sign-name { display: flex; justify-content: center; gap: 1mm; margin-top: 1mm; }
-  .sign-name .nm { min-width: 52mm; text-align: center; }
-  .sign-date { text-align: center; }
+  .clause-body .step { padding-left: 14pt; text-indent: -14pt; }
+  .clause-body .note { margin-top: 5pt; }
+  .deed { padding-left: 14pt; }
+  .deed.many { padding-left: 49.8pt; }
+  .deed.many p:first-child { text-indent: -47pt; }
+  .end { break-inside: avoid; }
+  .signs { width: 188.6pt; margin: 54.9pt 0 0 290.7pt; }
+  .sign { display: grid; grid-template-columns: auto minmax(0, 133.5pt) auto; justify-content: start; white-space: nowrap; break-inside: avoid; }
+  .sign + .sign { margin-top: 18.3pt; }
+  .sign:not(.witness) + .witness { margin-top: calc(var(--gap) * 2.2 - 1.5pt); }
+  .sign .dots { overflow: hidden; }
+  .sign .under { grid-column: 2; justify-self: center; margin: 0 -36pt; text-align: center; white-space: normal; }
+  .sign .blank { display: inline-block; width: 128pt; border-bottom: .6pt solid #000; vertical-align: -1.4pt; }
 
   .two { display: grid; grid-template-columns: 1fr 1fr; gap: 6mm; margin: 5mm 0; align-items: start; }
   table.money, table.schedule { width: 100%; border-collapse: collapse; }
@@ -455,10 +685,12 @@ const CSS = `
   svg.td21 text { font-family: 'Sarabun', 'Leelawadee UI', Tahoma, sans-serif; fill: #000; }
 
   @media screen {
-    body { background: #e5e7eb; padding: 64px 12px 32px; }
-    .sheet { box-shadow: 0 2px 14px rgba(0,0,0,.18); margin-bottom: 18px; max-width: 100%; }
+    body { background: #e5e7eb; padding: 0 12px 32px; }
+    .sheet, .contract-page { box-shadow: 0 2px 14px rgba(0,0,0,.18); margin-bottom: 18px; }
+    .sheet { max-width: 100%; }
+    .sheet.paged { max-width: none; background: none; box-shadow: none; }
     .sheet-label { width: 210mm; max-width: 100%; margin: 0 auto 6px; font: 600 13px/1.4 'Sarabun', sans-serif; color: #1f2937; }
-    .toolbar { position: fixed; top: 0; left: 0; right: 0; z-index: 10; display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 8px 16px; background: #111827; color: #e5e7eb; font: 13px/1.5 'Sarabun', sans-serif; box-shadow: 0 2px 8px rgba(0,0,0,.3); }
+    .toolbar { position: sticky; top: 0; z-index: 10; margin: 0 -12px 16px; display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 8px 16px; background: #111827; color: #e5e7eb; font: 13px/1.5 'Sarabun', sans-serif; box-shadow: 0 2px 8px rgba(0,0,0,.3); }
     .toolbar b { color: #fff; }
     .toolbar .hint { color: #cbd5e1; }
     .toolbar .warn { color: #fecaca; font-weight: 700; margin-left: 6px; }
@@ -505,11 +737,14 @@ export function renderKhaifakPrintHtml(rawCase, { docs = Object.keys(KHAIFAK_DOC
   }
   if (wanted.includes('td21')) {
     const groups = poaGroupAmounts(c, k)
-    const keepWhole = personName(c.seller).split(/\s+/).filter(Boolean)
+    const keepPhrases = poaKeepPhrases(c, k)
     groups.forEach((group, i) => {
       const place = [group.tambon, group.amphoe].filter(Boolean).join(' ')
       const title = groups.length > 1 ? `ท.ด.21 ฉบับที่ ${i + 1}/${groups.length} · ${place}` : `ท.ด.21 · ${place}`
-      add(title, td21Sheet(td21Values(c, k, group), poaPowersText(c, k, group), keepWhole, imageUrl, parts.length === 0))
+      const powers = poaPowersText(c, k, group)
+      // คำยาวมาก่อน: ตำแหน่งเดียวกันต้องได้คำที่ยาวกว่า ("บ้านเลขที่ 10/2" ก่อน "บ้าน…")
+      const keep = [...new Set([...keepPhrases, ...(powers.match(KEEP_TOGETHER) || [])])].sort((a, b) => b.length - a.length)
+      add(title, td21Sheet(td21Values(c, k, group), powers, keep, imageUrl, parts.length === 0))
     })
   }
   if (wanted.includes('checklist')) {
@@ -518,6 +753,11 @@ export function renderKhaifakPrintHtml(rawCase, { docs = Object.keys(KHAIFAK_DOC
 
   const hasTd21 = wanted.includes('td21')
   const names = wanted.map((key) => KHAIFAK_DOCS[key]).join(' · ')
+  const flowing = wanted.filter((key) => key === 'summary' || key === 'checklist').map((key) => (key === 'summary' ? 'ใบสรุปยอด' : 'รายการเอกสาร'))
+  const pageHint = [
+    wanted.includes('contract') ? 'สัญญาบนจอแบ่งหน้าตรงกับกระดาษ' : '',
+    flowing.length ? `${flowing.join('และ')}ดูการแบ่งหน้าในหน้าต่างพิมพ์` : '',
+  ].filter(Boolean).map((hint) => ` · ${hint}`).join('')
   return `<!doctype html>
 <html lang="th">
 <head>
@@ -532,10 +772,10 @@ export function renderKhaifakPrintHtml(rawCase, { docs = Object.keys(KHAIFAK_DOC
 </head>
 <body data-images="${hasTd21 ? esc(imageUrl) : ''}">
 <div class="toolbar">
-  <div><b>${esc(names)}</b><span class="hint"> · ตรวจทุกหน้าก่อนพิมพ์ · กระดาษ A4 ขนาด 100% (ไม่ย่อให้พอดีหน้า) · บนจอไม่แบ่งหน้า ดูการแบ่งหน้าในหน้าต่างพิมพ์</span><span id="layout-warning" class="warn" hidden></span></div>
+  <div><b>${esc(names)}</b><span class="hint"> · ตรวจทุกหน้าก่อนพิมพ์ · กระดาษ A4 ขนาด 100% (ไม่ย่อให้พอดีหน้า)${pageHint}</span><span id="layout-warning" class="warn" hidden></span></div>
   <button id="print-btn" type="button" onclick="window.print()" disabled>กำลังจัดหน้า…</button>
 </div>${parts.join('')}
-<script>(${td21LayoutScript.toString()})(${TD21_MIN_FONT_SIZE});</script>
+<script>(${td21LayoutScript.toString()})(${TD21_MIN_FONT_SIZE}, ${paginateContract.toString()});</script>
 </body>
 </html>`
 }

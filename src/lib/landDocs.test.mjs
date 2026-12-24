@@ -8,12 +8,15 @@ import {
   contractNumber,
   emptyKhaifakCase,
   khaifakChecklist,
+  lineText,
   normalizeKhaifakCase,
   poaGroupAmounts,
   poaGroups,
+  poaKeepPhrases,
   poaPowersText,
   td21Values,
   validateKhaifak,
+  wordRuns,
 } from './landDocs.js'
 
 // ข้อมูลสมมติทั้งหมด: ชื่อ เลขบัตร เลขโฉนด บัญชี ไม่ใช่ของจริง
@@ -181,9 +184,11 @@ test('สัญญา: เลขที่ ถ้อยคำเงิน กา�
   assert.equal(doc.dateLong, '6 มีนาคม พ.ศ. 2569')
   assert.equal(doc.madeAt, 'สำนักงานที่ดินจังหวัดนนทบุรี')
   assert.equal(doc.clauses.length, 9)
-  assert.match(doc.parties[0], /นายผู้ขาย สมมติ อายุ 50 ปี ถือบัตรประจำตัวประชาชนเลขที่ 1-1000-00000-01-\d ออกบัตรวันที่ 10 ม\.ค\. 2568 บัตรหมดอายุวันที่ 9 ม\.ค\. 2576 อยู่บ้านเลขที่ 10 หมู่ที่ 2 ตำบลตัวอย่าง อำเภอเมืองตัวอย่าง จังหวัดนนทบุรี 11000/)
-  assert.match(doc.parties[0], /โฉนดที่ดินเลขที่ 99901/)
-  assert.match(doc.clauses[0].items[0], /^โฉนดที่ดินเลขที่ 99901 เนื้อที่ 1 ไร่ 2 งาน 30\.5 ตารางวา เลขที่ดิน 11 หน้าสำรวจ 2222 ตำบลตัวอย่าง/)
+  assert.equal(doc.parties.length, 2)
+  assert.match(doc.parties[0].text, /นายผู้ขาย สมมติ อายุ 50 ปี ถือบัตรประจำตัวประชาชนเลขที่ 1-1000-00000-01-\d ออกบัตรวันที่ 10 ม\.ค\. 2568 บัตรหมดอายุวันที่ 9 ม\.ค\. 2576 อยู่บ้านเลขที่ 10 หมู่ที่ 2 ตำบลตัวอย่าง อำเภอเมืองตัวอย่าง จังหวัดนนทบุรี 11000/)
+  assert.match(doc.parties[0].text, /โฉนดที่ดินเลขที่ 99901/)
+  assert.match(doc.agreement, /^คู่สัญญาทั้งสองฝ่ายตกลงทำสัญญาฉบับนี้ร่วมกัน/)
+  assert.match(doc.clauses[0].items[0].text, /^โฉนดที่ดินเลขที่ 99901 เนื้อที่ 1 ไร่ 2 งาน 30\.5 ตารางวา เลขที่ดิน 11 หน้าสำรวจ 2222 ตำบลตัวอย่าง/)
   assert.match(doc.clauses[1].text, /ในราคา 1,500,000 บาท \(หนึ่งล้านห้าแสนบาทถ้วน\)/)
   assert.match(doc.clauses[1].text, /\(1\) ค่านายหน้า เป็นจำนวนเงิน 45,000 บาท .*\(4\) ค่าภาษีเงินได้/)
   assert.match(doc.clauses[2].text, /1 ปี นับตั้งแต่วันที่ 6 มีนาคม 2569 - 6 มีนาคม 2570/)
@@ -192,7 +197,7 @@ test('สัญญา: เลขที่ ถ้อยคำเงิน กา�
   assert.match(doc.clauses[2].text, /ชำระสินไถ่ล่วงหน้า 3 เดือน/)
   assert.match(doc.clauses[3].text, /หลังจากทำสัญญาฉบับนี้ไปแล้ว 6 เดือน.*ทุกวันที่ 6 ของเดือน/)
   assert.match(doc.closing, /ข้อความถูกต้องตรงกันทุกประการ/)
-  assert.deepEqual(doc.signatures.map((s) => s.role), ['ผู้ขายฝาก', 'ผู้ซื้อฝาก', 'พยาน', 'พยาน'])
+  assert.deepEqual(doc.signatures.map((s) => s.role), ['ผู้ขายฝาก', 'ผู้ซื้อฝาก', 'พยาน'])
   assert.equal(doc.dateSlash, '06 / 03 / 2569')
   const all = JSON.stringify(doc)
   assert.equal(all.includes('ทุกต้อง'), false)
@@ -200,16 +205,94 @@ test('สัญญา: เลขที่ ถ้อยคำเงิน กา�
   assert.equal(all.includes('%'), false, 'ใช้คำว่าร้อยละ ไม่ใช้เครื่องหมาย %')
 })
 
+// ตำแหน่งขึ้นบรรทัดและตัวหนาตามสัญญาฉบับที่เจ้าของใช้จริง (24 ธ.ค. 2569)
+const linesOf = (part) => part.lines.map(lineText)
+const boldOf = (part) => part.lines.flat().filter((run) => run.b).map((run) => run.t).join(' ')
+const contractOf = (mutate) => {
+  const c = sampleCase(mutate)
+  return buildKhaifakContract(c, computeKhaifak(c))
+}
+
+test('รูปแบบสัญญา: ขึ้นบรรทัดใหม่และตัวหนาตรงจุดเดียวกับฉบับที่ใช้จริง', () => {
+  const doc = contractOf()
+  const [seller, buyer] = doc.parties
+  assert.equal(seller.lines.length, 2)
+  assert.equal(linesOf(seller)[1], 'ผู้เป็นเจ้าของที่ดิน โฉนดที่ดินเลขที่ 99901 ซึ่งต่อไปในสัญญานี้จะเรียกว่า “ผู้ขายฝาก” ฝ่ายหนึ่ง')
+  assert.equal(boldOf(seller), 'นายผู้ขาย สมมติ โฉนดที่ดินเลขที่ 99901 “ผู้ขายฝาก”')
+  assert.equal(linesOf(buyer)[1], 'ซึ่งต่อไปในสัญญานี้จะเรียกว่า “ผู้ซื้อฝาก” อีกฝ่ายหนึ่ง')
+  assert.equal(boldOf(buyer), 'นางสาวผู้ซื้อ สมมติ “ผู้ซื้อฝาก”')
+
+  const [one, two, three] = doc.clauses
+  assert.match(linesOf(one)[1], /^ซึ่งต่อไปในสัญญานี้จะเรียกว่า “ทรัพย์สิน” ที่ขายฝาก โดยมีรายละเอียด/)
+  assert.deepEqual(linesOf(one.items[0]), ['โฉนดที่ดินเลขที่ 99901 เนื้อที่ 1 ไร่ 2 งาน 30.5 ตารางวา เลขที่ดิน 11 หน้าสำรวจ 2222', 'ตำบลตัวอย่าง อำเภอเมืองตัวอย่าง จังหวัดนนทบุรี'])
+  // ข้อ 2: ราคา · การชำระเงิน · รายการที่หักข้อละบรรทัด · ปิดท้าย
+  assert.equal(boldOf(two), 'ทรัพย์สินในราคา 1,500,000 บาท (หนึ่งล้านห้าแสนบาทถ้วน)')
+  assert.deepEqual(linesOf(two).slice(2), [
+    '(1) ค่านายหน้า เป็นจำนวนเงิน 45,000 บาท', '(2) ค่าธรรมเนียมการโอนกรรมสิทธิ์', '(3) ค่าอากรแสตมป์', '(4) ค่าภาษีเงินได้หัก ณ ที่จ่าย',
+    'และค่าใช้จ่ายอื่นใดที่สำนักงานที่ดินเรียกเก็บ โดย “ผู้ขายฝาก” ยอมรับว่าได้รับเงินสุทธิหลังหักค่าใช้จ่ายครบถ้วนแล้ว',
+  ])
+  assert.equal(three.lines.length, 1)
+  assert.match(boldOf(three), /^เป็นระยะเวลา 1 ปี นับตั้งแต่วันที่ 6 มีนาคม 2569 - 6 มีนาคม 2570 กำหนดสินไถ่ \(รวมสินไถ่ 9 เดือน\) ไว้เป็นจำนวนเงิน 1,668,750 บาท \(/)
+  // text ที่ใช้ตรวจถ้อยคำ = ทุกบรรทัดต่อกัน ไม่มีเว้นวรรคซ้อน
+  for (const part of [...doc.parties, ...doc.clauses, ...one.items]) {
+    assert.equal(part.text, linesOf(part).join(' '))
+    assert.doesNotMatch(part.text, / {2}|^ | $/)
+  }
+})
+
+test('รูปแบบสัญญา: "(รวมสินไถ่ N เดือน)" ตรงกับจำนวนงวดที่รวมในยอดสินไถ่เสมอ', () => {
+  for (const [term, prepaid, included] of [['12', '3', 9], ['12', '0', 12], ['24', '6', 18]]) {
+    const c = sampleCase((x) => { x.terms.termMonths = term; x.terms.prepaidMonths = prepaid })
+    const k = computeKhaifak(c)
+    assert.match(buildKhaifakContract(c, k).clauses[2].text, new RegExp(`กำหนดสินไถ่ \\(รวมสินไถ่ ${included} เดือน\\) ไว้เป็นจำนวนเงิน`))
+    assert.equal(k.redemption, 1_500_000 + k.monthly * included)
+  }
+  // ชำระล่วงหน้าครบทุกเดือน: ไม่มีเดือนที่รวมอยู่ในสินไถ่ จึงไม่พิมพ์วงเล็บ
+  assert.match(contractOf((x) => { x.terms.termMonths = '3'; x.terms.prepaidMonths = '3' }).clauses[2].text, /และกำหนดสินไถ่ไว้เป็นจำนวนเงิน 1,500,000 บาท/)
+})
+
+test('รูปแบบสัญญา: หลายโฉนดเรียงแปลงละสองบรรทัด และใช้หน่วยเนื้อที่แบบเดียวกันทุกแปลง', () => {
+  const deed = (over) => ({ deedNo: '99901', landNo: '11', surveyPage: '2222', mapSheet: '', rai: '', ngan: '1', wa: '50', tambon: 'ตัวอย่าง', amphoe: 'เมืองตัวอย่าง', province: 'นนทบุรี', ...over })
+  const itemsOf = (...deeds) => contractOf((x) => { x.property.deeds = deeds }).clauses[0].items
+  const small = itemsOf(deed(), deed({ deedNo: '99902', ngan: '3', wa: '12.5' }))
+  assert.deepEqual(linesOf(small[0]), ['- โฉนดที่ 1 : เลขที่ 99901 เนื้อที่รวม 150 ตารางวา เลขที่ดิน 11 หน้าสำรวจ 2222 ตำบลตัวอย่าง', 'อำเภอเมืองตัวอย่าง จังหวัดนนทบุรี'])
+  assert.match(linesOf(small[1])[0], /^- โฉนดที่ 2 : เลขที่ 99902 เนื้อที่รวม 312\.5 ตารางวา/)
+  assert.equal(boldOf(small[1]), 'โฉนดที่ 2')
+  // มีแปลงตั้งแต่ 1 ไร่: ทุกแปลงเขียน ไร่ งาน ตารางวา
+  const mixed = itemsOf(deed({ rai: '2' }), deed({ deedNo: '99902' }))
+  assert.match(mixed[0].text, /เนื้อที่ 2 ไร่ 1 งาน 50 ตารางวา/)
+  assert.match(mixed[1].text, /เนื้อที่ 0 ไร่ 1 งาน 50 ตารางวา/)
+  // บรรทัดแรกยาว (มีเลขระวาง): ตำบลย้ายไปบรรทัดที่สอง ยังเป็นสองบรรทัด
+  const long = itemsOf(deed({ rai: '12', mapSheet: '5036 IV 6424-00' }), deed({ deedNo: '99902' }))
+  assert.match(linesOf(long[0])[0], /ระวาง 5036 IV 6424-00$/)
+  assert.equal(linesOf(long[0])[1], 'ตำบลตัวอย่าง อำเภอเมืองตัวอย่าง จังหวัดนนทบุรี')
+})
+
+test('รูปแบบสัญญา: พยานหนึ่งช่องตามฉบับจริง ช่องที่สองพิมพ์เมื่อใส่ชื่อครบสองคน', () => {
+  const namesOf = (...witnesses) => contractOf((x) => { x.witnesses = witnesses }).signatures.filter((s) => s.role === 'พยาน').map((s) => s.name)
+  assert.deepEqual(namesOf('', ''), [''])
+  assert.deepEqual(namesOf('นายพยาน หนึ่ง', ''), ['นายพยาน หนึ่ง'])
+  assert.deepEqual(namesOf('', 'นางพยาน สอง'), ['นางพยาน สอง'])
+  assert.deepEqual(namesOf('นายพยาน หนึ่ง', 'นางพยาน สอง'), ['นายพยาน หนึ่ง', 'นางพยาน สอง'])
+})
+
+test('รูปแบบสัญญา: ชื่อและที่อยู่ตัดบรรทัดได้เฉพาะตรงเว้นวรรค และเลขอยู่กับคำหน้า', () => {
+  const pieces = wordRuns('อยู่บ้านเลขที่ 99 หมู่ที่ 1 ตำบลตัวอย่าง จังหวัดนนทบุรี 11000').filter((run) => run.w).map((run) => run.t)
+  assert.deepEqual(pieces, ['อยู่บ้านเลขที่ 99', 'หมู่ที่ 1', 'ตำบลตัวอย่าง', 'จังหวัดนนทบุรี 11000'])
+  assert.equal(lineText(wordRuns('นายทดสอบ ตัวอย่าง', { b: true })), 'นายทดสอบ ตัวอย่าง')
+})
+
 test('สัญญา: ไม่มีค่านายหน้า ไม่ชำระล่วงหน้า และข้อเพิ่มเติม', () => {
-  const c = sampleCase((x) => { x.terms.brokerFeeValue = ''; x.terms.prepaidMonths = '0'; x.terms.principalAfterMonths = '0'; x.terms.extraClauses = ['ข้อตกลงทดสอบ', ''] })
+  const c = sampleCase((x) => { x.terms.brokerFeeValue = ''; x.terms.prepaidMonths = '0'; x.terms.principalAfterMonths = '0'; x.terms.extraClauses = ['ข้อตกลงทดสอบ', '', 'บรรทัดหนึ่ง\nบรรทัดสอง'] })
   const doc = buildKhaifakContract(c, computeKhaifak(c))
   assert.equal(doc.clauses[1].text.includes('ค่านายหน้า'), false)
   assert.match(doc.clauses[1].text, /\(3\) ค่าภาษีเงินได้/)
   assert.equal(doc.clauses[2].text.includes('ล่วงหน้า'), false)
   assert.match(doc.clauses[3].text, /ชำระได้ตั้งแต่วันทำสัญญาฉบับนี้/)
-  assert.equal(doc.clauses.length, 10)
+  assert.equal(doc.clauses.length, 11)
   assert.equal(doc.clauses[9].no, 10)
   assert.equal(doc.clauses[9].text, 'ข้อตกลงทดสอบ')
+  assert.deepEqual(linesOf(doc.clauses[10]), ['บรรทัดหนึ่ง', 'บรรทัดสอง'])
 })
 
 test('สัญญา: สภาพทรัพย์เลือกถ้อยคำข้อ 6 และข้อ 9', () => {
@@ -279,6 +362,61 @@ test('ท.ด.21: ผู้มอบอำนาจคือผู้ซื้�
   const powers = poaPowersText(c, k, group)
   assert.match(powers, /^รับซื้อฝากที่ดินแปลงเครื่องหมายข้างบนนี้ มีกำหนด 1 ปี จากนายผู้ขาย สมมติ ในราคา 1,500,000 บาท \(หนึ่งล้านห้าแสนบาทถ้วน\) กำหนดสินไถ่ในราคา 1,668,750 บาท/)
   assert.match(powers, /เป็นตัวแทนของอีกฝ่ายหนึ่งด้วย$/)
+})
+
+// เจ้าของสั่ง 24 ธ.ค. 2569: ช่อง ตรอก/ซอย ไม่ต้องระบุ ทั้งผู้มอบอำนาจ (Text34) และผู้รับมอบอำนาจ (Text61)
+test('ท.ด.21: ช่อง ตรอก/ซอย พิมพ์ขีดเสมอทั้งสองคน ถนนพิมพ์ตามที่กรอก และสัญญายังพิมพ์ที่อยู่ผู้ซื้อฝากครบ', () => {
+  const lane = { village: 'หมู่บ้านตัวอย่าง', soi: 'ซอยตัวอย่าง 9', road: 'ถนนตัวอย่าง' }
+  const c = sampleCase((x) => { Object.assign(x.buyer.address, lane); Object.assign(x.poa.attorney.address, lane) })
+  const k = computeKhaifak(c)
+  const v = td21Values(c, k, poaGroupAmounts(c, k)[0])
+  assert.deepEqual([v.Text34, v.Text35], ['-', 'ตัวอย่าง'])
+  assert.deepEqual([v.Text61, v.Text62], ['-', 'ตัวอย่าง'])
+  assert.match(buildKhaifakContract(c, k).parties[1].text, /อยู่บ้านเลขที่ 10 หมู่บ้านตัวอย่าง หมู่ที่ 2 ซอยตัวอย่าง 9 ถนนตัวอย่าง ตำบลตัวอย่าง/)
+})
+
+// เจ้าของขอ 24 ธ.ค. 2569: ใบที่มีสิ่งปลูกสร้างต้องบอกว่าเป็นอะไรและเลขที่เท่าไร ไม่ใช่แค่ "พร้อมสิ่งปลูกสร้าง"
+const buildingCase = (text, mutate = () => {}) => {
+  const c = sampleCase((x) => { x.property.kind = 'building'; x.property.buildingText = text; mutate(x) })
+  const k = computeKhaifak(c)
+  const [group] = poaGroupAmounts(c, k)
+  return { c, k, powers: poaPowersText(c, k, group), subject: td21Values(c, k, group).Text8, clause1: buildKhaifakContract(c, k).clauses[0].text }
+}
+
+test('ท.ด.21 ทรัพย์มีสิ่งปลูกสร้าง: ระบุว่าเป็นอะไรและเลขที่ จากช่องเดียวกับสัญญาข้อ 1', () => {
+  const one = buildingCase('อาคารพาณิชย์ 1 ชั้น เลขที่ 10/2')
+  assert.match(one.powers, /^รับซื้อฝากที่ดินแปลงเครื่องหมายข้างบนนี้พร้อมอาคารพาณิชย์ 1 ชั้น เลขที่ 10\/2 มีกำหนด 1 ปี จากนายผู้ขาย สมมติ ในราคา 1,500,000 บาท/)
+  assert.equal(one.subject, 'รับซื้อฝากที่ดินพร้อมสิ่งปลูกสร้าง มีกำหนด 1 ปี')
+  assert.match(one.clause1, /รวม 1 โฉนด พร้อมสิ่งปลูกสร้างอาคารพาณิชย์ 1 ชั้น เลขที่ 10\/2 ซึ่งต่อไป/)
+  const two = buildingCase('บ้านเดี่ยว จำนวน 1 หลัง เลขที่ 10', (x) => { x.property.deeds.push({ ...x.property.deeds[0], deedNo: '99902', landNo: '12' }) })
+  assert.match(two.powers, /^รับซื้อฝากที่ดินแปลงเครื่องหมายข้างบนนี้ จำนวน 2 แปลง พร้อมบ้านเดี่ยว จำนวน 1 หลัง เลขที่ 10 มีกำหนด/)
+  // กรอกคำที่เอกสารเติมให้เองมาด้วย ต้องไม่พิมพ์ซ้ำ
+  for (const lead of ['พร้อม', 'สิ่งปลูกสร้าง', 'พร้อมสิ่งปลูกสร้าง', 'พร้อม สิ่งปลูกสร้าง ']) {
+    const typed = buildingCase(`${lead}อาคารพาณิชย์ 1 ชั้น เลขที่ 10/2`)
+    assert.match(typed.clause1, /โฉนด พร้อมสิ่งปลูกสร้างอาคารพาณิชย์ 1 ชั้น เลขที่ 10\/2 ซึ่งต่อไป/, lead)
+    assert.match(typed.powers, /ข้างบนนี้พร้อม(?:สิ่งปลูกสร้าง ?)?อาคารพาณิชย์ 1 ชั้น เลขที่ 10\/2 มีกำหนด/, lead)
+  }
+})
+
+test('ท.ด.21: คำที่ห้ามตัดคนละบรรทัดมีเลขที่บ้านและกำหนดเวลา แต่ไม่มีตัวเลขโดด ๆ (จะไปตัดกลางจำนวนเงิน)', () => {
+  const { c, k } = buildingCase('อาคารพาณิชย์ 12 ชั้น จำนวน 1 คูหา บ้านเลขที่ 10/2')
+  const keep = poaKeepPhrases(c, k)
+  for (const phrase of ['นายผู้ขาย', 'สมมติ', 'มีกำหนด 1 ปี', 'อาคารพาณิชย์', '12 ชั้น', '1 คูหา', 'บ้านเลขที่ 10/2']) assert.ok(keep.includes(phrase), phrase)
+  assert.deepEqual(keep.filter((phrase) => !/[ก-๙]/.test(phrase)), [])
+  const vacant = sampleCase((x) => { x.property.buildingText = 'บ้านเลขที่ 10/2' })
+  assert.equal(poaKeepPhrases(vacant, computeKhaifak(vacant)).some((phrase) => phrase.includes('10/2')), false)
+})
+
+test('ด่านตรวจ: สิ่งปลูกสร้างต้องบอกว่าเป็นอะไร เตือนเมื่อไม่มีเลขที่ และเมื่อ ท.ด.21 แยกหลายฉบับ', () => {
+  const gate = (text, mutate) => validateKhaifak(buildingCase(text, mutate).c, { today: '2026-03-01' })
+  for (const text of ['', 'สิ่งปลูกสร้าง', 'พร้อมสิ่งปลูกสร้าง']) assert.match(messages(gate(text).errors), /บรรยายสิ่งปลูกสร้างว่าเป็นอะไร/, text)
+  const noNumber = gate('บ้านเดี่ยว 2 ชั้น')
+  assert.deepEqual(noNumber.errors, [])
+  assert.match(messages(noNumber.warnings), /ยังไม่มี "เลขที่ …"/)
+  assert.doesNotMatch(messages(gate('บ้านเดี่ยว 2 ชั้น บ้านเลขที่ 10').warnings), /ยังไม่มี "เลขที่|ระบุสิ่งปลูกสร้างเดียวกัน/)
+  const otherTambon = (x) => { x.property.deeds.push({ ...x.property.deeds[0], deedNo: '99902', tambon: 'อีกตำบล' }) }
+  assert.match(messages(gate('บ้านเดี่ยว เลขที่ 10', otherTambon).warnings), /ท\.ด\.21 ทั้ง 2 ฉบับระบุสิ่งปลูกสร้างเดียวกัน/)
+  assert.doesNotMatch(messages(validateKhaifak(sampleCase(otherTambon), { today: '2026-03-01' }).warnings), /ระบุสิ่งปลูกสร้างเดียวกัน/)
 })
 
 test('รายการเอกสาร: ตามสถานภาพสมรส การมอบอำนาจ และ พ.ร.บ.ขายฝาก', () => {
