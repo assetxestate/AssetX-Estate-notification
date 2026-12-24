@@ -63,9 +63,10 @@
     },
     {
       "id": "land-docs-real-deal-try",
-      "done": false,
+      "done": true,
       "text": "ลองพิมพ์เอกสารของดีลจริงหนึ่งดีลจากหน้า เอกสารที่ดิน แล้วเทียบกับเอกสารชุดเดิม จุดไหนไม่ตรงบอก Claude",
-      "owner": "you"
+      "owner": "you",
+      "done_at": "2026-12-24T15:17:28.345Z"
     },
     {
       "id": "land-office-checklist-ask",
