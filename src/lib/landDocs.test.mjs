@@ -424,8 +424,11 @@ test('รายการเอกสาร: ตามสถานภาพสม
   assert.match(flat(sampleCase((c) => { c.seller.maritalStatus = 'married' })), /ทะเบียนสมรส และหนังสือให้ความยินยอม/)
   assert.match(flat(sampleCase((c) => { c.property.use = 'residence' })), /\(ม\.17\)/)
   assert.equal(flat(sampleCase()).includes('(ม.17)'), false)
+  // เจ้าของเตรียมสำเนาของทั้งสองฝ่ายทุกครั้งที่มอบอำนาจ (25 ธ.ค. 2569)
+  for (const who of ['ผู้ซื้อฝาก', 'ผู้รับมอบอำนาจ']) assert.match(flat(sampleCase()), new RegExp(`สำเนาบัตรประชาชนและสำเนาทะเบียนบ้านของ${who} ลงชื่อรับรองสำเนาถูกต้อง`))
   const noPoa = flat(sampleCase((c) => { c.poa.enabled = false }))
   assert.equal(noPoa.includes('ท.ด.21'), false)
+  assert.equal(noPoa.includes('รับรองสำเนาถูกต้อง'), false)
   assert.match(noPoa, /ทะเบียนบ้านฉบับจริงของผู้ซื้อฝาก/)
 })
 

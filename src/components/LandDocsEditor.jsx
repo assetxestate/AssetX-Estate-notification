@@ -11,6 +11,7 @@ import { areaSqw, areaText, formatThaiId, idDigits, isValidThaiId, moneyText, nu
 import { maskId, messagesBySection, peopleOfRole, setIn } from '../lib/landDocsDraft.js'
 import { BANGKOK_NAME, amphoeOptions, placeChange, postcodeFor, postcodeStatus, provinceOptions, resolvePlace, tambonOptions } from '../lib/placePicker.js'
 import BeDateInput from './BeDateInput.jsx'
+import IdCopiesPanel from './IdCopiesPanel.jsx'
 
 export const SECTION_LABEL = {
   contract: 'สัญญา',
@@ -752,6 +753,7 @@ export function CheckAndPrint({ c, gate, dirty, canSave, onPrint, onJump }) {
           {dirty && canSave ? ' · กดแล้วระบบบันทึกแฟ้มให้ด้วย' : ''}
         </span>
       </div>
+      {c.poa.enabled ? <IdCopiesPanel c={c} reason={docs.find((doc) => doc.key === 'td21').reason} /> : null}
     </section>
   )
 }
