@@ -25,7 +25,7 @@ const REMOVE = { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }
 const inside = (parent, child) => { const rel = path.relative(parent, child); return !!rel && !rel.startsWith('..') && !path.isAbsolute(rel) }
 const sha256 = (file) => crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex')
 
-// drawn = ชื่อรูป/ฟอร์มในรายการของหน้าที่ถูกวาดจริง · พื้นที่ที่รูปกินบนหน้า · เนื้อของทุกชิ้นที่วาด (นับที่ซ้อนอยู่ในฟอร์มด้วย)
+// drawn = ชื่อรูป/ฟอร์มในรายการของหน้าที่ถูกวาดจริง (None = ตามไม่ครบ ห้ามตัดรูปใดออก) · พื้นที่ที่รูปกินบนหน้า · เนื้อของทุกชิ้นที่วาด (นับที่ซ้อนอยู่ในฟอร์มด้วย)
 const PY_HELPERS = `
 import hashlib, io, json, os, shutil, sys
 from pypdf import PdfReader, PdfWriter
@@ -35,7 +35,7 @@ def val(d, k):
 def det(m):
     return abs(float(m[0]) * float(m[3]) - float(m[1]) * float(m[2]))
 def drawn(page):
-    top, names, area, data = val(page, "/Resources"), set(), [0.0], []
+    top, names, area, data, lost = val(page, "/Resources"), set(), [0.0], [], []
     def walk(body, resources, scale, depth):
         objects, saved = val(resources, "/XObject") or {}, []
         for args, op in ContentStream(body, page.pdf).operations:
@@ -45,7 +45,9 @@ def drawn(page):
                 scale = saved.pop()
             elif op == b"cm":
                 scale *= det(args)
-            elif op == b"Do" and args and args[0] in objects:
+            elif op == b"Do" and args and args[0] not in objects:
+                lost.append(args[0])
+            elif op == b"Do" and args:
                 if resources is top:
                     names.add(args[0])
                 x = objects[args[0]]
@@ -54,14 +56,21 @@ def drawn(page):
                     area[0] += scale
                 elif depth < 4:
                     walk(x, val(x, "/Resources") or resources, scale * det(val(x, "/Matrix") or (1, 0, 0, 1)), depth + 1)
+                else:
+                    lost.append(args[0])
     body = page.get_contents()
     if body is not None:
         walk(body, top, 1.0, 0)
-    return names, area[0], data
+    for a in val(page, "/Annots") or []:
+        look = val(val(a.get_object(), "/AP"), "/N")
+        if look is not None and "/Resources" not in look:
+            lost.append(look)
+    return None if lost else names, area[0], data
 job = json.loads(sys.stdin.buffer.read().decode("utf-8"))
 `
 
 // แยกหน้าไฟล์สแกนลงโฟลเดอร์ชั่วคราว แล้วเทียบกับไฟล์เดิมและต้นฉบับ: เนื้อหน้า รูป และ annotation เท่ากันหมด = ไฟล์ที่ยังไม่เซ็น (หรือฉบับเซ็นเดิม) ถูกส่งกลับมา
+//   (เทียบเนื้อไฟล์ ไม่ใช่ภาพ ไฟล์ที่โปรแกรมอื่นบันทึกใหม่จึงดูต่างจากเดิมได้ ต้องเปิดดูลายเซ็นก่อนสั่งเสมอ)
 // PDF ทั้งไฟล์ของเอกสารใบเดียว = คัดลอกตรง ๆ (ลายเซ็นดิจิทัลไม่หาย) · แอปสแกนบางตัวใช้รายการรูปร่วมกันทุกหน้า จึงตัดรูปของหน้าอื่นออกก่อนแยก
 const SPLIT_PY = `${PY_HELPERS}
 def own(page):
@@ -69,14 +78,14 @@ def own(page):
         names, _, data = drawn(page)
     except Exception:
         objects = val(val(page, "/Resources"), "/XObject") or {}
-        names, data = set(objects), [getattr(objects[k], "_data", b"") or b"" for k in sorted(objects)]
+        names, data = None, [getattr(objects[k], "_data", b"") or b"" for k in sorted(objects)]
     return names, data
 def alone(page):
     resources = val(page, "/Resources")
-    objects = val(resources, "/XObject")
-    if objects:
+    objects, names = val(resources, "/XObject"), own(page)[0]
+    if objects and names is not None:
         mine = DictionaryObject({k: resources.raw_get(k) for k in resources})
-        mine[NameObject("/XObject")] = DictionaryObject({NameObject(k): objects.raw_get(k) for k in own(page)[0]})
+        mine[NameObject("/XObject")] = DictionaryObject({NameObject(k): objects.raw_get(k) for k in names})
         page[NameObject("/Resources")] = mine
     return page
 def mark(page):
@@ -153,13 +162,17 @@ function recordsFor(inboxDir, file) {
     .filter((r) => r?.sha256 && r.file && itemKey(r.file) === itemKey(file)).reverse()
 }
 
-// true = ฉบับเซ็นที่ส่งกลับมาแล้ว (อยู่ในทะเบียน หรือเป็นไฟล์สแกน) · false = ไฟล์จากโปรแกรม · null = อ่านไม่ได้
-export function signedFlags(inboxDir, files) {
+// placed = คำสั่ง signed วางไว้ (ตรวจลายเซ็นก่อนวางแล้ว) · scan = ไฟล์สแกนที่เจ้าของบันทึกทับเอง ยังไม่มีใครตรวจลายเซ็น · program = ไฟล์จากโปรแกรม · null = อ่านไม่ได้
+export function signedStates(inboxDir, files) {
   const known = files.map((f) => { try { const own = sha256(f); return recordsFor(inboxDir, f).some((r) => r.sha256 === own) } catch { return false } })
   const rest = files.filter((_, i) => !known[i])
   let scans = rest.map(() => null)
   if (rest.length) { try { scans = runPython(SCANNED_PY, rest) } catch { /* ไม่มี python = ไม่แสดงป้าย */ } }
-  return known.map((k) => (k ? true : scans.shift()))
+  return known.map((k) => {
+    if (k) return 'placed'
+    const scan = scans.shift()
+    return scan === null ? null : scan ? 'scan' : 'program'
+  })
 }
 
 // ไฟล์นี้เป็นฉบับเซ็นที่คำสั่ง signed วางไว้ → ต้นฉบับที่มันแทน (ไล่ย้อนผ่านฉบับเซ็นรุ่นก่อน ๆ) · ไม่ใช่ หรือหาต้นฉบับไม่พบ = null

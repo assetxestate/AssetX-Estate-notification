@@ -5,7 +5,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { BEFORE_DIR, SIGNED_NAME, originalBehind, parseTargets, placeSigned, signedFlags } from './accounting-signed.js'
+import { BEFORE_DIR, SIGNED_NAME, originalBehind, parseTargets, placeSigned, signedStates } from './accounting-signed.js'
 
 const hasPython = (() => { try { execFileSync('python', ['-I', '-c', 'import pypdf, PIL'], { stdio: 'ignore' }); return true } catch { return false } })()
 const needsPython = { skip: !hasPython && 'ไม่มี python + pypdf + Pillow' }
@@ -111,9 +111,9 @@ test('สแกนไฟล์เดียวหลายเอกสาร: แ
   assert.equal(lines.length, 4)
   assert.match(lines[3], /ไม่ได้ใช้หน้า 3 .*จัดแล้ว\/scan\.pdf/)
   assert.equal(s.listing().length, count + 1) // เพิ่มเฉพาะหนังสือรับรองที่ไม่เคยมีไฟล์ · ใบแจ้งหนี้/ใบเสร็จไม่มีไฟล์ที่สอง
-  assert.deepEqual(signedFlags(s.inboxDir, [INV, RE, WHT].map((n) => s.at(path.join(RENT, n)))), [true, true, true])
+  assert.deepEqual(signedStates(s.inboxDir, [INV, RE, WHT].map((n) => s.at(path.join(RENT, n)))), ['placed', 'placed', 'placed'])
   assert.deepEqual([INV, RE].map((n) => py('print(PdfReader(sys.argv[1]).pages[0].rotation)', s.at(path.join(RENT, n))).trim()), ['0', '90'])
-  assert.deepEqual(signedFlags(s.inboxDir, [s.at(path.join(POST, FORM))]), [false])
+  assert.deepEqual(signedStates(s.inboxDir, [s.at(path.join(POST, FORM))]), ['program'])
   const kept = originalBehind(s.inboxDir, s.at(path.join(RENT, INV)))
   assert.ok(kept.includes(BEFORE_DIR))
   assert.deepEqual(fs.readFileSync(kept), unsigned)
@@ -255,7 +255,7 @@ ink=DictionaryObject({NameObject("/Type"):NameObject("/Annot"),NameObject("/Subt
 w.pages[0][NameObject("/Annots")]=ArrayObject([w._add_object(ink)])
 w.write(sys.argv[2])`, s.at(form), s.inbox('ink.pdf'))
   s.place('ink.pdf', [`1=${form}`])
-  assert.deepEqual(signedFlags(s.inboxDir, [s.at(form)]), [true])
+  assert.deepEqual(signedStates(s.inboxDir, [s.at(form)]), ['placed'])
   py('im=Image.new("RGB",(400,300),(9,9,9))\nex=Image.Exif()\nex[0x0112]=6\nim.save(sys.argv[1],exif=ex)', s.inbox('phone.jpg'))
   s.place('phone.jpg', [`1=${invoice}`])
   assert.equal(py('b=PdfReader(sys.argv[1]).pages[0].mediabox\nprint(b.height>b.width)', s.at(invoice)).trim(), 'True')
@@ -281,6 +281,23 @@ w.write(sys.argv[1])`, s.inbox('nested.pdf'))
   }
 }))
 
+test('ตราลายเซ็นแบบ annotation ที่ยืมรูปจากรายการของหน้า: แยกหน้าแล้วรูปยังอยู่', needsPython, withSetup((s) => {
+  const target = path.join(POST, FORM)
+  makeScan(s.inbox('stamp.pdf'), [10, 60])
+  py(`w=PdfWriter(clone_from=PdfReader(io.BytesIO(open(sys.argv[1],"rb").read())))
+pages=w.pages
+pages[0]["/Resources"]["/XObject"][NameObject("/Sign")]=pages[1]["/Resources"]["/XObject"].raw_get("/image")
+box=ArrayObject([NumberObject(n) for n in (0,0,90,40)])
+look=DecodedStreamObject()
+look.set_data(b"q 90 0 0 40 0 0 cm /Sign Do Q")
+look.update({NameObject("/Type"):NameObject("/XObject"),NameObject("/Subtype"):NameObject("/Form"),NameObject("/BBox"):box})
+stamp=DictionaryObject({NameObject("/Type"):NameObject("/Annot"),NameObject("/Subtype"):NameObject("/Stamp"),NameObject("/Rect"):box,NameObject("/AP"):DictionaryObject({NameObject("/N"):w._add_object(look)})})
+pages[0][NameObject("/Annots")]=ArrayObject([w._add_object(stamp)])
+w.write(sys.argv[1])`, s.inbox('stamp.pdf'))
+  s.place('stamp.pdf', [`1=${target}`, '2=-'])
+  assert.equal(py('print(sorted(PdfReader(sys.argv[1]).pages[0]["/Resources"]["/XObject"]))', s.at(target)).trim(), "['/Sign', '/image']")
+}))
+
 test('ป้ายฉบับสแกน: สแกนที่ฝังตัวอักษรนับเป็นสแกน · ไฟล์จากโปรแกรมที่มีรูปเล็กไม่นับ แม้รูปซ้อนอยู่ในฟอร์มที่ย่อขนาด', needsPython, withSetup((s) => {
   const form = s.at(path.join(POST, FORM))
   const program = s.at(path.join(RENT, INV))
@@ -298,7 +315,7 @@ body.set_data(p.get_contents().get_data()+b" q 0.1 0 0 0.1 400 60 cm /Seal Do Q"
 p[NameObject("/Contents")]=w._add_object(body)
 w.write(sys.argv[2])`, program, program)
   makeOcrScan(form, program)
-  assert.deepEqual(signedFlags(s.inboxDir, [form, program]), [true, false])
+  assert.deepEqual(signedStates(s.inboxDir, [form, program]), ['scan', 'program'])
 }))
 
 // เครื่องมือออกใบเสร็จจำลอง: พิมพ์ยอดตามที่ถูกสั่งแบบเดียวกับของจริง (ยอดจ่ายอยู่ท้ายสุด · ค่าเช่ามียอดเต็มและภาษีที่หักอยู่ในใบด้วย)
@@ -349,7 +366,7 @@ test('คำสั่งจริง: ป้ายใน scan · เดือน
     refused()
     assert.match(send(old, rentInv, 10), /^1 .*เดือนนี้หรือเดือนก่อน/)
     assert.match(send(rent, rentInv, 10), /^0 แทนฉบับเดิม/)
-    assert.equal(label(rentInv), '· ฉบับสแกน')
+    assert.equal(label(rentInv), '· ได้ฉบับเซ็นแล้ว')
     refused()
     assert.match(run('landlord-receipt', rent, 'rent', day, '1234.00'), /^0 ออกใบเสร็จรับเงินแล้ว/)
     const paid = rent.replace('(รอชำระเงิน)', '(ชำระเงินแล้ว)')
@@ -367,6 +384,7 @@ test('คำสั่งจริง: ป้ายใน scan · เดือน
     assert.match(run('signed', 'other.pdf', `1=${paid}/${rentInv}`), /^0 แทนฉบับเดิม/)
     for (const amount of ['1234.00', '2345.00']) assert.match(run('landlord-receipt', paid, 'rent', day, amount), /^1 ยอดไม่ตรง/, amount)
     makeScan(at(paid, rentInv), [77])
+    assert.equal(label(rentInv), '· ฉบับสแกน ยังไม่ได้ตรวจลายเซ็น')
     assert.match(run('landlord-receipt', paid, 'rent', day, '1234.00'), /^1 .*ไม่มีต้นฉบับให้ตรวจยอด/)
     // เครื่องมือพิมพ์ยอดไม่ตรงกับใบแจ้งหนี้ → ไม่วางใบเสร็จ
     fs.writeFileSync(at(paid, rentInv), textPdf('corrected 2,345.00'))

@@ -25,7 +25,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { pullInbox } from '../server/accounting-inbox.js'
-import { SIGNED_NAME, originalBehind, placeSigned, signedFlags } from '../server/accounting-signed.js'
+import { SIGNED_NAME, originalBehind, placeSigned, signedStates } from '../server/accounting-signed.js'
 
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 config({ path: path.join(repo, '.env.local'), quiet: true })
@@ -113,10 +113,11 @@ if (command === 'check') {
     const root = path.join(expenseRoot, folder)
     console.log(`\n[${folder}] ${fs.existsSync(root) ? '' : '(ยังไม่มีโฟลเดอร์นี้)'}`)
     const files = walk(root).sort((a, b) => a.rel.localeCompare(b.rel, 'th'))
-    // ฉบับเซ็นใช้ชื่อเดิม ดูจากชื่อไม่รู้ว่าเซ็นแล้วหรือยัง จึงดูจากทะเบียนของคำสั่ง signed และเนื้อไฟล์ (ไฟล์สแกน = ฉบับที่ส่งกลับมา)
+    // ฉบับเซ็นใช้ชื่อเดิม ดูจากชื่อไม่รู้ว่าเซ็นแล้วหรือยัง จึงดูจากทะเบียนของคำสั่ง signed และเนื้อไฟล์ · ไฟล์สแกนนอกทะเบียน = บันทึกทับเอง ยังไม่มีใครตรวจลายเซ็น
     const toSign = files.filter((f) => SIGNED_NAME.test(path.basename(f.rel).normalize('NFC')) && !f.rel.split(path.sep).some((part) => part.endsWith('+)')))
-    const flags = signedFlags(inboxDir, toSign.map((f) => path.join(root, f.rel)))
-    const signLabel = new Map(toSign.map((f, i) => [f.rel, flags[i] === null ? '' : flags[i] ? ' · ฉบับสแกน' : ' · ยังไม่ใช่ฉบับสแกน']))
+    const LABEL = { placed: ' · ได้ฉบับเซ็นแล้ว', scan: ' · ฉบับสแกน ยังไม่ได้ตรวจลายเซ็น', program: ' · ยังไม่ใช่ฉบับสแกน' }
+    const states = signedStates(inboxDir, toSign.map((f) => path.join(root, f.rel)))
+    const signLabel = new Map(toSign.map((f, i) => [f.rel, LABEL[states[i]] || '']))
     for (const f of files) {
       if (path.basename(f.rel).startsWith('~$')) continue
       console.log(`  ${f.mtime > since ? '*' : ' '} ${f.rel}  (${Math.round(f.size / 1024)} KB)${signLabel.get(f.rel) || ''}`)
