@@ -80,9 +80,10 @@
     },
     {
       "id": "accounting-dec-utilities-electric",
-      "done": false,
+      "done": true,
       "text": "ได้ยอดค่าไฟเดือน 12 แล้วบอก Claude (พิมพ์หรือส่งรูปบิล) → Claude ทำใบแจ้งหนี้ค่าน้ำ+ค่าไฟให้ผู้ให้เช่าเซ็น · โอนแล้วส่งสลิปเข้ากล่อง งานตรวจประจำวันออกใบเสร็จเอง",
-      "owner": "you"
+      "owner": "you",
+      "done_at": "2026-12-26T04:51:23.539Z"
     },
     {
       "id": "accounting-dec-pt40",
