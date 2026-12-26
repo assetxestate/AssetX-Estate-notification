@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // งานตรวจเอกสารบัญชีประจำวันบนเครื่องเจ้าของ (เจ้าของขอ 25 พ.ย. 2569: ตรวจวันละรอบ 08:30 น.)
 // สคริปต์นี้คือ "มือ" ที่ Claude แบบไม่มีหน้าต่างได้รับอนุญาตให้ใช้ — ทำได้เฉพาะสิ่งที่ระบุไว้ ไม่ลบและไม่เขียนทับไฟล์เอกสาร
+// (ข้อยกเว้นเดียวของการเขียนทับ: คำสั่ง signed ให้ฉบับเซ็นแทนไฟล์เดิม และย้ายฉบับก่อนเซ็นไปเก็บ ไม่ลบ)
 // ตัวเรียก: scripts/accounting-daily.ps1 (Task Scheduler) · คำสั่งให้ Claude: scripts/accounting-daily-prompt.md
 //
 //   check                      ดึงไฟล์จากกล่องบนระบบ แล้วบอกว่ามีของใหม่ไหม (exit 10 = มี · 0 = ไม่มี)
@@ -8,6 +9,9 @@
 //   file <ไฟล์ในกล่อง> <โฟลเดอร์ปลายทาง> <ชื่อไฟล์ใหม่>
 //                              คัดลอกไฟล์จากกล่องเข้าโฟลเดอร์รายการ (ต้องมีอยู่แล้ว · ไม่เขียนทับ) แล้วย้ายต้นฉบับไป กล่องรับเอกสาร/จัดแล้ว
 //                              โฟลเดอร์ปลายทางเขียนต่อจาก "รายการค่าใช้จ่าย และการชำระเงิน" เช่น "ปี 2569/เดือน 11/ค่าเช่าอาคาร(ชำระเงินแล้ว)"
+//   signed <ไฟล์ในกล่อง> "<หน้า>=<โฟลเดอร์รายการ>/<ชื่อไฟล์เดิม>" […]
+//                              ฉบับเซ็นแทนไฟล์เดิมที่ยังไม่เซ็น ชื่อเดิม ไฟล์เดียว (เจ้าของสั่ง 26 ธ.ค. 2569) · ทุกหน้าต้องมีปลายทาง หน้าที่ไม่ใช้ใส่ 3=- หมุนใส่ 2@90=…
+//                              ฉบับก่อนเซ็นเก็บที่ กล่องรับเอกสาร/ฉบับก่อนเซ็น · กติกาอยู่ใน server/accounting-signed.js
 //   hold <ไฟล์ในกล่อง>         ย้ายไฟล์ที่ซ้ำหรือไม่ใช่เอกสารบัญชีไป กล่องรับเอกสาร/ไม่ได้จัด (ไม่ลบ)
 //   landlord-receipt <โฟลเดอร์รายการ> <rent|utility> <วันที่จ่าย> <ยอดในสลิป> [<ค่าน้ำ> <ค่าไฟ>]
 //                              ออกใบเสร็จรับเงินของผู้ให้เช่าเมื่อสลิปตรงกับใบแจ้งหนี้ในโฟลเดอร์ (ตรวจยอดกับ PDF ทั้งสองใบ · ไม่ออกซ้ำ)
@@ -21,6 +25,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { pullInbox } from '../server/accounting-inbox.js'
+import { SIGNED_NAME, originalBehind, placeSigned, signedFlags } from '../server/accounting-signed.js'
 
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 config({ path: path.join(repo, '.env.local'), quiet: true })
@@ -107,9 +112,14 @@ if (command === 'check') {
   for (const folder of monthFolders()) {
     const root = path.join(expenseRoot, folder)
     console.log(`\n[${folder}] ${fs.existsSync(root) ? '' : '(ยังไม่มีโฟลเดอร์นี้)'}`)
-    for (const f of walk(root).sort((a, b) => a.rel.localeCompare(b.rel, 'th'))) {
+    const files = walk(root).sort((a, b) => a.rel.localeCompare(b.rel, 'th'))
+    // ฉบับเซ็นใช้ชื่อเดิม ดูจากชื่อไม่รู้ว่าเซ็นแล้วหรือยัง จึงดูจากทะเบียนของคำสั่ง signed และเนื้อไฟล์ (ไฟล์สแกน = ฉบับที่ส่งกลับมา)
+    const toSign = files.filter((f) => SIGNED_NAME.test(path.basename(f.rel).normalize('NFC')) && !f.rel.split(path.sep).some((part) => part.endsWith('+)')))
+    const flags = signedFlags(inboxDir, toSign.map((f) => path.join(root, f.rel)))
+    const signLabel = new Map(toSign.map((f, i) => [f.rel, flags[i] === null ? '' : flags[i] ? ' · ฉบับสแกน' : ' · ยังไม่ใช่ฉบับสแกน']))
+    for (const f of files) {
       if (path.basename(f.rel).startsWith('~$')) continue
-      console.log(`  ${f.mtime > since ? '*' : ' '} ${f.rel}  (${Math.round(f.size / 1024)} KB)`)
+      console.log(`  ${f.mtime > since ? '*' : ' '} ${f.rel}  (${Math.round(f.size / 1024)} KB)${signLabel.get(f.rel) || ''}`)
     }
   }
 } else if (command === 'file') {
@@ -130,6 +140,12 @@ if (command === 'check') {
   fs.mkdirSync(filedDir, { recursive: true })
   fs.renameSync(src, path.join(filedDir, path.basename(src)))
   console.log(`จัดเข้าแล้ว: ${path.join(destRel, newName)}`)
+} else if (command === 'signed') {
+  const [, , , srcName, ...pairs] = process.argv
+  if (!srcName || !pairs.length) fail('ใช้: signed <ไฟล์ในกล่อง> "<หน้า>=<โฟลเดอร์รายการ>/<ชื่อไฟล์เดิม>" […]')
+  try {
+    for (const line of placeSigned({ srcName, pairs, inboxDir, expenseRoot, months: monthFolders() })) console.log(line)
+  } catch (error) { fail(String(error?.message || error)) }
 } else if (command === 'hold') {
   const srcName = process.argv[3]
   if (!srcName) fail('ใช้: hold <ไฟล์ในกล่อง>')
@@ -148,7 +164,7 @@ if (command === 'check') {
   const cents = (v) => (/^\d+(\.\d{1,2})?$/.test(String(v || '')) ? Math.round(Number(v) * 100) : NaN)
   const money = (c) => (c / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
   const total = cents(slipTotal)
-  if (!(total > 0)) fail('ยอดในสลิปต้องเป็นตัวเลข เช่น 10255.73')
+  if (!(total > 0)) fail('ยอดในสลิปต้องเป็นตัวเลข เช่น 1234.50')
   if (kind === 'utility') {
     if (!(cents(water) > 0) || !(cents(electric) > 0)) fail(usage)
     if (cents(water) + cents(electric) !== total) fail('ค่าน้ำ + ค่าไฟ ไม่เท่ากับยอดในสลิป ไม่ออกใบเสร็จ')
@@ -170,12 +186,20 @@ if (command === 'check') {
   const pdfText = (file) => execFileSync('python', ['-I', '-c',
     'import sys,pypdf;sys.stdout.buffer.write(" ".join((p.extract_text() or "") for p in pypdf.PdfReader(sys.argv[1]).pages).encode("utf-8"))', file],
     { encoding: 'utf8', timeout: 60000 })
-  const mustShow = [money(total), ...(kind === 'utility' ? [money(cents(water)), money(cents(electric))] : [])]
-  const invoiceText = pdfText(path.join(destDir, invoice))
-  for (const figure of mustShow) if (!invoiceText.includes(figure)) fail('ยอดไม่ตรงกับใบแจ้งหนี้ในโฟลเดอร์ ไม่ออกใบเสร็จ')
+  const parts = kind === 'utility' ? [money(cents(water)), money(cents(electric))] : []
+  // ตัวเลขเงินทั้งตัวตามลำดับในใบ (234.00 ต้องไม่ผ่านเพราะไปตรงกับท้ายของ 1,234.00) · ตัวสุดท้ายของใบจากเครื่องมือ = ยอดจ่าย
+  const figures = (text) => text.match(/(?<![\d,.])\d{1,3}(?:,\d{3})*\.\d{2}(?!\d)/g) || []
+  // สลิปต้องเท่ายอดจ่าย ไม่ใช่แค่มียอดนั้นอยู่ในใบ (ใบแจ้งหนี้ค่าเช่ามียอดเต็มก่อนหักภาษี ณ ที่จ่ายด้วย)
+  const agrees = (text) => figures(text).at(-1) === money(total) && parts.every((part) => figures(text).includes(part))
+  // ฉบับเซ็นที่แทนใบแจ้งหนี้เป็นสแกน อ่านตัวเลขไม่ได้ จึงตรวจกับต้นฉบับที่มันแทนด้วย · ทุกฉบับที่อ่านตัวเลขเงินได้ต้องตรงกับสลิป
+  const invoiceFile = path.join(destDir, invoice)
+  const invoiceTexts = [invoiceFile, originalBehind(inboxDir, invoiceFile)].filter(Boolean).map(pdfText).filter((text) => /\d\.\d{2}(?!\d)/.test(text))
+  if (!invoiceTexts.length) fail('ใบแจ้งหนี้ในโฟลเดอร์เป็นไฟล์สแกนที่ไม่มีต้นฉบับให้ตรวจยอด ไม่ออกใบเสร็จ ให้ออกในแชตกับ Claude')
+  if (!invoiceTexts.every(agrees)) fail('ยอดไม่ตรงกับใบแจ้งหนี้ในโฟลเดอร์ ไม่ออกใบเสร็จ')
   const tool = path.join(accountingRoot, 'เครื่องมือบัญชี', 'make-landlord-docs.cjs')
   if (!fs.existsSync(tool)) fail('ไม่พบเครื่องมือออกเอกสารผู้ให้เช่า')
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'assetx-landlord-'))
+  process.on('exit', () => fs.rmSync(tmp, { recursive: true, force: true })) // fail() จบโปรแกรมทันที ไม่ผ่าน finally
   try {
     const toolArgs = [tool, '--month', `${ym.slice(0, 4)}-${ym.slice(4)}`, '--out', tmp]
     if (kind === 'rent') toolArgs.push('--rent-pay', pay)
@@ -184,11 +208,14 @@ if (command === 'check') {
     const made = fs.readdirSync(tmp).find((n) => n.startsWith(`RE${ym}${suffix}_`) && n.endsWith('.pdf'))
     if (!made) fail('เครื่องมือไม่ได้สร้างใบเสร็จ')
     const receiptText = pdfText(path.join(tmp, made))
-    if (!receiptText.includes(invoice.slice(0, 13)) || mustShow.some((figure) => !receiptText.includes(figure))) fail('ใบเสร็จที่ได้ไม่ตรงกับใบแจ้งหนี้หรือยอดในสลิป ไม่วางไฟล์')
+    if (!receiptText.includes(invoice.slice(0, 13)) || !agrees(receiptText)) fail('ใบเสร็จที่ได้ไม่ตรงกับใบแจ้งหนี้หรือยอดในสลิป ไม่วางไฟล์')
+    // ใส่ค่าน้ำกับค่าไฟสลับกัน ยอดรวมยังเท่าเดิม จึงเทียบลำดับบรรทัดกับใบแจ้งหนี้ด้วย
+    const waterFirst = (text) => figures(text).indexOf(parts[0]) < figures(text).indexOf(parts[1])
+    if (kind === 'utility' && waterFirst(receiptText) !== waterFirst(invoiceTexts[0])) fail('ค่าน้ำกับค่าไฟสลับช่องกันจากใบแจ้งหนี้ ไม่วางไฟล์')
     const [d, m, y] = [pay.slice(8), pay.slice(5, 7), pay.slice(0, 4)]
     if (!receiptText.includes(`${d}/${m}/${y}`)) fail('วันที่บนใบเสร็จไม่ตรงกับวันที่จ่าย ไม่วางไฟล์')
     fs.copyFileSync(path.join(tmp, made), path.join(destDir, made), fs.constants.COPYFILE_EXCL)
-    console.log(`ออกใบเสร็จรับเงินแล้ว: ${made} (ยังต้องพิมพ์ ให้ผู้ให้เช่าเซ็น และสแกน)`)
+    console.log(`ออกใบเสร็จรับเงินแล้ว: ${made} (ยังต้องพิมพ์ เซ็นทั้งสองฝ่ายพร้อมวันที่ และสแกน)`)
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true })
   }
@@ -222,5 +249,5 @@ if (command === 'check') {
   fs.writeFileSync(stateFile, JSON.stringify({ at: new Date().toISOString() }))
   console.log('จดเวลารอบนี้แล้ว')
 } else {
-  fail('คำสั่งที่ใช้ได้: check · scan · file · hold · landlord-receipt · report · done')
+  fail('คำสั่งที่ใช้ได้: check · scan · file · signed · hold · landlord-receipt · report · done')
 }
