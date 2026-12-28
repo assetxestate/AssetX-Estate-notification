@@ -3,7 +3,10 @@
 // - ร่างในเครื่อง (localStorage): กันข้อมูลที่กรอกหายเมื่อเน็ตหลุดหรือปิดหน้า — ลบเมื่อบันทึกขึ้นระบบสำเร็จ
 //   ร่างจำ version ของแฟ้มตอนเริ่มแก้: ถ้าระบบมีรุ่นใหม่กว่า (บันทึกจากที่อื่น) ต้องให้เจ้าของเลือก ไม่ทับกันเอง
 // - แฟ้มใหม่เติมคนของสำนักงานจากแฟ้มล่าสุด (ผู้รับมอบอำนาจ "เขียนที่" พยาน) ไม่เติมคู่สัญญา โฉนด หรือเงิน
-import { emptyKhaifakCase, emptyPerson, normalizeKhaifakCase } from './landDocs.js'
+//   ชุดจำนองที่ผู้ให้กู้เป็นบริษัท: เติมข้อมูลบริษัทจากแฟ้มจำนองล่าสุดที่ใช้บริษัทด้วย (บริษัทเดิมทุกครั้ง)
+// - ทุกตัวแยกประเภทดีลด้วย normalizeLandDocCase (แฟ้มเก่าที่ไม่มี kind = ขายฝาก)
+import { emptyPerson } from './landDocs.js'
+import { emptyLandDocCase, normalizeLandDocCase } from './landDocsKind.js'
 import { cleanText, idDigits, personName } from './thaiDocText.js'
 
 export const DRAFT_PREFIX = 'assetx-land-docs-draft:'
@@ -30,7 +33,7 @@ export function stableStringify(value) {
 }
 
 // รูปของแฟ้มไว้เทียบว่ามีการแก้ที่ยังไม่ได้บันทึกหรือไม่ (ทำความสะอาดแบบเดียวกับเซิร์ฟเวอร์ก่อนเทียบ)
-export const caseSnapshot = (data) => stableStringify(normalizeKhaifakCase(data))
+export const caseSnapshot = (data) => stableStringify(normalizeLandDocCase(data))
 
 export const draftKey = (caseId) => `${DRAFT_PREFIX}${caseId || 'new'}`
 
@@ -41,7 +44,7 @@ export function readDraft(storage, caseId) {
     const parsed = JSON.parse(raw)
     if (!parsed || typeof parsed !== 'object' || !parsed.data || typeof parsed.data !== 'object') return null
     return {
-      data: normalizeKhaifakCase(parsed.data),
+      data: normalizeLandDocCase(parsed.data),
       baseVersion: Number.isInteger(parsed.baseVersion) ? parsed.baseVersion : null,
       savedAt: typeof parsed.savedAt === 'string' ? parsed.savedAt : '',
     }
@@ -54,7 +57,7 @@ export function readDraft(storage, caseId) {
 export function writeDraft(storage, caseId, { data, baseVersion = null }, now = new Date()) {
   try {
     if (!storage) return false
-    storage.setItem(draftKey(caseId), JSON.stringify({ data: normalizeKhaifakCase(data), baseVersion, savedAt: now.toISOString() }))
+    storage.setItem(draftKey(caseId), JSON.stringify({ data: normalizeLandDocCase(data), baseVersion, savedAt: now.toISOString() }))
     return true
   } catch {
     return false
@@ -75,11 +78,20 @@ export function draftDecision(draft, row) {
   return 'stale'
 }
 
-export function prefillFromLast(lastData) {
-  const fresh = emptyKhaifakCase()
-  if (!lastData) return { data: fresh, filled: [] }
-  const last = normalizeKhaifakCase(lastData)
+// lastData = แฟ้มล่าสุด (ประเภทไหนก็ได้ · คนของสำนักงานใช้ร่วมกัน) · companyData = แฟ้มจำนองล่าสุดที่ผู้ให้กู้เป็นบริษัท (ไม่มีก็ได้)
+export function prefillFromLast(lastData, { kind = 'khaifak', companyData = null } = {}) {
+  const fresh = emptyLandDocCase(kind)
+  if (!lastData && !companyData) return { data: fresh, filled: [] }
   const filled = []
+  if (kind === 'mortgage' && companyData) {
+    const source = normalizeLandDocCase(companyData)
+    if (source.kind === 'mortgage' && source.lender.type === 'company' && source.lender.company.name) {
+      fresh.lender = { ...fresh.lender, type: 'company', company: source.lender.company }
+      filled.push('ผู้ให้กู้ (บริษัท)')
+    }
+  }
+  if (!lastData) return { data: fresh, filled }
+  const last = normalizeLandDocCase(lastData)
   fresh.poa.enabled = last.poa.enabled
   if (personName(last.poa.attorney)) {
     fresh.poa.attorney = last.poa.attorney

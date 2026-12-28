@@ -48,18 +48,18 @@ export function printableDocs(c, gate) {
 }
 
 const ESCAPES = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }
-const esc = (value) => String(value ?? '').replace(/[&<>"']/g, (ch) => ESCAPES[ch])
-const multiline = (value) => esc(value).replace(/\r?\n/g, '<br>')
+export const esc = (value) => String(value ?? '').replace(/[&<>"']/g, (ch) => ESCAPES[ch])
+export const multiline = (value) => esc(value).replace(/\r?\n/g, '<br>')
 // ข้อความสัญญา: ชิ้นที่ห้ามถูกตัดคนละบรรทัด
 // คำประสมที่ตัวตัดคำไทยของเบราว์เซอร์แยกเป็นสองท่อน ("ส่ง / มอบ" "บาท / ถ้วน") · ตรวจคำใหม่ได้ด้วย Intl.Segmenter('th', { granularity: 'word' })
-const WHOLE_WORDS = [
+export const WHOLE_WORDS = [
   'ขายฝาก', 'ซื้อฝาก', 'สินไถ่', 'ไถ่ถอน', 'ไถ่คืน', 'ส่งมอบ', 'คู่สัญญา', 'คู่ฉบับ', 'ลงนาม', 'ลายมือชื่อ', 'ต่อหน้า', 'ล่วงหน้า', 'ดังกล่าว', 'ดังต่อไปนี้',
   'บาทถ้วน', 'จำนวนเงิน', 'เงินต้น', 'เงินได้', 'คงเหลือ', 'ค่าใช้จ่าย', 'ค่านายหน้า', 'ค่าธรรมเนียม', 'ค่าอากรแสตมป์', 'ค่าส่วนกลาง', 'ค่าไฟฟ้า', 'หลักฐาน',
   'วันที่', 'ระยะเวลา', 'กำหนดเวลา', 'ครบกำหนด', 'ทุกครั้ง', 'ทุกประการ', 'รายละเอียด', 'ความหมาย', 'ถูกต้อง', 'สำคัญ', 'ร่วมกัน', 'สถานที่',
   'สิ่งปลูกสร้าง', 'ว่างเปล่า', 'ต่อเติม', 'ถมดิน', 'ขุดดิน', 'พืชยืนต้น', 'รื้อถอน', 'ครอบครอง', 'ผู้เช่า', 'ผู้อื่น', 'ผู้ชำระ', 'บอกเลิก', 'ดำเนินการ', 'รับผิดชอบ', 'เสียหาย', 'ใกล้เคียง',
   'อัคคีภัย', 'เฟอร์นิเจอร์', 'บิวท์อิน', 'เครื่องปรับอากาศ', 'ผ้าม่าน', 'ปั๊มน้ำ',
 ]
-const KEEP_TOGETHER = new RegExp([
+export const KEEP_TOGETHER = new RegExp([
   String.raw`\d-\d{4}-\d{5}-\d{2}-\d`, // เลขบัตรประชาชน
   '“[^”<]{1,24}”', // คำนิยาม (เคยถูกตัดเป็น “ผู้ / ขายฝาก”)
   String.raw`\d{1,2} [ก-๙.]+ (?:พ\.ศ\. )?\d{4}(?!\d)`, // วันที่
@@ -69,13 +69,13 @@ const KEEP_TOGETHER = new RegExp([
   '(?:หนึ่ง|สอง|ยี่|สาม|สี่|ห้า|หก|เจ็ด|แปด|เก้า)(?:สิบ(?:เอ็ด)?|ร้อย|พัน|หมื่น|แสน|ล้าน)', // จำนวนเงินเป็นตัวอักษร ตัดได้ระหว่างหลัก
   ...WHOLE_WORDS,
 ].join('|'), 'g')
-const nowrap = (html) => `<span class="nw">${html}</span>`
-const prose = (value) => multiline(value).replace(KEEP_TOGETHER, nowrap)
-const money2 = (value) => (value === null || value === undefined || value === '' ? '' : moneyText(value, { decimals: 2 }))
+export const nowrap = (html) => `<span class="nw">${html}</span>`
+export const prose = (value) => multiline(value).replace(KEEP_TOGETHER, nowrap)
+export const money2 = (value) => (value === null || value === undefined || value === '' ? '' : moneyText(value, { decimals: 2 }))
 const coord = (n) => String(Math.round(n * 10) / 10)
 
 // เอกสารยาว: ตารางหนึ่งแถวที่ thead/tfoot ซ้ำทุกหน้า = ขอบบน/ล่างของทุกหน้า (เพราะ @page margin 0)
-function paper(inner, { first = false, kind = '' } = {}) {
+export function paper(inner, { first = false, kind = '' } = {}) {
   return `
 <section class="sheet flow${kind ? ` ${kind}` : ''}${first ? '' : ' next'}">
 <table class="paper">
@@ -87,30 +87,30 @@ function paper(inner, { first = false, kind = '' } = {}) {
 </section>`
 }
 
-function screenLabel(text) {
+export function screenLabel(text) {
   return `\n<div class="sheet-label">${esc(text)}</div>`
 }
 
 // ---------- สัญญา ----------
 
 // ชิ้นที่ต้องอยู่บรรทัดเดียวกัน (ตัวตัดคำของเบราว์เซอร์ไม่รู้จักชื่อ เคยตัดชื่อตำบลเป็นสองท่อน) · ยาวผิดปกติปล่อยให้ตัดได้ กันล้นขอบกระดาษ
-function runHtml(run) {
+export function runHtml(run) {
   if (typeof run === 'string') return prose(run)
   const inner = run.w && run.t.length <= 45 ? nowrap(esc(run.t)) : prose(run.t)
   return run.b ? `<b>${inner}</b>` : inner
 }
-const lineHtml = (line) => line.map(runHtml).join('')
+export const lineHtml = (line) => line.map(runHtml).join('')
 
 // "(1) …" ที่ยาวเกินบรรทัด: บรรทัดต่อไปเยื้องตรงกับข้อความ ไม่ใช่ตรงกับเลข
 const lineClass = (value) => (/^\(\d+\)\s/.test(value) ? ' class="step"' : '')
 
-const DOTS = '…'.repeat(40)
-const space = (n) => '\u00a0'.repeat(n)
+export const DOTS = '…'.repeat(40)
+export const space = (n) => '\u00a0'.repeat(n)
 // หัวสัญญาเว้นสองวรรคระหว่างคำ ตามฉบับจริง · คำที่ไม่ยาวกว่าช่องขวาไม่ถูกตัดกลางคำ
 const spaced = (value) => value.split(' ').map((word) => (word.length <= 30 ? nowrap(esc(word)) : esc(word))).join(`${space(1)} `)
 // Angsana New มีตัวเลขสองขนาด: Word พิมพ์ตัวใหญ่ แต่เบราว์เซอร์สลับเป็นตัวเล็กเมื่ออยู่ในข้อความไทย (ฟีเจอร์ ccmp ของฟอนต์)
 // class n ปิดฟีเจอร์นี้เฉพาะที่ตัวเลข (ปิดทั้งข้อความไม่ได้ สระและวรรณยุกต์จะลอยผิดที่) · ความกว้างเท่าเดิม · ข้ามแท็กและรหัสอักขระอย่าง &#39;
-const wordDigits = (html) => html.replace(/<[^>]*>|&#?\w+;|\d[\d.,/-]*/g, (part) => (/^\d/.test(part) ? `<span class="n">${part}</span>` : part))
+export const wordDigits = (html) => html.replace(/<[^>]*>|&#?\w+;|\d[\d.,/-]*/g, (part) => (/^\d/.test(part) ? `<span class="n">${part}</span>` : part))
 
 function clauseSheet(clause) {
   const lines = clause.lines.map((line) => `<p${lineClass(lineText(line))}>${lineHtml(line) || '&nbsp;'}</p>`)
@@ -175,7 +175,7 @@ function contractSheet(contract, copyLabel, first) {
 // - ย่อหน้าปิดท้ายกับลายมือชื่ออยู่ด้วยกันเสมอ และหน้านั้นต้องมีข้อสัญญาอย่างน้อยหนึ่งข้อ (ไม่ให้หน้าลงชื่อแยกจากเนื้อสัญญา)
 // - ระยะระหว่างข้อหนึ่งบรรทัดตามฉบับจริง ลดเท่าที่จำเป็นเฉพาะเมื่อทำให้จำนวนหน้าน้อยลง (ฉบับจริงจบใน 2 หน้า)
 // - เรียกซ้ำได้: เก็บเนื้อหาต้นทางไว้กับแผ่นแล้วจัดใหม่ทั้งหมด · สคริปต์ไม่ทำงาน = พิมพ์แบบไหลต่อกันจากตาราง .paper ข้อความไม่หาย
-function paginateContract(sheet) {
+export function paginateContract(sheet) {
   if (!sheet.contractSource) sheet.contractSource = sheet.querySelector('.contract')
   const blocks = Array.from(sheet.contractSource.children)
   const make = (className) => {
@@ -285,19 +285,20 @@ function paginateContract(sheet) {
 
 // ---------- ใบสรุปยอด + ตารางงวด ----------
 
-function moneyRows(rows) {
+export function moneyRows(rows) {
   return rows.map(([label, value], i) => `
       <tr${i === rows.length - 1 ? ' class="total"' : ''}><td>${esc(label)}</td><td class="num">${esc(money2(value))}</td></tr>`).join('')
 }
 
-function summarySheet(summary, first) {
+// ชุดจำนองใช้แผ่นเดียวกัน: partyLabel partyName netCaption bankTitle มาจาก buildMortgageSummary · ชุดขายฝากไม่ส่งมา จึงได้ถ้อยคำเดิมทุกตัวอักษร
+export function summarySheet(summary, first) {
   const schedule = summary.schedule.map((row) => `
       <tr><td class="c">${row.no}</td><td class="c">${esc(row.dateText)}</td><td class="num">${esc(money2(row.amount))}</td><td class="num">${esc(money2(row.remaining))}</td></tr>`).join('')
   const bank = summary.bank
   const bankBox = bank.name || bank.accountName || bank.accountNo
     ? `
   <div class="bank">
-    <div class="bank-title">ช่องทางชำระสินไถ่</div>
+    <div class="bank-title">${esc(summary.bankTitle ?? 'ช่องทางชำระสินไถ่')}</div>
     ${bank.name ? `<div>ธนาคาร ${esc(bank.name)}</div>` : ''}
     ${bank.accountName ? `<div>ชื่อบัญชี ${esc(bank.accountName)}</div>` : ''}
     ${bank.accountNo ? `<div>เลขที่บัญชี <b>${esc(bank.accountNo)}</b></div>` : ''}
@@ -307,11 +308,11 @@ function summarySheet(summary, first) {
   return paper(`
 <div class="summary">
   <h1>${esc(summary.title)}</h1>
-  <p class="sub">ผู้ขายฝาก ${esc(summary.sellerName)}${summary.contractNo ? ` · สัญญาเลขที่ ${esc(summary.contractNo)}` : ''}</p>
+  <p class="sub">${esc(summary.partyLabel ?? 'ผู้ขายฝาก')} ${esc(summary.partyName ?? summary.sellerName)}${summary.contractNo ? ` · สัญญาเลขที่ ${esc(summary.contractNo)}` : ''}</p>
   <p class="sub">ระยะเวลาสัญญา ${esc(summary.signDate)} ถึง ${esc(summary.endDate)}</p>
   <div class="two">
     <table class="money">
-      <caption>ยอดเงินที่ผู้ขายฝากได้รับ (บาท)</caption>${moneyRows(summary.net)}
+      <caption>${esc(summary.netCaption ?? 'ยอดเงินที่ผู้ขายฝากได้รับ (บาท)')}</caption>${moneyRows(summary.net)}
     </table>
     <table class="money">
       <caption>ดอกเบี้ย (บาท)</caption>${moneyRows(summary.interest)}
@@ -329,7 +330,7 @@ function summarySheet(summary, first) {
 
 // ---------- รายการเอกสารที่ต้องเตรียม ----------
 
-function checklistSheet(sections, label, errorCount, first) {
+export function checklistSheet(sections, label, errorCount, first) {
   const body = sections.map((section) => `
   <h2>${esc(section.title)}</h2>
   <ul class="checks">${section.items.map((item) => `
@@ -349,7 +350,7 @@ function checklistSheet(sections, label, errorCount, first) {
 // ---------- ท.ด.21 ----------
 
 // keep = คำที่ห้ามตัดกลางคำตอนขึ้นบรรทัดใหม่ในข้อความอำนาจ (poaKeepPhrases + KEEP_TOGETHER: ชื่อผู้ขายฝาก สิ่งปลูกสร้าง กำหนดเวลา จำนวนเงิน)
-function td21Sheet(values, powersText, keep, imageUrl, first) {
+export function td21Sheet(values, powersText, keep, imageUrl, first) {
   const fields = Object.entries(TD21_FIELDS).map(([name, [left, right, baseline, align]]) => {
     const value = values[name]
     if (value === undefined || value === null || value === '') return ''
@@ -375,7 +376,7 @@ function td21Sheet(values, powersText, keep, imageUrl, first) {
 //    ไฟล์ฟอนต์ของ Google ต้องไม่บล็อกสคริปต์นี้ (ลิงก์ใช้ media=print + onload) ไม่งั้นเน็ตค้างแล้วหน้าว่างและปุ่มไม่ขึ้นเลย
 // 4) ช่องที่ต้องบีบหรือเหลือตัวเล็กกว่า 8 pt ขึ้นชื่อช่องบนแถบ ให้ย่อข้อความในหน้ากรอกหรือตรวจว่าอ่านออก
 // 5) สัญญา: แบ่งหน้าด้วย paginate (paginateContract) · เครื่องที่ไม่มีฟอนต์ Angsana New ใช้ Sarabun ขนาดที่ตัดบรรทัดใกล้เคียงกันแทน แล้วเตือนบนแถบ
-function td21LayoutScript(minFont, paginate) {
+export function td21LayoutScript(minFont, paginate) {
   const wordSeg = typeof Intl !== 'undefined' && Intl.Segmenter ? new Intl.Segmenter('th', { granularity: 'word' }) : null
   const graphemeSeg = typeof Intl !== 'undefined' && Intl.Segmenter ? new Intl.Segmenter('th', { granularity: 'grapheme' }) : null
   const segment = (text) => (wordSeg ? Array.from(wordSeg.segment(text), (s) => s.segment) : text.split(/(\s+)/).filter(Boolean))
@@ -595,7 +596,7 @@ function td21LayoutScript(minFont, paginate) {
   if (document.fonts && document.fonts.addEventListener) document.fonts.addEventListener('loadingdone', () => { if (done) run() })
 }
 
-const CSS = `
+export const CSS = `
   @page { size: A4; margin: 0; }
   * { box-sizing: border-box; }
   html, body { margin: 0; padding: 0; }
@@ -704,7 +705,7 @@ const CSS = `
 
 // ---------- ประกอบทั้งชุด ----------
 
-function cleanOrigin(origin) {
+export function cleanOrigin(origin) {
   return String(origin || '').replace(/\/+$/, '')
 }
 
@@ -751,26 +752,39 @@ export function renderKhaifakPrintHtml(rawCase, { docs = Object.keys(KHAIFAK_DOC
     add('รายการเอกสารที่ต้องเตรียม', checklistSheet(khaifakChecklist(c, k), label, gate.errors.length, parts.length === 0))
   }
 
-  const hasTd21 = wanted.includes('td21')
-  const names = wanted.map((key) => KHAIFAK_DOCS[key]).join(' · ')
+  return printPage({
+    title: label,
+    names: wanted.map((key) => KHAIFAK_DOCS[key]).join(' · '),
+    pageHint: pageHintFor(wanted),
+    images: wanted.includes('td21') ? imageUrl : '',
+    parts,
+  })
+}
+
+// คำแนะนำบนแถบ: สัญญาแบ่งหน้าบนจอแล้ว ส่วนใบสรุปยอดและรายการเอกสารไหลต่อกัน ดูการแบ่งหน้าตอนสั่งพิมพ์
+export function pageHintFor(wanted) {
   const flowing = wanted.filter((key) => key === 'summary' || key === 'checklist').map((key) => (key === 'summary' ? 'ใบสรุปยอด' : 'รายการเอกสาร'))
-  const pageHint = [
+  return [
     wanted.includes('contract') ? 'สัญญาบนจอแบ่งหน้าตรงกับกระดาษ' : '',
     flowing.length ? `${flowing.join('และ')}ดูการแบ่งหน้าในหน้าต่างพิมพ์` : '',
   ].filter(Boolean).map((hint) => ` · ${hint}`).join('')
+}
+
+// หน้าต่างพิมพ์ทั้งหน้า (ชุดขายฝากและชุดจำนองใช้ตัวเดียวกัน) · css: ชุดจำนองต่อท้ายสไตล์ของสัญญากู้เงิน ชุดขายฝากใช้ CSS เดิม
+export function printPage({ title, names, pageHint = '', images = '', parts, css = CSS }) {
   return `<!doctype html>
 <html lang="th">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${esc(label)}</title>
+<title>${esc(title)}</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link id="font-css" href="https://fonts.googleapis.com/css2?family=Sarabun:wght@400;600;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
-<style>${CSS}
+<style>${css}
 </style>
 </head>
-<body data-images="${hasTd21 ? esc(imageUrl) : ''}">
+<body data-images="${esc(images)}">
 <div class="toolbar">
   <div><b>${esc(names)}</b><span class="hint"> · ตรวจทุกหน้าก่อนพิมพ์ · กระดาษ A4 ขนาด 100% (ไม่ย่อให้พอดีหน้า)${pageHint}</span><span id="layout-warning" class="warn" hidden></span></div>
   <button id="print-btn" type="button" onclick="window.print()" disabled>กำลังจัดหน้า…</button>
@@ -781,7 +795,10 @@ export function renderKhaifakPrintHtml(rawCase, { docs = Object.keys(KHAIFAK_DOC
 }
 
 export function openKhaifakPrint(rawCase, { docs, today = '' } = {}) {
-  const html = renderKhaifakPrintHtml(rawCase, { docs, today, origin: window.location.origin })
+  return openPrintWindow(renderKhaifakPrintHtml(rawCase, { docs, today, origin: window.location.origin }))
+}
+
+export function openPrintWindow(html) {
   const win = window.open('', '_blank')
   if (!win) throw new Error('เบราว์เซอร์บล็อกหน้าต่างใหม่ — อนุญาต pop-up ของเว็บนี้แล้วกดอีกครั้ง')
   win.document.open()

@@ -140,11 +140,11 @@ export function emptyKhaifakCase() {
 
 // ---------- ทำความสะอาดข้อมูล (หน้าเว็บตอนโหลด · เซิร์ฟเวอร์ก่อนบันทึก) — ตัดคีย์แปลกปลอม จำกัดความยาว ----------
 
-const obj = (value) => (value && typeof value === 'object' && !Array.isArray(value) ? value : {})
-const oneOf = (value, table, fallback) => (Object.hasOwn(table, value) ? value : fallback)
-const dateOrEmpty = (value) => (parseIsoDate(value) ? String(value).trim() : '')
-const positiveIntOrNull = (value) => { const n = Number(value); return Number.isInteger(n) && n > 0 ? n : null }
-const pair = (value) => { const list = Array.isArray(value) ? value : []; return [cleanText(list[0], 120), cleanText(list[1], 120)] }
+export const obj = (value) => (value && typeof value === 'object' && !Array.isArray(value) ? value : {})
+export const oneOf = (value, table, fallback) => (Object.hasOwn(table, value) ? value : fallback)
+export const dateOrEmpty = (value) => (parseIsoDate(value) ? String(value).trim() : '')
+export const positiveIntOrNull = (value) => { const n = Number(value); return Number.isInteger(n) && n > 0 ? n : null }
+export const pair = (value) => { const list = Array.isArray(value) ? value : []; return [cleanText(list[0], 120), cleanText(list[1], 120)] }
 
 export function normalizeAddress(raw) {
   const r = obj(raw)
@@ -251,8 +251,8 @@ export function normalizeKhaifakCase(raw) {
 
 // ---------- คำนวณ ----------
 
-const fromSatang = (satang) => (satang === null || satang === undefined ? null : satang / 100)
-const round4 = (n) => Math.round(n * 10000) / 10000
+export const fromSatang = (satang) => (satang === null || satang === undefined ? null : satang / 100)
+export const round4 = (n) => Math.round(n * 10000) / 10000
 
 export function personAge(person, onIso) {
   const fromBirth = ageOn(person?.birthDate, onIso)
@@ -347,7 +347,7 @@ export function filledDeeds(c) {
   return c.property.deeds.filter(deedHasValue)
 }
 
-const uniqueJoin = (values) => [...new Set(values.map((v) => cleanText(v, 60)).filter(Boolean))].join(', ')
+export const uniqueJoin = (values) => [...new Set(values.map((v) => cleanText(v, 60)).filter(Boolean))].join(', ')
 
 // ท.ด.21 ระบุทำเลของ "ที่ดินแปลงเครื่องหมายข้างบนนี้" ได้ตำบลเดียว: โฉนดต่างตำบลต้องแยกฉบับ (หรือเลือกแยกโฉนดละฉบับ)
 export function poaGroups(c) {
@@ -378,12 +378,12 @@ export function poaGroupAmounts(c, k) {
   })
 }
 
-const subjectText = (c) => (c.property.kind === 'building' ? 'ที่ดินพร้อมสิ่งปลูกสร้าง' : 'ที่ดิน')
+export const subjectText = (c) => (c.property.kind === 'building' ? 'ที่ดินพร้อมสิ่งปลูกสร้าง' : 'ที่ดิน')
 
 // สิ่งปลูกสร้างตามที่กรอก ("อาคารพาณิชย์ 1 ชั้น เลขที่ …") · ตัดคำที่เอกสารเติมให้เองออก กันพิมพ์ซ้ำเมื่อกรอกว่า "พร้อมสิ่งปลูกสร้าง…"
 //   พร้อม… = ท.ด.21 · พร้อมสิ่งปลูกสร้าง… = สัญญาข้อ 1
-const withBuilding = (c) => `พร้อม${cleanText(c.property.buildingText, 200).replace(/^พร้อม\s*/, '') || 'สิ่งปลูกสร้าง'}`
-const buildingDetail = (c) => withBuilding(c).replace(/^พร้อม(?:สิ่งปลูกสร้าง\s*)?/, '')
+export const withBuilding = (c) => `พร้อม${cleanText(c.property.buildingText, 200).replace(/^พร้อม\s*/, '') || 'สิ่งปลูกสร้าง'}`
+export const buildingDetail = (c) => withBuilding(c).replace(/^พร้อม(?:สิ่งปลูกสร้าง\s*)?/, '')
 
 // ทรัพย์มีสิ่งปลูกสร้าง: ระบุว่าเป็นอะไรและเลขที่เท่าไร ตามใบที่เจ้าของใช้จริง ("ที่ดินแปลงเครื่องหมายข้างบนนี้พร้อมบ้านเดี่ยว จำนวน 1 หลัง เลขที่ …")
 export function poaPowersText(c, k, group) {
@@ -397,12 +397,15 @@ export function poaPowersText(c, k, group) {
 
 // คำในช่องอำนาจที่ห้ามถูกตัดคนละบรรทัด: ชื่อผู้ขายฝาก กำหนดเวลา และคำบรรยายสิ่งปลูกสร้าง ("อาคารพาณิชย์" "1 ชั้น" "เลขที่ 10/2" · ตัวตัดคำแยก 10 / 2 ออกจากกัน)
 // ตัวเลขโดด ๆ ไม่ใส่ (จะไปตรงกับกลางจำนวนเงินแล้วทำให้จำนวนเงินถูกตัด) · คำที่ยาวมากปล่อยให้ตัดตามปกติ · จำนวนเงินและคำร่วมกับสัญญาอยู่ใน KEEP_TOGETHER ของตัวพิมพ์
-const POA_WHOLE_WORDS = ['ตลอดจน', 'ต่าง ๆ', 'เจ้าหน้าที่', 'ผู้รับมอบอำนาจ']
-export function poaKeepPhrases(c, k) {
+export const POA_WHOLE_WORDS = ['ตลอดจน', 'ต่าง ๆ', 'เจ้าหน้าที่', 'ผู้รับมอบอำนาจ']
+export function buildingKeepPhrases(c) {
   const building = c.property.kind === 'building'
     ? withBuilding(c).slice('พร้อม'.length).match(/[^\s\d]*เลขที่\s?\S+|\d\S* [ก-๙]+|\d+\/\S+|[^\s\d]{4,}/g) || []
     : []
-  return [...personName(c.seller).split(/\s+/), `มีกำหนด ${termText(k.term)}`, ...POA_WHOLE_WORDS, ...building.filter((phrase) => phrase.length <= 40)].filter(Boolean)
+  return building.filter((phrase) => phrase.length <= 40)
+}
+export function poaKeepPhrases(c, k) {
+  return [...personName(c.seller).split(/\s+/), `มีกำหนด ${termText(k.term)}`, ...POA_WHOLE_WORDS, ...buildingKeepPhrases(c)].filter(Boolean)
 }
 
 // สระบน-ล่างและวรรณยุกต์ไม่กินที่ในบรรทัด: นับเฉพาะตัวที่กินที่ เพื่อประมาณว่าข้อความอำนาจล้น 4 บรรทัดของแบบฟอร์มหรือไม่
@@ -412,11 +415,11 @@ export function visibleLength(text) {
   return String(text || '').replace(COMBINING, '').length
 }
 
-const dashIfEmpty = (value) => cleanText(value, 120) || '-'
-const stripLead = (value, pattern) => cleanText(value, 120).replace(pattern, '').trim()
+export const dashIfEmpty = (value) => cleanText(value, 120) || '-'
+export const stripLead = (value, pattern) => cleanText(value, 120).replace(pattern, '').trim()
 
 // ช่อง ตรอก/ซอย พิมพ์ขีดเสมอทั้งผู้มอบและผู้รับมอบอำนาจ แม้กรอกหมู่บ้านหรือซอยไว้ (เจ้าของสั่ง 24 ธ.ค. 2569 · ใบที่เคยใช้จริงก็ไม่ได้ระบุ)
-function td21PersonFields(person, start, onIso) {
+export function td21PersonFields(person, start, onIso) {
   const a = person.address || {}
   const digits = idDigits(person.idNo)
   const id = {}
@@ -477,14 +480,14 @@ export function contractNumber(c) {
 // ข้อความสัญญาเป็นบรรทัด ๆ: หนึ่งบรรทัด = รายการชิ้นข้อความ (สตริงธรรมดา หรือ { t, b, w }) ให้ตัวพิมพ์ทำ HTML เอง
 //   b = ตัวหนา ตามจุดที่สัญญาฉบับที่ใช้จริงเน้นไว้ · w = ทั้งชิ้นอยู่บรรทัดเดียวกัน
 //   ขึ้นบรรทัดใหม่เฉพาะจุดที่ฉบับจริงขึ้น ที่เหลือตัดบรรทัดตามความกว้างกระดาษ · text = ข้อความล้วนของทุกบรรทัดต่อกัน
-const bold = (t) => ({ t, b: true })
-const whole = (t) => ({ t, w: true })
+export const bold = (t) => ({ t, b: true })
+export const whole = (t) => ({ t, w: true })
 // ชื่อและที่อยู่: ขึ้นบรรทัดใหม่ได้เฉพาะตรงเว้นวรรค และเลขอยู่กับคำหน้าเสมอ ("หมู่ที่ 1" "จังหวัดนนทบุรี 11000")
 export const wordRuns = (text, extra = {}) => text.split(/ (?!\d)/).flatMap((word, i) => (i ? [' ', { ...extra, ...whole(word) }] : [{ ...extra, ...whole(word) }]))
 export const lineText = (line) => line.map((run) => (typeof run === 'string' ? run : run.t)).join('')
-const block = (lines, extra = {}) => ({ text: lines.map(lineText).join(' '), lines, ...extra })
+export const block = (lines, extra = {}) => ({ text: lines.map(lineText).join(' '), lines, ...extra })
 
-const Q = (text) => `“${text}”`
+export const Q = (text) => `“${text}”`
 const SELLER = Q('ผู้ขายฝาก')
 const BUYER = Q('ผู้ซื้อฝาก')
 
@@ -502,7 +505,7 @@ function partyRuns(person, onIso) {
 }
 
 // เนื้อที่ตามแบบสัญญาฉบับจริง: ทุกแปลงไม่ถึง 1 ไร่ เขียนรวมเป็นตารางวา ("เนื้อที่รวม 150 ตารางวา") · มีแปลงตั้งแต่ 1 ไร่ เขียน ไร่ งาน ตารางวา ทุกแปลง
-function contractAreaText(deed, inSquareWa) {
+export function contractAreaText(deed, inSquareWa) {
   return inSquareWa ? `เนื้อที่รวม ${numberText(areaSqw(deed))} ตารางวา` : `เนื้อที่ ${areaText(deed)}`
 }
 
@@ -748,66 +751,10 @@ export function khaifakChecklist(c, k) {
 
 // ---------- ด่านตรวจก่อนพิมพ์ ----------
 
-const RELIGION = /(พุทธ|อิสลาม|คริสต์|คริสเตียน|ฮินดู|ซิกข์)/
+export const RELIGION = /(พุทธ|อิสลาม|คริสต์|คริสเตียน|ฮินดู|ซิกข์)/
 
-// errors = พิมพ์ไม่ได้จนกว่าจะแก้ · warnings = พิมพ์ได้แต่ต้องตัดสินใจ/ตรวจเอง · notes = ข้อมูลประกอบ
-export function validateKhaifak(c, { today = '' } = {}) {
-  const errors = []
-  const warnings = []
-  const notes = []
-  const err = (section, message) => errors.push({ section, message })
-  const warn = (section, message) => warnings.push({ section, message })
-  const note = (section, message) => notes.push({ section, message })
-  const k = computeKhaifak(c)
-  const signDate = k.signDate
-
-  // สัญญา
-  if (!signDate) err('contract', 'ใส่วันทำสัญญา (วันไปจดทะเบียนที่สำนักงานที่ดิน)')
-  const running = parseWholeNumber(c.contract.runningNo)
-  if (running === null || running < 1 || running > 99999) err('contract', 'เลขลำดับสัญญาต้องเป็นตัวเลข 1–99999')
-  if (!cleanText(c.contract.landOffice)) err('contract', 'ใส่ชื่อสำนักงานที่ดินที่จะไปจดทะเบียน')
-  if (signDate && today && signDate < today) warn('contract', 'วันทำสัญญาเป็นวันที่ผ่านมาแล้ว — ตรวจว่าไม่ได้ใช้วันของดีลเก่า')
-  if (k.installmentDay > 28) warn('contract', `ทำสัญญาวันที่ ${k.installmentDay}: เดือนที่ไม่มีวันนี้ ตารางงวดใช้วันสุดท้ายของเดือน และสัญญาข้อ 4 เขียนกำกับไว้ให้`)
-
-  // บุคคล
-  // contractParty: ชื่ออยู่ในสัญญา (พิมพ์วันออกบัตรและวันหมดอายุ) · ผู้รับมอบอำนาจไม่อยู่ในสัญญา ตรวจเฉพาะบัตรที่ต้องใช้ในวันจดทะเบียน
-  const checkPerson = (section, person, who, { poa = false, contractParty = true } = {}) => {
-    if (!cleanText(person.prefix) || !cleanText(person.firstName) || !cleanText(person.lastName)) err(section, `ใส่คำนำหน้า ชื่อ และนามสกุลของ${who}ให้ครบ`)
-    const digits = idDigits(person.idNo)
-    if (digits.length !== 13) err(section, `เลขบัตรประชาชนของ${who}ต้องมี 13 หลัก`)
-    else if (!isValidThaiId(digits)) err(section, `เลขบัตรประชาชนของ${who}ผิด (หลักตรวจสอบไม่ตรง) — ดูจากบัตรอีกครั้ง`)
-    if (!person.idLifetime) {
-      if (!person.idExpiryDate) { if (contractParty) err(section, `ใส่วันบัตรหมดอายุของ${who} (หรือติ๊กว่าบัตรตลอดชีพ)`) }
-      else if (signDate && person.idExpiryDate < signDate) err(section, `บัตรประชาชนของ${who}หมดอายุก่อนวันทำสัญญา`)
-    }
-    if (!person.idIssueDate) { if (contractParty) err(section, `ใส่วันออกบัตรของ${who}`) }
-    else if (signDate && person.idIssueDate > signDate) err(section, `วันออกบัตรของ${who}อยู่หลังวันทำสัญญา`)
-    const age = personAge(person, signDate)
-    if (age === null) err(section, `ใส่วันเกิดหรืออายุของ${who}`)
-    else if (age < 20) warn(section, `${who}อายุต่ำกว่า 20 ปี — ผู้เยาว์ทำนิติกรรมเองไม่ได้โดยทั่วไป ต้องมีผู้แทนโดยชอบธรรมหรือศาลอนุญาต เว้นแต่บรรลุนิติภาวะด้วยการสมรส`)
-    const a = person.address || {}
-    if (!cleanText(a.houseNo) || !cleanText(a.tambon) || !cleanText(a.amphoe) || !cleanText(a.province)) err(section, `ใส่ที่อยู่ตามทะเบียนบ้านของ${who} (บ้านเลขที่ ตำบล อำเภอ จังหวัด)`)
-    if (RELIGION.test(person.nationality) || RELIGION.test(person.ethnicity)) err(section, `ช่องเชื้อชาติ/สัญชาติของ${who}ใส่ศาสนา — ใส่ เช่น ไทย`)
-    if (poa) {
-      if (!cleanText(person.ethnicity) || !cleanText(person.nationality)) err(section, `ใส่เชื้อชาติและสัญชาติของ${who} (ใช้ใน ท.ด.21)`)
-      if (!cleanText(person.father) || !cleanText(person.mother)) warn(section, `ชื่อบิดาหรือมารดาของ${who}ว่าง — ท.ด.21 จะพิมพ์เป็น "-"`)
-    }
-  }
-  checkPerson('seller', c.seller, 'ผู้ขายฝาก')
-  checkPerson('buyer', c.buyer, 'ผู้ซื้อฝาก', { poa: c.poa.enabled })
-  if (idDigits(c.seller.idNo).length === 13 && idDigits(c.seller.idNo) === idDigits(c.buyer.idNo)) err('buyer', 'ผู้ขายฝากและผู้ซื้อฝากเป็นเลขบัตรเดียวกัน')
-
-  const marital = c.seller.maritalStatus
-  if (!marital) warn('seller', 'ระบุสถานภาพสมรสของผู้ขายฝาก — ใช้ตัดสินว่าต้องมีคู่สมรสให้ความยินยอมหรือไม่')
-  if (marital === 'married') {
-    warn('seller', 'ผู้ขายฝากจดทะเบียนสมรสอยู่: โดยทั่วไปถ้าที่ดินเป็นสินสมรส คู่สมรสต้องให้ความยินยอมเป็นหนังสือ (ป.พ.พ. ม.1476 (1), 1479) '
-      + 'ที่ดินที่ได้มาระหว่างสมรสกฎหมายสันนิษฐานไว้ก่อนว่าเป็นสินสมรส (ม.1474) เว้นแต่เป็นสินส่วนตัว เช่น มีมาก่อนสมรส ได้มาโดยมรดกหรือการให้โดยเสน่หา (ม.1471) '
-      + 'หรือซื้อด้วยเงินที่เป็นสินส่วนตัว (ม.1472) — ถ้าผู้ขายฝากบอกว่าเป็นสินส่วนตัว ถามสำนักงานที่ดินว่าต้องให้คู่สมรสมาให้ถ้อยคำหรือไม่')
-  }
-  const bank = c.buyer.bank || {}
-  if (!cleanText(bank.name) || !cleanText(bank.accountNo)) warn('buyer', 'ยังไม่มีบัญชีรับชำระของผู้ซื้อฝาก — ใบสรุปยอดจะเว้นช่องทางการชำระเงินว่าง')
-
-  // ทรัพย์
+// ตรวจโฉนดและคำบรรยายสิ่งปลูกสร้าง (ชุดขายฝากและชุดจำนองใช้ตัวเดียวกัน) · clauseNo = ข้อของสัญญาที่พิมพ์คำบรรยายสิ่งปลูกสร้าง
+export function checkDeedList(c, { err, warn }, { clauseNo = 1 } = {}) {
   const deeds = filledDeeds(c)
   if (!deeds.length) err('property', 'ใส่ข้อมูลโฉนดอย่างน้อย 1 แปลง')
   const seen = new Set()
@@ -829,9 +776,77 @@ export function validateKhaifak(c, { today = '' } = {}) {
     seen.add(key)
   })
   if (c.property.kind === 'building') {
-    if (!buildingDetail(c)) err('property', 'บรรยายสิ่งปลูกสร้างว่าเป็นอะไร เช่น อาคารพาณิชย์ 1 ชั้น เลขที่ … (สัญญาข้อ 1 และ ท.ด.21 พิมพ์ตามช่องนี้)')
-    else if (!/เลขที่\s*\S/.test(buildingDetail(c))) warn('property', 'คำบรรยายสิ่งปลูกสร้างยังไม่มี "เลขที่ …" — ถ้ามีบ้านเลขที่แล้วให้ใส่ต่อท้าย สัญญาข้อ 1 และ ท.ด.21 พิมพ์ตามช่องนี้')
+    if (!buildingDetail(c)) err('property', `บรรยายสิ่งปลูกสร้างว่าเป็นอะไร เช่น อาคารพาณิชย์ 1 ชั้น เลขที่ … (สัญญาข้อ ${clauseNo} และ ท.ด.21 พิมพ์ตามช่องนี้)`)
+    else if (!/เลขที่\s*\S/.test(buildingDetail(c))) warn('property', `คำบรรยายสิ่งปลูกสร้างยังไม่มี "เลขที่ …" — ถ้ามีบ้านเลขที่แล้วให้ใส่ต่อท้าย สัญญาข้อ ${clauseNo} และ ท.ด.21 พิมพ์ตามช่องนี้`)
   }
+  return deeds
+}
+
+// ตรวจข้อมูลบุคคลหนึ่งคน (ชุดขายฝากและชุดจำนองใช้ตัวเดียวกัน)
+// contractParty: ชื่ออยู่ในสัญญา (ต้องมีวันบัตรหมดอายุ) · ผู้รับมอบอำนาจไม่อยู่ในสัญญา ตรวจเฉพาะบัตรที่ต้องใช้ในวันจดทะเบียน
+// needIssue: สัญญาพิมพ์วันออกบัตร (สัญญาขายฝากพิมพ์ · สัญญากู้เงินของชุดจำนองไม่พิมพ์)
+export function makePersonCheck({ err, warn, signDate }) {
+  return (section, person, who, { poa = false, contractParty = true, needIssue = contractParty } = {}) => {
+    if (!cleanText(person.prefix) || !cleanText(person.firstName) || !cleanText(person.lastName)) err(section, `ใส่คำนำหน้า ชื่อ และนามสกุลของ${who}ให้ครบ`)
+    const digits = idDigits(person.idNo)
+    if (digits.length !== 13) err(section, `เลขบัตรประชาชนของ${who}ต้องมี 13 หลัก`)
+    else if (!isValidThaiId(digits)) err(section, `เลขบัตรประชาชนของ${who}ผิด (หลักตรวจสอบไม่ตรง) — ดูจากบัตรอีกครั้ง`)
+    if (!person.idLifetime) {
+      if (!person.idExpiryDate) { if (contractParty) err(section, `ใส่วันบัตรหมดอายุของ${who} (หรือติ๊กว่าบัตรตลอดชีพ)`) }
+      else if (signDate && person.idExpiryDate < signDate) err(section, `บัตรประชาชนของ${who}หมดอายุก่อนวันทำสัญญา`)
+    }
+    if (!person.idIssueDate) { if (needIssue) err(section, `ใส่วันออกบัตรของ${who}`) }
+    else if (signDate && person.idIssueDate > signDate) err(section, `วันออกบัตรของ${who}อยู่หลังวันทำสัญญา`)
+    const age = personAge(person, signDate)
+    if (age === null) err(section, `ใส่วันเกิดหรืออายุของ${who}`)
+    else if (age < 20) warn(section, `${who}อายุต่ำกว่า 20 ปี — ผู้เยาว์ทำนิติกรรมเองไม่ได้โดยทั่วไป ต้องมีผู้แทนโดยชอบธรรมหรือศาลอนุญาต เว้นแต่บรรลุนิติภาวะด้วยการสมรส`)
+    const a = person.address || {}
+    if (!cleanText(a.houseNo) || !cleanText(a.tambon) || !cleanText(a.amphoe) || !cleanText(a.province)) err(section, `ใส่ที่อยู่ตามทะเบียนบ้านของ${who} (บ้านเลขที่ ตำบล อำเภอ จังหวัด)`)
+    if (RELIGION.test(person.nationality) || RELIGION.test(person.ethnicity)) err(section, `ช่องเชื้อชาติ/สัญชาติของ${who}ใส่ศาสนา — ใส่ เช่น ไทย`)
+    if (poa) {
+      if (!cleanText(person.ethnicity) || !cleanText(person.nationality)) err(section, `ใส่เชื้อชาติและสัญชาติของ${who} (ใช้ใน ท.ด.21)`)
+      if (!cleanText(person.father) || !cleanText(person.mother)) warn(section, `ชื่อบิดาหรือมารดาของ${who}ว่าง — ท.ด.21 จะพิมพ์เป็น "-"`)
+    }
+  }
+}
+
+// errors = พิมพ์ไม่ได้จนกว่าจะแก้ · warnings = พิมพ์ได้แต่ต้องตัดสินใจ/ตรวจเอง · notes = ข้อมูลประกอบ
+export function validateKhaifak(c, { today = '' } = {}) {
+  const errors = []
+  const warnings = []
+  const notes = []
+  const err = (section, message) => errors.push({ section, message })
+  const warn = (section, message) => warnings.push({ section, message })
+  const note = (section, message) => notes.push({ section, message })
+  const k = computeKhaifak(c)
+  const signDate = k.signDate
+
+  // สัญญา
+  if (!signDate) err('contract', 'ใส่วันทำสัญญา (วันไปจดทะเบียนที่สำนักงานที่ดิน)')
+  const running = parseWholeNumber(c.contract.runningNo)
+  if (running === null || running < 1 || running > 99999) err('contract', 'เลขลำดับสัญญาต้องเป็นตัวเลข 1–99999')
+  if (!cleanText(c.contract.landOffice)) err('contract', 'ใส่ชื่อสำนักงานที่ดินที่จะไปจดทะเบียน')
+  if (signDate && today && signDate < today) warn('contract', 'วันทำสัญญาเป็นวันที่ผ่านมาแล้ว — ตรวจว่าไม่ได้ใช้วันของดีลเก่า')
+  if (k.installmentDay > 28) warn('contract', `ทำสัญญาวันที่ ${k.installmentDay}: เดือนที่ไม่มีวันนี้ ตารางงวดใช้วันสุดท้ายของเดือน และสัญญาข้อ 4 เขียนกำกับไว้ให้`)
+
+  // บุคคล
+  const checkPerson = makePersonCheck({ err, warn, signDate })
+  checkPerson('seller', c.seller, 'ผู้ขายฝาก')
+  checkPerson('buyer', c.buyer, 'ผู้ซื้อฝาก', { poa: c.poa.enabled })
+  if (idDigits(c.seller.idNo).length === 13 && idDigits(c.seller.idNo) === idDigits(c.buyer.idNo)) err('buyer', 'ผู้ขายฝากและผู้ซื้อฝากเป็นเลขบัตรเดียวกัน')
+
+  const marital = c.seller.maritalStatus
+  if (!marital) warn('seller', 'ระบุสถานภาพสมรสของผู้ขายฝาก — ใช้ตัดสินว่าต้องมีคู่สมรสให้ความยินยอมหรือไม่')
+  if (marital === 'married') {
+    warn('seller', 'ผู้ขายฝากจดทะเบียนสมรสอยู่: โดยทั่วไปถ้าที่ดินเป็นสินสมรส คู่สมรสต้องให้ความยินยอมเป็นหนังสือ (ป.พ.พ. ม.1476 (1), 1479) '
+      + 'ที่ดินที่ได้มาระหว่างสมรสกฎหมายสันนิษฐานไว้ก่อนว่าเป็นสินสมรส (ม.1474) เว้นแต่เป็นสินส่วนตัว เช่น มีมาก่อนสมรส ได้มาโดยมรดกหรือการให้โดยเสน่หา (ม.1471) '
+      + 'หรือซื้อด้วยเงินที่เป็นสินส่วนตัว (ม.1472) — ถ้าผู้ขายฝากบอกว่าเป็นสินส่วนตัว ถามสำนักงานที่ดินว่าต้องให้คู่สมรสมาให้ถ้อยคำหรือไม่')
+  }
+  const bank = c.buyer.bank || {}
+  if (!cleanText(bank.name) || !cleanText(bank.accountNo)) warn('buyer', 'ยังไม่มีบัญชีรับชำระของผู้ซื้อฝาก — ใบสรุปยอดจะเว้นช่องทางการชำระเงินว่าง')
+
+  // ทรัพย์
+  checkDeedList(c, { err, warn })
   if (c.property.kind === 'tenant' && !cleanMultiline(c.property.conditionNote)) warn('property', 'ที่ดินมีผู้เช่าแต่ยังไม่มีข้อความสภาพทรัพย์สิน — เลือกสภาพทรัพย์ใหม่เพื่อเติมถ้อยคำตั้งต้น')
 
   // พ.ร.บ.ขายฝาก 2562 (ผู้ขายฝากเป็นบุคคลธรรมดาเสมอในชุดนี้)

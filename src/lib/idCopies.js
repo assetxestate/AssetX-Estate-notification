@@ -3,11 +3,13 @@
 // ถ้อยคำ ลำดับบรรทัด และการจัดวางตามแบบที่เจ้าของส่งมา: AngsanaUPC หนาเอียง 14 pt · เอียง 30 องศา · ทึบ 45% · กลางหน้า ต่ำลง 0.2 นิ้ว
 // ไฟล์ทำงานในเบราว์เซอร์ของเครื่องที่เปิดหน้าเท่านั้น ไม่ส่งขึ้นระบบและไม่เก็บ · ช่องลงชื่อเว้นว่างให้เซ็นด้วยมือเสมอ
 import { filledDeeds } from './landDocs.js'
+import { lenderSigner } from './landDocsMortgage.js'
 import { cleanText, parseIsoDate } from './thaiDocText.js'
 import { PdfError, buildStampedPdf, openPdf } from './pdfStamp.js'
 
 export const COPY_PEOPLE = Object.freeze({ grantor: 'ผู้มอบอำนาจ', attorney: 'ผู้รับมอบอำนาจ' })
-export const copyPerson = (c, key) => (key === 'grantor' ? c.buyer : c.poa.attorney)
+// ผู้มอบอำนาจใน ท.ด.21: ขายฝาก = ผู้ซื้อฝาก · จำนอง = ผู้ให้กู้ (บริษัท = กรรมการผู้ลงนามแทน)
+export const copyPerson = (c, key) => (key === 'grantor' ? (c.kind === 'mortgage' ? lenderSigner(c) : c.buyer) : c.poa.attorney)
 export const copyFileName = (key) => `สำเนาบัตรและทะเบียนบ้าน ${COPY_PEOPLE[key]}.pdf`
 
 // ---------- ข้อความ ----------
@@ -18,7 +20,10 @@ export function certifyText(c, key) {
   const two = (n) => String(n).padStart(2, '0')
   const office = cleanText(c.contract.landOffice, 160)
   return {
-    purpose: 'สำเนาเอกสารฉบับนี้ใช้เป็นเอกสารประกอบดำเนินการรับขายฝากโฉนดที่ดินเลขที่',
+    // ชุดจำนองใช้ถ้อยคำตามสำเนาของงานจำนองที่เจ้าของทำจริง
+    purpose: c.kind === 'mortgage'
+      ? 'สำเนาเอกสารฉบับนี้ใช้เป็นเอกสารประกอบดำเนินการจำนองโฉนดที่ดินเลขที่'
+      : 'สำเนาเอกสารฉบับนี้ใช้เป็นเอกสารประกอบดำเนินการรับขายฝากโฉนดที่ดินเลขที่',
     deeds: [...new Set(filledDeeds(c).map((deed) => cleanText(deed.deedNo, 40)).filter(Boolean))],
     office: `โดยดำเนินการ ณ ${office.includes('ที่ดิน') ? '' : 'สำนักงานที่ดิน'}${office}เท่านั้น`,
     // ในข้อความรับรองเว้นวรรคหลังคำนำหน้า ต่างจากตัวสัญญา (personName) ตามแบบของเจ้าของ

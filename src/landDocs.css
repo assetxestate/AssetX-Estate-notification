@@ -31,6 +31,8 @@
 .ld-tabs button { border: 0; background: transparent; color: var(--ax-c-94a3b8); padding: 11px 8px; font: inherit; font-weight: 700; cursor: pointer; border-bottom: 2px solid transparent; }
 .ld-tabs button.active { color: var(--ax-teal); border-bottom-color: var(--ax-teal); }
 .ld-side-tools { display: flex; gap: 8px; align-items: center; justify-content: space-between; padding: 10px; border-bottom: 1px solid var(--ax-border); flex-wrap: wrap; }
+/* ปุ่มเริ่มแฟ้มใหม่ 2 ประเภท (ขายฝาก · จำนอง) */
+.ld-new-buttons { display: flex; gap: 6px; flex-wrap: wrap; }
 .ld-side-list { overflow: auto; flex: 1; }
 .ld-row { display: block; width: 100%; text-align: left; padding: 11px 12px; border: 0; border-bottom: 1px solid var(--ax-border); background: transparent; color: var(--ax-text-pri); cursor: pointer; font: inherit; }
 .ld-row:hover, .ld-row.selected { background: color-mix(in srgb, var(--ax-teal) 8%, transparent); }
@@ -89,6 +91,8 @@ button.ld-count { cursor: pointer; }
 .ld-field { display: grid; gap: 4px; align-content: start; font-size: 12px; font-weight: 700; color: var(--ax-c-94a3b8); min-width: 0; }
 .ld-field.wide { grid-column: span 2; }
 .ld-field.full { grid-column: 1 / -1; }
+/* ตาราง 2 ชุดติดกัน (ช่องเลือกผู้ให้กู้ของชุดจำนอง ตามด้วยข้อมูลบริษัท) */
+.ld-grid + .ld-grid { margin-top: 14px; }
 .ld-field input, .ld-field select, .ld-field textarea { width: 100%; box-sizing: border-box; background: var(--ax-c-07101f); border: 1px solid var(--ax-c-334155); border-radius: 6px; padding: 8px 10px; color: var(--ax-text-pri); font: inherit; font-size: 14px; font-weight: 400; }
 .ld-field textarea { min-height: 80px; resize: vertical; line-height: 1.55; }
 .ld-field small { font-weight: 400; font-size: 12px; color: var(--ax-c-94a3b8); line-height: 1.45; }

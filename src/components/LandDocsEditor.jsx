@@ -1,12 +1,14 @@
 // ฟอร์มแฟ้มขายฝากของหน้า /land-docs — แสดงและแก้ข้อมูลก้อนเดียวตามรูปแบบ src/lib/landDocs.js
 // หน้าแม่ (src/LandDocsPage.jsx) ถือ state การบันทึก ทะเบียนบุคคล และการพิมพ์ · ไฟล์นี้ไม่เรียก API เอง
 // ข้อความด่านตรวจมาจาก validateKhaifak (ตรรกะเดียวกับตัวพิมพ์) แสดงในหมวดของมัน และรวมไว้ในกล่อง "ตรวจและพิมพ์"
+// ช่องกรอก ทะเบียนบุคคล ที่ตั้ง โฉนด และพยาน export ให้ฟอร์มแฟ้มจำนอง (MortgageEditor.jsx) ใช้ตัวเดียวกัน · กล่องตรวจและพิมพ์ใช้ร่วมทั้งสองชุด
 import React, { useEffect, useState } from 'react'
 import {
   MARITAL_STATUS, MAX_DEEDS, MAX_EXTRA_CLAUSES, PAYMENT_METHODS, PERSON_ROLES, POA_SPLIT, PROPERTY_KINDS, PROPERTY_USES,
   TENANT_NOTE_TEMPLATE, contractNumber, emptyDeed, normalizePerson, personAge, poaGroupAmounts,
 } from '../lib/landDocs.js'
 import { printableDocs } from '../lib/landDocsPrint.js'
+import { printableMortgageDocs } from '../lib/landDocsMortgagePrint.js'
 import { areaSqw, areaText, formatThaiId, idDigits, isValidThaiId, moneyText, numberText, personName, termText, thaiDateShort, toSatang } from '../lib/thaiDocText.js'
 import { maskId, messagesBySection, peopleOfRole, setIn } from '../lib/landDocsDraft.js'
 import { BANGKOK_NAME, amphoeOptions, placeChange, postcodeFor, postcodeStatus, provinceOptions, resolvePlace, tambonOptions } from '../lib/placePicker.js'
@@ -23,13 +25,24 @@ export const SECTION_LABEL = {
   poa: 'ท.ด.21',
   note: 'บันทึกภายใน',
 }
-const CHECKED_SECTIONS = new Set(['contract', 'seller', 'buyer', 'property', 'terms', 'poa'])
+export const MORTGAGE_SECTION_LABEL = {
+  contract: 'สัญญา',
+  borrower: 'ผู้กู้',
+  lender: 'ผู้ให้กู้',
+  property: 'ทรัพย์และโฉนด',
+  terms: 'เงินและเงื่อนไข',
+  witnesses: 'พยานในสัญญา',
+  poa: 'ท.ด.21',
+  note: 'บันทึกภายใน',
+}
+export const sectionLabels = (c) => (c?.kind === 'mortgage' ? MORTGAGE_SECTION_LABEL : SECTION_LABEL)
+const CHECKED_SECTIONS = new Set(['contract', 'seller', 'buyer', 'borrower', 'lender', 'property', 'terms', 'poa'])
 const LEVEL_TEXT = { error: 'ต้องแก้', warning: 'ควรตรวจ', note: 'ข้อมูล' }
-const PREFIXES = ['นาย', 'นาง', 'นางสาว']
+export const PREFIXES = ['นาย', 'นาง', 'นางสาว']
 
 // ---------- ช่องกรอกพื้นฐาน ----------
 
-function Field({ label, hint = '', hintKind = '', wide = false, full = false, as = 'label', children }) {
+export function Field({ label, hint = '', hintKind = '', wide = false, full = false, as = 'label', children }) {
   const Tag = as
   return (
     <Tag className={`ld-field${wide ? ' wide' : ''}${full ? ' full' : ''}`}>
@@ -40,13 +53,13 @@ function Field({ label, hint = '', hintKind = '', wide = false, full = false, as
   )
 }
 
-function TextInput({ value, onChange, ...rest }) {
+export function TextInput({ value, onChange, ...rest }) {
   return <input type="text" autoComplete="off" value={value ?? ''} onChange={(event) => onChange(event.target.value)} {...rest} />
 }
 
 // ช่องวันที่ พ.ศ.: ตัวช่องอยู่ใน BeDateInput.jsx (ย้ายออก 7 ธ.ค. 2569 ให้หน้าประเมินใช้ด้วย) · ที่นี่แค่ห่อด้วย Field ของหน้า /land-docs
 // ข้อความใต้ช่อง (= ค.ศ. · คำเตือนปี ค.ศ.) BeDateInput วาดเป็น <small class="bad"> ให้เข้ากับ .ld-field small เดิม จึงส่ง hint ว่างให้ Field
-function DateField({ label, value, onChange, hint = '', wide = false }) {
+export function DateField({ label, value, onChange, hint = '', wide = false }) {
   return (
     <Field label={label} wide={wide}>
       <BeDateInput label={label} value={value} onChange={onChange} hint={hint} hintClass="" />
@@ -54,7 +67,7 @@ function DateField({ label, value, onChange, hint = '', wide = false }) {
   )
 }
 
-function Check({ checked, onChange, label }) {
+export function Check({ checked, onChange, label }) {
   return (
     <label className="ld-check">
       <input type="checkbox" checked={Boolean(checked)} onChange={(event) => onChange(event.target.checked)} />
@@ -63,7 +76,7 @@ function Check({ checked, onChange, label }) {
   )
 }
 
-function Options({ table, empty }) {
+export function Options({ table, empty }) {
   return (
     <>
       {empty !== undefined ? <option value="">{empty}</option> : null}
@@ -72,13 +85,13 @@ function Options({ table, empty }) {
   )
 }
 
-function Messages({ items, onJump }) {
+export function Messages({ items, onJump, labels = SECTION_LABEL }) {
   if (!items?.length) return null
   return (
     <ul className="ld-msgs">
       {items.map((item, i) => {
         // ในกล่องตรวจและพิมพ์: บอกหมวดหน้าข้อความ และมีปุ่มเล็กท้ายข้อความพาไปหมวดนั้น (ข้อความยาวไม่ถูกขีดเส้นใต้ทั้งย่อหน้า)
-        const label = SECTION_LABEL[item.section] || item.section
+        const label = labels[item.section] || item.section
         const jump = Boolean(onJump && item.section)
         return (
           <li key={`${item.level}-${i}`} className={item.level}>
@@ -95,7 +108,7 @@ function Messages({ items, onJump }) {
   )
 }
 
-function Section({ id, index, title, messages = [], children }) {
+export function Section({ id, index, title, messages = [], children }) {
   const errors = messages.filter((m) => m.level === 'error').length
   const warnings = messages.filter((m) => m.level === 'warning').length
   return (
@@ -116,7 +129,7 @@ function Section({ id, index, title, messages = [], children }) {
 
 // ---------- ทะเบียนบุคคล ----------
 
-function RegistryBar({ role, people, personId, person, busy, onPick, onSave }) {
+export function RegistryBar({ role, people, personId, person, busy, onPick, onSave }) {
   const options = peopleOfRole(people, role)
   const linked = personId ? options.find((row) => row.id === personId) : null
   const roleLabel = PERSON_ROLES[role]
@@ -203,7 +216,7 @@ function PlaceSelect({ label, selected, stored, options, disabled, placeholder, 
 
 // value = ก้อนที่มี province / amphoe / tambon (+ postcode) · onChange(ค่าที่เปลี่ยน) — ผู้เรียกรวมเข้าก้อนเอง
 // source = เอกสารที่ใช้ตรวจชื่อเมื่อพิมพ์เอง (ทะเบียนบ้าน / โฉนด)
-function PlacePicker({ value, onChange, withPostcode = false, source }) {
+export function PlacePicker({ value, onChange, withPostcode = false, source }) {
   const place = value || {}
   const data = usePlaceData()
   const [manual, setManual] = useState(false)
@@ -299,7 +312,7 @@ function PlacePicker({ value, onChange, withPostcode = false, source }) {
 
 // ---------- บุคคล ----------
 
-function idHint(value) {
+export function idHint(value) {
   const digits = idDigits(value)
   if (!digits.length) return ['ตัวเลข 13 หลักตามบัตร (มีขีดหรือไม่มีก็ได้)', '']
   if (digits.length !== 13) return [`ได้ ${digits.length} หลัก ต้องมี 13 หลัก`, 'bad']
@@ -308,7 +321,8 @@ function idHint(value) {
 }
 
 // kind: seller = คู่สัญญา (มีสถานภาพสมรส) · buyer = คู่สัญญา + ผู้มอบอำนาจใน ท.ด.21 + บัญชีรับชำระ · attorney = ผู้รับมอบอำนาจ
-function PersonFields({ value, onChange, kind, signDate }) {
+// ชุดจำนอง: issueOptional = สัญญากู้เงินไม่พิมพ์วันออกบัตร · bankTitle = หัวข้อบัญชีรับชำระดอกเบี้ย
+export function PersonFields({ value, onChange, kind, signDate, issueOptional = false, bankTitle = 'บัญชีรับชำระสินไถ่ (พิมพ์ในใบสรุปยอด)' }) {
   const p = value || {}
   const address = p.address || {}
   const bank = p.bank || {}
@@ -331,7 +345,7 @@ function PersonFields({ value, onChange, kind, signDate }) {
         <Field label="เลขบัตรประชาชน" hint={hint} hintKind={hintKind}>
           <TextInput value={p.idNo} onChange={set('idNo')} inputMode="numeric" maxLength={17} />
         </Field>
-        <DateField label={`วันออกบัตร${optional}`} value={p.idIssueDate} onChange={set('idIssueDate')} />
+        <DateField label={`วันออกบัตร${optional || (issueOptional ? ' (ไม่บังคับ)' : '')}`} value={p.idIssueDate} onChange={set('idIssueDate')} />
         {p.idLifetime ? null : <DateField label={`วันบัตรหมดอายุ${optional}`} value={p.idExpiryDate} onChange={set('idExpiryDate')} />}
         <Field label="บัตรตลอดชีพ" as="div"><Check checked={p.idLifetime} onChange={set('idLifetime')} label="บัตรไม่มีวันหมดอายุ" /></Field>
         <DateField label="วันเกิด" value={p.birthDate} onChange={set('birthDate')} hint={age !== null ? `อายุ ${age} ปี ณ วันทำสัญญา` : ''} />
@@ -366,7 +380,7 @@ function PersonFields({ value, onChange, kind, signDate }) {
       </div>
       {kind === 'buyer' ? (
         <>
-          <h3>บัญชีรับชำระสินไถ่ (พิมพ์ในใบสรุปยอด)</h3>
+          <h3>{bankTitle}</h3>
           <div className="ld-grid">
             <Field label="ธนาคาร"><TextInput value={bank.name} onChange={setBank('name')} /></Field>
             <Field label="ชื่อบัญชี" wide><TextInput value={bank.accountName} onChange={setBank('accountName')} /></Field>
@@ -380,7 +394,7 @@ function PersonFields({ value, onChange, kind, signDate }) {
 
 // ---------- โฉนด ----------
 
-function DeedList({ deeds, onChange }) {
+export function DeedList({ deeds, onChange }) {
   const setField = (i, key) => (next) => onChange(deeds.map((deed, j) => (j === i ? { ...deed, [key]: next } : deed)))
   const patchDeed = (i) => (patch) => onChange(deeds.map((deed, j) => (j === i ? { ...deed, ...patch } : deed)))
   const add = () => {
@@ -531,7 +545,7 @@ function AmountsFields({ groups, amounts, onChange, k }) {
   )
 }
 
-function WitnessInputs({ names, onChange, people, onSave, busy, prefix }) {
+export function WitnessInputs({ names, onChange, people, onSave, busy, prefix }) {
   const options = peopleOfRole(people, 'witness')
   const setName = (i, next) => onChange(names.map((name, j) => (j === i ? next : name)))
   return (
@@ -694,7 +708,8 @@ export default function LandDocsEditor({ data, onData, c, gate, people, busy, on
 // ---------- ตรวจและพิมพ์ (หน้าแม่วางไว้นอกส่วนที่ล็อก: แฟ้มที่จดทะเบียนแล้วยังพิมพ์ซ้ำได้) ----------
 
 export function CheckAndPrint({ c, gate, dirty, canSave, onPrint, onJump }) {
-  const docs = printableDocs(c, gate)
+  const docs = c.kind === 'mortgage' ? printableMortgageDocs(c, gate) : printableDocs(c, gate)
+  const labels = sectionLabels(c)
   const [off, setOff] = useState({})
   const [showAll, setShowAll] = useState(false)
   const chosen = docs.filter((doc) => doc.enabled && !off[doc.key]).map((doc) => doc.key)
@@ -713,7 +728,7 @@ export function CheckAndPrint({ c, gate, dirty, canSave, onPrint, onJump }) {
       {errors.length ? (
         <>
           <p className="ld-hint">ยังมีข้อที่ต้องแก้ {errors.length} ข้อ — สัญญา ใบสรุปยอด และ ท.ด.21 พิมพ์ได้เมื่อแก้ครบ (รายการเอกสารพิมพ์เป็นร่างไว้เตรียมของได้) · กดข้อความเพื่อไปที่หมวดนั้น</p>
-          <Messages items={shownErrors} onJump={onJump} />
+          <Messages items={shownErrors} onJump={onJump} labels={labels} />
           {errors.length > 6 ? (
             <button type="button" className="ld-link" onClick={() => setShowAll((value) => !value)}>{showAll ? 'ย่อรายการ' : `ดูทั้งหมด ${errors.length} ข้อ`}</button>
           ) : null}
@@ -724,7 +739,7 @@ export function CheckAndPrint({ c, gate, dirty, canSave, onPrint, onJump }) {
       {warnings.length ? (
         <>
           <h3>ข้อที่ต้องตัดสินใจหรือตรวจเอง ({warnings.length})</h3>
-          <Messages items={warnings} onJump={onJump} />
+          <Messages items={warnings} onJump={onJump} labels={labels} />
         </>
       ) : null}
       <h3>เลือกเอกสาร</h3>

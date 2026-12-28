@@ -1,5 +1,6 @@
 // แฟ้มเอกสารนิติกรรมที่ดิน — API หลังล็อกอิน (เจ้าของขอ 2 ธ.ค. 2569: เดิมเตรียมเอกสารไปสำนักงานที่ดินเองทั้งหมด กินเวลาและข้อมูลผิดบ่อย)
-// ตาราง: supabase_land_docs.sql (service role เท่านั้น ไม่มี DELETE — เลิกใช้ = archived_at) · ตรรกะล้วน: src/lib/landDocs.js · หน้าเว็บ: src/LandDocsPage.jsx
+// ตาราง: supabase_land_docs.sql (service role เท่านั้น ไม่มี DELETE — เลิกใช้ = archived_at) · ตรรกะล้วน: src/lib/landDocs.js (ขายฝาก) · src/lib/landDocsMortgage.js (จำนอง) · หน้าเว็บ: src/LandDocsPage.jsx
+// ประเภทดีลอยู่ใน data.kind และคอลัมน์ kind (ตารางรับ khaifak / mortgage อยู่แล้ว ไม่ต้องรัน SQL เพิ่ม) · แฟ้มเก่าที่ไม่มี kind = ขายฝาก
 //
 // GET  /api/land-docs                 → { cases, people }   แฟ้มที่ยังใช้ (ไม่มี data) + ทะเบียนบุคคล (มี data ไว้เลือกใส่แฟ้ม)
 // GET  /api/land-docs?archived=1      → { cases, people }   เฉพาะที่เก็บแล้ว
@@ -15,7 +16,8 @@
 // ข้อมูลในแฟ้มเป็นข้อมูลส่วนบุคคล (เลขบัตร ที่อยู่ เบอร์ เลขบัญชี): ห้าม log — log ได้แค่ข้อความ error ของฐานข้อมูลที่ปิดตัวเลขยาวแล้ว
 import { createClient } from '@supabase/supabase-js'
 import { verifySession } from '../api/_auth.js'
-import { CASE_STATUS, PERSON_ROLES, caseLabel, normalizeKhaifakCase, normalizePerson } from '../src/lib/landDocs.js'
+import { CASE_STATUS, PERSON_ROLES, normalizePerson } from '../src/lib/landDocs.js'
+import { DEAL_KINDS, landDocCaseLabel, normalizeLandDocCase } from '../src/lib/landDocsKind.js'
 import { idDigits, personName } from '../src/lib/thaiDocText.js'
 
 export const MAX_DATA_CHARS = 200000
@@ -75,12 +77,16 @@ async function editableCase(db, id) {
 async function saveCase(db, body) {
   if (!isObject(body.data)) throw reject(400, 'ไม่มีข้อมูลแฟ้ม')
   if (tooLarge(body.data)) throw reject(413, 'ข้อมูลแฟ้มใหญ่เกินไป')
-  if ((body.data.kind ?? 'khaifak') !== 'khaifak') throw reject(400, 'ตอนนี้รองรับเฉพาะแฟ้มขายฝาก')
-  const data = normalizeKhaifakCase(body.data)
-  const fields = { kind: 'khaifak', data, label: caseLabel(data), sign_date: data.contract.signDate || null }
+  const kind = body.data.kind ?? 'khaifak'
+  if (!Object.hasOwn(DEAL_KINDS, kind)) throw reject(400, 'ประเภทแฟ้มไม่ถูกต้อง (ขายฝาก หรือ จำนอง)')
+  const data = normalizeLandDocCase(body.data)
+  const fields = { kind: data.kind, data, label: landDocCaseLabel(data), sign_date: data.contract.signDate || null }
   if (body.valuation_id !== undefined) fields.valuation_id = positiveInt(body.valuation_id)
   if (isNew(body.id)) return insertRow(db, 'land_doc_cases', { ...fields, status: 'draft', version: 1 })
   const current = await editableCase(db, body.id)
+  if ((current.kind || 'khaifak') !== data.kind) {
+    throw reject(409, `แฟ้มนี้เป็นแฟ้ม${DEAL_KINDS[current.kind] || DEAL_KINDS.khaifak} เปลี่ยนเป็น${DEAL_KINDS[data.kind]}ไม่ได้ — เริ่มแฟ้ม${DEAL_KINDS[data.kind]}ใหม่แทน`)
+  }
   if (current.status === 'registered') {
     throw reject(409, 'แฟ้มนี้จดทะเบียนแล้ว ข้อมูลถูกล็อกไว้ให้ตรงกับเอกสารที่เซ็น — ถ้าจำเป็นต้องแก้ ให้เปลี่ยนสถานะกลับเป็น "กำลังเตรียมเอกสาร" ก่อน', { locked: true })
   }

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { createLandDocsHandler, MAX_DATA_CHARS, safeLogMessage } from './land-docs.js'
 import { fakeDb } from './land-docs.fakedb.mjs'
 import { emptyKhaifakCase, emptyPerson } from '../src/lib/landDocs.js'
+import { emptyMortgageCase } from '../src/lib/landDocsMortgage.js'
 
 // ฐานข้อมูลจำลองอยู่ใน server/land-docs.fakedb.mjs (ใช้ร่วมกับการตรวจหน้าจอ) · ข้อมูลสมมติทั้งหมด (ชื่อ เลขบัตร ไม่ใช่ของจริง)
 
@@ -98,7 +99,7 @@ test('แก้แฟ้มต้องส่ง version ที่ตรง: ส
   const noVersion = await post(h, { action: 'save-case', id: first.id, data: other })
   assert.equal(noVersion.status, 409, 'ไม่ส่ง version = ไม่ยอมเขียนทับ')
   assert.equal((await post(h, { action: 'save-case', id: 77, version: 1, data: other })).status, 404)
-  assert.equal((await post(h, { action: 'save-case', data: { ...other, kind: 'mortgage' } })).status, 400)
+  assert.equal((await post(h, { action: 'save-case', data: { ...other, kind: 'sell' } })).status, 400, 'ประเภทดีลที่ไม่รู้จัก')
   assert.equal((await post(h, { action: 'save-case' })).status, 400)
 })
 
@@ -195,4 +196,56 @@ test('ข้อผิดพลาดของฐานข้อมูลไม�
   assert.doesNotMatch(lines[0], new RegExp(SELLER_ID))
   assert.doesNotMatch(lines[0], /080-000-0000|000-0-00000-0/)
   assert.equal(safeLogMessage({ message: 'id 1-1000-00000-01-3 ok' }), 'id … ok')
+})
+
+// ชุดจำนอง (เจ้าของขอ 28 ธ.ค. 2569) · ข้อมูลสมมติ
+function mortgageData() {
+  const c = emptyMortgageCase()
+  c.contract = { signDate: '2026-12-20', landOffice: 'สำนักงานที่ดินจังหวัดนนทบุรี', madeAt: '' }
+  c.borrower = { ...emptyPerson(), prefix: 'นาย', firstName: 'ผู้กู้', lastName: 'สมมติ', idNo: SELLER_ID }
+  c.lender.type = 'company'
+  c.lender.company.name = 'บริษัท ตัวอย่าง จำกัด'
+  c.lender.company.regNo = makeId('010555000000')
+  c.property.deeds = [{ deedNo: '99901', landNo: '11', surveyPage: '2222', mapSheet: '', rai: '1', ngan: '0', wa: '0', tambon: 'ตัวอย่าง', amphoe: 'เมืองตัวอย่าง', province: 'นนทบุรี' }]
+  c.terms.principal = '1,000,000'
+  return c
+}
+
+test('แฟ้มจำนอง: บันทึกได้ คอลัมน์ kind = mortgage ป้ายขึ้นต้นด้วยจำนอง · ข้อมูลบริษัทถูกเก็บ · แฟ้มเดิมเปลี่ยนประเภทไม่ได้', async () => {
+  const db = fakeDb()
+  const h = handlerFor(db)
+  const raw = mortgageData()
+  raw.lender.company.extra = 'ไม่ควรถูกเก็บ'
+  const saved = await post(h, { action: 'save-case', data: raw })
+  assert.equal(saved.status, 200)
+  const row = saved.data.case
+  assert.equal(row.kind, 'mortgage')
+  assert.equal(row.data.kind, 'mortgage')
+  assert.match(row.label, /^จำนอง · นายผู้กู้ สมมติ · เมืองตัวอย่าง นนทบุรี/)
+  assert.equal(row.data.lender.company.name, 'บริษัท ตัวอย่าง จำกัด')
+  assert.equal(row.data.lender.company.extra, undefined)
+  assert.equal(row.data.terms.principal, '1,000,000')
+  assert.equal(row.data.seller, undefined, 'แฟ้มจำนองไม่มีช่องของชุดขายฝาก')
+
+  const edited = await post(h, { action: 'save-case', id: row.id, version: 1, data: { ...row.data, note: 'แก้แล้ว' } })
+  assert.equal(edited.status, 200)
+  assert.equal(edited.data.case.version, 2)
+
+  // ส่งข้อมูลขายฝากทับแฟ้มจำนอง = ข้อมูลผู้กู้/ผู้ให้กู้หายเงียบ ๆ จึงต้องปฏิเสธ
+  const swap = await post(h, { action: 'save-case', id: row.id, version: 2, data: sampleData() })
+  assert.equal(swap.status, 409)
+  assert.match(swap.data.error, /แฟ้มจำนอง เปลี่ยนเป็นขายฝากไม่ได้/)
+  assert.equal(db.tables.land_doc_cases[0].data.kind, 'mortgage')
+
+  const khaifak = (await post(h, { action: 'save-case', data: sampleData() })).data.case
+  const toMortgage = await post(h, { action: 'save-case', id: khaifak.id, version: 1, data: mortgageData() })
+  assert.equal(toMortgage.status, 409)
+
+  // แฟ้มเก่าที่ไม่มี kind ในข้อมูล = ขายฝาก (บันทึกต่อได้ตามเดิม)
+  const legacy = sampleData()
+  delete legacy.kind
+  const old = await post(h, { action: 'save-case', data: legacy })
+  assert.equal(old.status, 200)
+  assert.equal(old.data.case.kind, 'khaifak')
+  assert.equal(old.data.case.data.kind, 'khaifak')
 })

@@ -1,12 +1,16 @@
-// หน้าแฟ้มเอกสารนิติกรรมที่ดิน (/land-docs) — ชุดขายฝาก: กรอกข้อมูลของดีลครั้งเดียว แล้วพิมพ์สัญญา ใบสรุปยอด ท.ด.21 และรายการเอกสาร
+// หน้าแฟ้มเอกสารนิติกรรมที่ดิน (/land-docs) — ชุดขายฝาก และชุดจำนอง (เพิ่ม 28 ธ.ค. 2569): กรอกข้อมูลของดีลครั้งเดียว แล้วพิมพ์สัญญา ใบสรุปยอด ท.ด.21 และรายการเอกสาร
+// ประเภทดีลอยู่ในข้อมูลของแฟ้ม (data.kind · แฟ้มเก่าที่ไม่มีค่านี้ = ขายฝาก) เลือกตอนเริ่มแฟ้มใหม่ เปลี่ยนภายหลังไม่ได้
 // ข้อมูลอยู่ในตาราง land_doc_cases / land_doc_people ผ่าน /api/land-docs (server/land-docs.js · service role เท่านั้น · ไม่มีการลบ ใช้ที่เก็บแทน)
 // ระหว่างกรอก ร่างถูกเก็บในเครื่องนี้ (localStorage) จนบันทึกขึ้นระบบสำเร็จ — เน็ตหลุดหรือปิดหน้าไม่ทำให้ข้อมูลหาย
-// ข้อความตรวจทั้งหมดมาจาก validateKhaifak (src/lib/landDocs.js) ชุดเดียวกับตัวพิมพ์ — หน้านี้ไม่ตัดสินเอง
+// ข้อความตรวจทั้งหมดมาจาก validateKhaifak (src/lib/landDocs.js) / validateMortgage (src/lib/landDocsMortgage.js) ชุดเดียวกับตัวพิมพ์ — หน้านี้ไม่ตัดสินเอง
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import './landDocs.css'
-import LandDocsEditor, { CheckAndPrint, SECTION_LABEL } from './components/LandDocsEditor.jsx'
-import { CASE_STATUS, PERSON_ROLES, caseLabel, emptyKhaifakCase, normalizeKhaifakCase, validateKhaifak } from './lib/landDocs.js'
+import LandDocsEditor, { CheckAndPrint, sectionLabels } from './components/LandDocsEditor.jsx'
+import MortgageEditor from './components/MortgageEditor.jsx'
+import { CASE_STATUS, PERSON_ROLES } from './lib/landDocs.js'
+import { DEAL_KINDS, caseKind, emptyLandDocCase, landDocCaseLabel, normalizeLandDocCase, validateLandDocCase } from './lib/landDocsKind.js'
 import { openKhaifakPrint } from './lib/landDocsPrint.js'
+import { openMortgagePrint } from './lib/landDocsMortgagePrint.js'
 import { cleanText, personName } from './lib/thaiDocText.js'
 import {
   archiveLandDocCase, archiveLandDocPerson, getLandDocCase, listLandDocs, saveLandDocCase, saveLandDocPerson, setLandDocCaseStatus,
@@ -77,16 +81,17 @@ export default function LandDocsPage({ onBack }) {
   const [setupMissing, setSetupMissing] = useState(false)
   const [listError, setListError] = useState('')
   const [current, setCurrent] = useState(null) // null = ยังไม่ได้เปิดแฟ้ม · id null = แฟ้มใหม่ที่ยังไม่บันทึก
-  const [data, setData] = useState(() => emptyKhaifakCase())
-  const [savedSnap, setSavedSnap] = useState(() => caseSnapshot(emptyKhaifakCase()))
+  const [data, setData] = useState(() => emptyLandDocCase())
+  const [savedSnap, setSavedSnap] = useState(() => caseSnapshot(emptyLandDocCase()))
   const [busy, setBusy] = useState('')
   const [flash, setFlash] = useState(null)
   const [staleDraft, setStaleDraft] = useState(null)
   const [draftTick, setDraftTick] = useState(0)
 
   const today = bangkokTodayIso()
-  const c = useMemo(() => normalizeKhaifakCase(data), [data])
-  const gate = useMemo(() => validateKhaifak(c, { today }), [c, today])
+  const c = useMemo(() => normalizeLandDocCase(data), [data])
+  const gate = useMemo(() => validateLandDocCase(c, { today }), [c, today])
+  const mortgage = c.kind === 'mortgage'
   const snap = useMemo(() => stableStringify(c), [c])
   const dirty = Boolean(current) && snap !== savedSnap
   const readOnly = Boolean(current) && (current.status === 'registered' || Boolean(current.archived_at))
@@ -192,7 +197,7 @@ export default function LandDocsPage({ onBack }) {
   // ---------- เปิดแฟ้ม ----------
   // แฟ้มจากระบบ + ร่างในเครื่อง: ร่างที่ต่อจากรุ่นเดียวกันเปิดต่อเลย · ร่างที่เก่ากว่าการบันทึกล่าสุดให้เจ้าของเลือก
   const applyRow = (row) => {
-    const serverData = normalizeKhaifakCase(row.data)
+    const serverData = normalizeLandDocCase(row.data)
     const meta = metaOf(row)
     const locked = meta.status === 'registered' || Boolean(meta.archived_at)
     const draft = readDraft(storage, row.id)
@@ -214,7 +219,7 @@ export default function LandDocsPage({ onBack }) {
     if (!dirtyRef.current || !current) return ''
     return current.id
       ? `การแก้ของแฟ้มก่อนหน้า (${current.label || 'ไม่มีชื่อ'}) ยังไม่ได้บันทึก — เก็บเป็นร่างในเครื่องนี้แล้ว เปิดแฟ้มนั้นอีกครั้งเพื่อทำต่อ`
-      : 'แฟ้มใหม่ที่กรอกค้างไว้ยังไม่ได้บันทึก — เก็บเป็นร่างในเครื่องนี้แล้ว กด "แฟ้มใหม่ (ยังไม่ได้บันทึก)" เพื่อทำต่อ'
+      : `แฟ้มใหม่ที่กรอกค้างไว้ยังไม่ได้บันทึก — เก็บเป็นร่างในเครื่องนี้แล้ว กด "แฟ้ม${DEAL_KINDS[c.kind]}ใหม่ (ยังไม่ได้บันทึก)" เพื่อทำต่อ`
   }
 
   const openCase = async (id, { keepDraft = true } = {}) => {
@@ -248,31 +253,47 @@ export default function LandDocsPage({ onBack }) {
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
   // ---------- แฟ้มใหม่ ----------
-  const startNewCase = async ({ carry = true } = {}) => {
+  // kind = ประเภทของแฟ้มที่จะเริ่ม (ไม่ส่ง = เปิดร่างแฟ้มใหม่ที่ค้างอยู่ หรือขายฝาก)
+  // ร่างแฟ้มใหม่ในเครื่องมีที่เดียว: ร่างค้างเป็นอีกประเภท = เปิดร่างนั้นก่อน ให้บันทึกหรือทิ้งเอง (ไม่ทิ้งข้อมูลที่กรอกไว้เงียบ ๆ)
+  const startNewCase = async ({ carry = true, kind = null } = {}) => {
     const carried = carry && current?.id ? carriedNote() : ''
     flushDraft()
     setFlash(null)
     setStaleDraft(null)
     const draft = readDraft(storage, null)
     if (draft) {
+      const draftKind = caseKind(draft.data)
+      const other = kind && kind !== draftKind
       setCurrent(NEW_CASE)
-      setSavedSnap(caseSnapshot(emptyKhaifakCase()))
+      setSavedSnap(caseSnapshot(emptyLandDocCase(draftKind)))
       setData(draft.data)
       setUrl(null)
       setFlash({
-        kind: 'info',
-        text: [`เปิดร่างแฟ้มใหม่ที่ยังไม่ได้บันทึก (แก้ล่าสุด ${timeText(draft.savedAt)})`, carried].filter(Boolean).join(' · '),
-        action: { label: 'ทิ้งร่างนี้แล้วเริ่มแฟ้มว่าง', run: () => discardNewCase({ restart: true }) },
+        kind: other ? 'warn' : 'info',
+        text: [
+          other
+            ? `มีร่างแฟ้ม${DEAL_KINDS[draftKind]}ใหม่ที่ยังไม่ได้บันทึกค้างอยู่ (แก้ล่าสุด ${timeText(draft.savedAt)}) — บันทึกแฟ้มนี้ หรือทิ้งร่างนี้ก่อน แล้วค่อยเริ่มแฟ้ม${DEAL_KINDS[kind]}ใหม่`
+            : `เปิดร่างแฟ้มใหม่ที่ยังไม่ได้บันทึก (แก้ล่าสุด ${timeText(draft.savedAt)})`,
+          carried,
+        ].filter(Boolean).join(' · '),
+        action: other
+          ? { label: `ทิ้งร่างนี้แล้วเริ่มแฟ้ม${DEAL_KINDS[kind]}ใหม่`, run: () => discardNewCase({ restart: true, kind }) }
+          : { label: 'ทิ้งร่างนี้แล้วเริ่มแฟ้มว่าง', run: () => discardNewCase({ restart: true, kind: draftKind }) },
       })
       return
     }
-    let base = emptyKhaifakCase()
+    const newKind = kind || 'khaifak'
+    let base = emptyLandDocCase(newKind)
     let filled = []
+    // คนของสำนักงาน (ผู้รับมอบอำนาจ พยาน) เติมจากแฟ้มล่าสุดประเภทไหนก็ได้ · ข้อมูลบริษัทผู้ให้กู้เติมจากแฟ้มจำนองล่าสุด
     const last = lists.cases[0]
-    if (last && !setupMissing) {
+    const lastMortgage = newKind === 'mortgage' ? lists.cases.find((row) => row.kind === 'mortgage') : null
+    if ((last || lastMortgage) && !setupMissing) {
       setBusy('load')
       try {
-        ;({ data: base, filled } = prefillFromLast((await getLandDocCase(last.id)).data))
+        const lastData = last ? (await getLandDocCase(last.id)).data : null
+        const companyData = !lastMortgage ? null : lastMortgage.id === last?.id ? lastData : (await getLandDocCase(lastMortgage.id)).data
+        ;({ data: base, filled } = prefillFromLast(lastData, { kind: newKind, companyData }))
       } catch {
         // เติมจากแฟ้มล่าสุดไม่ได้: เริ่มจากแฟ้มว่าง
       }
@@ -288,7 +309,7 @@ export default function LandDocsPage({ onBack }) {
     if (notes.length) setFlash({ kind: 'info', text: notes.join(' · ') })
   }
 
-  const discardNewCase = ({ restart = false } = {}) => {
+  const discardNewCase = ({ restart = false, kind = null } = {}) => {
     const question = restart
       ? 'ทิ้งร่างแฟ้มใหม่นี้แล้วเริ่มแฟ้มว่าง? ข้อมูลที่กรอกไว้จะหายและกู้คืนไม่ได้'
       : 'ทิ้งแฟ้มใหม่ที่ยังไม่ได้บันทึก? ข้อมูลที่กรอกไว้จะหายและกู้คืนไม่ได้'
@@ -296,11 +317,11 @@ export default function LandDocsPage({ onBack }) {
     cancelDraft()
     clearDraft(storage, null)
     setCurrent(null)
-    setData(emptyKhaifakCase())
-    setSavedSnap(caseSnapshot(emptyKhaifakCase()))
+    setData(emptyLandDocCase())
+    setSavedSnap(caseSnapshot(emptyLandDocCase()))
     setFlash(null)
     setDraftTick((n) => n + 1)
-    if (restart) startNewCase({ carry: false })
+    if (restart) startNewCase({ carry: false, kind })
   }
 
   const revert = () => {
@@ -497,7 +518,8 @@ export default function LandDocsPage({ onBack }) {
   // เปิดหน้าต่างก่อน await ใด ๆ (เบราว์เซอร์บล็อก pop-up ที่ไม่ได้เปิดจากการกดโดยตรง) แล้วค่อยบันทึกแฟ้มให้ตรงกับที่พิมพ์
   const print = (docs) => {
     try {
-      openKhaifakPrint(data, { docs, today })
+      if (caseKind(data) === 'mortgage') openMortgagePrint(data, { docs, today })
+      else openKhaifakPrint(data, { docs, today })
     } catch (error) {
       setFlash({ kind: 'error', text: error.message })
       return
@@ -519,6 +541,8 @@ export default function LandDocsPage({ onBack }) {
   }
   const visible = showArchived ? archived || { cases: [], people: [] } : lists
   const newDraftShown = !showArchived && ((current && current.id === null) || drafts.has('new'))
+  // ประเภทของแฟ้มใหม่ที่ยังไม่บันทึก: เปิดอยู่ = ข้อมูลบนจอ · ไม่ได้เปิด = ร่างในเครื่อง
+  const newDraftKind = current && current.id === null ? c.kind : caseKind(readDraft(storage, null)?.data)
 
   let statusLine = ''
   if (current) {
@@ -537,7 +561,7 @@ export default function LandDocsPage({ onBack }) {
         <div>
           <button type="button" className="ld-link" onClick={onBack}>← กลับหน้าหลัก</button>
           <h1>เอกสารที่ดิน</h1>
-          <p>ชุดขายฝาก · กรอกข้อมูลของดีลครั้งเดียว ระบบทำสัญญา ใบสรุปยอด ท.ด.21 และรายการเอกสาร จากข้อมูลชุดเดียวกัน แล้วตรวจก่อนพิมพ์</p>
+          <p>ชุดขายฝาก และชุดจำนอง · กรอกข้อมูลของดีลครั้งเดียว ระบบทำสัญญา ใบสรุปยอด ท.ด.21 และรายการเอกสาร จากข้อมูลชุดเดียวกัน แล้วตรวจก่อนพิมพ์</p>
         </div>
       </header>
 
@@ -568,7 +592,10 @@ export default function LandDocsPage({ onBack }) {
           </div>
           <div className="ld-side-tools">
             {sideTab === 'cases' && !showArchived ? (
-              <button type="button" className="ld-btn small primary" onClick={() => startNewCase()} disabled={Boolean(busy)}>+ แฟ้มขายฝากใหม่</button>
+              <div className="ld-new-buttons">
+                <button type="button" className="ld-btn small primary" onClick={() => startNewCase({ kind: 'khaifak' })} disabled={Boolean(busy)}>+ แฟ้มขายฝากใหม่</button>
+                <button type="button" className="ld-btn small primary" onClick={() => startNewCase({ kind: 'mortgage' })} disabled={Boolean(busy)}>+ แฟ้มจำนองใหม่</button>
+              </div>
             ) : (
               <span className="ld-muted">{showArchived ? 'รายการในที่เก็บ (ไม่ถูกลบ)' : 'เพิ่มคนจากในแฟ้ม'}</span>
             )}
@@ -581,14 +608,14 @@ export default function LandDocsPage({ onBack }) {
               <>
                 {newDraftShown ? (
                   <button type="button" className={`ld-row draft${current && current.id === null ? ' selected' : ''}`} onClick={() => startNewCase()} disabled={Boolean(busy)}>
-                    <strong>แฟ้มใหม่ (ยังไม่ได้บันทึก)</strong>
+                    <strong>แฟ้ม{DEAL_KINDS[newDraftKind]}ใหม่ (ยังไม่ได้บันทึก)</strong>
                     <small><span className="ld-chip" data-status="unsaved">ร่างในเครื่องนี้</span></small>
                   </button>
                 ) : null}
                 {loading ? <div className="ld-empty">กำลังโหลด…</div> : null}
                 {!loading && !visible.cases.length && !newDraftShown ? (
                   <div className="ld-empty">
-                    {showArchived ? 'ไม่มีแฟ้มในที่เก็บ' : setupMissing ? 'รายการแฟ้มใช้ได้หลังติดตั้งตาราง' : 'ยังไม่มีแฟ้ม — กด "+ แฟ้มขายฝากใหม่" เพื่อเริ่ม'}
+                    {showArchived ? 'ไม่มีแฟ้มในที่เก็บ' : setupMissing ? 'รายการแฟ้มใช้ได้หลังติดตั้งตาราง' : 'ยังไม่มีแฟ้ม — กด "+ แฟ้มขายฝากใหม่" หรือ "+ แฟ้มจำนองใหม่" เพื่อเริ่ม'}
                   </div>
                 ) : null}
                 {visible.cases.map((row) => (
@@ -654,19 +681,22 @@ export default function LandDocsPage({ onBack }) {
               <section className="ld-section">
                 <header><h2>เริ่มจากตรงไหน</h2></header>
                 <ol className="ld-steps">
-                  <li>เริ่มแฟ้มขายฝากใหม่ หรือเลือกแฟ้มเดิมจากรายการด้านซ้าย</li>
+                  <li>เริ่มแฟ้มขายฝากหรือแฟ้มจำนองใหม่ หรือเลือกแฟ้มเดิมจากรายการด้านซ้าย</li>
                   <li>กรอกทีละหมวด — ข้อที่ต้องแก้ขึ้นในหมวดนั้นทันที และรวมไว้ในกล่อง "ตรวจและพิมพ์" ท้ายหน้า</li>
                   <li>คนที่ใช้ซ้ำ (นายทุน ผู้รับมอบอำนาจ พยาน) บันทึกเข้าทะเบียนครั้งเดียว ครั้งต่อไปเลือกจากรายชื่อ</li>
                   <li>ผ่านด่านตรวจแล้วเลือกเอกสาร กดเปิดหน้าพิมพ์ ตรวจทุกหน้าก่อนพิมพ์จริง</li>
                 </ol>
-                <button type="button" className="ld-btn primary" onClick={() => startNewCase()} disabled={Boolean(busy)}>+ เริ่มแฟ้มขายฝากใหม่</button>
+                <div className="ld-new-buttons">
+                  <button type="button" className="ld-btn primary" onClick={() => startNewCase({ kind: 'khaifak' })} disabled={Boolean(busy)}>+ เริ่มแฟ้มขายฝากใหม่</button>
+                  <button type="button" className="ld-btn primary" onClick={() => startNewCase({ kind: 'mortgage' })} disabled={Boolean(busy)}>+ เริ่มแฟ้มจำนองใหม่</button>
+                </div>
               </section>
             </>
           ) : (
             <>
               <div className="ld-bar">
                 <div className="ld-bar-title">
-                  <strong>{current.id ? caseLabel(c) : `แฟ้มใหม่ · ${caseLabel(c)}`}</strong>
+                  <strong>{current.id ? landDocCaseLabel(c) : `แฟ้มใหม่ · ${landDocCaseLabel(c)}`}</strong>
                   <small>{statusLine}</small>
                 </div>
                 <div className="ld-counts">
@@ -703,7 +733,7 @@ export default function LandDocsPage({ onBack }) {
                   <button type="button" className="ld-btn small" onClick={() => archiveCase(true)} disabled={Boolean(busy)}>ย้ายไปที่เก็บ</button>
                 ) : null}
                 <nav className="ld-jump" aria-label="ไปที่หมวด">
-                  {Object.entries(SECTION_LABEL).map(([key, label]) => (
+                  {Object.entries(sectionLabels(c)).map(([key, label]) => (
                     <button key={key} type="button" data-state={sectionState(key)} onClick={() => jump(key)}>{label}</button>
                   ))}
                   <button type="button" onClick={() => jump('print')}>ตรวจและพิมพ์</button>
@@ -736,16 +766,29 @@ export default function LandDocsPage({ onBack }) {
               ) : null}
 
               <fieldset className="ld-fieldset" disabled={readOnly}>
-                <LandDocsEditor
-                  data={data}
-                  onData={setData}
-                  c={c}
-                  gate={gate}
-                  people={lists.people}
-                  busy={Boolean(busy)}
-                  onSavePerson={savePerson}
-                  onSaveWitnesses={saveWitnesses}
-                />
+                {mortgage ? (
+                  <MortgageEditor
+                    data={data}
+                    onData={setData}
+                    c={c}
+                    gate={gate}
+                    people={lists.people}
+                    busy={Boolean(busy)}
+                    onSavePerson={savePerson}
+                    onSaveWitnesses={saveWitnesses}
+                  />
+                ) : (
+                  <LandDocsEditor
+                    data={data}
+                    onData={setData}
+                    c={c}
+                    gate={gate}
+                    people={lists.people}
+                    busy={Boolean(busy)}
+                    onSavePerson={savePerson}
+                    onSaveWitnesses={saveWitnesses}
+                  />
+                )}
               </fieldset>
               <CheckAndPrint c={c} gate={gate} dirty={dirty} canSave={canSave} onPrint={print} onJump={jump} />
             </>
