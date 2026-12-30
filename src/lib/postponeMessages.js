@@ -61,16 +61,30 @@ export function msgPostponedReminder({ name, type, items, dateStr, diff }, kind)
   return [head[0], `เรียน คุณ${name}`, head[1], detailLines(items, dateStr), totalSection(items), PAYMENT_BANK, PAYMENT_CLOSING].join('\n\n')
 }
 
-export function msgPostponeApproval({ name, type, items, dateStr }) {
+// ถ้อยคำตามข้อความที่เจ้าของใช้ส่งลูกค้าจริง ใช้เหมือนกันทั้งขายฝากและจำนอง · มีหลายรายการ (เช่น สัญญาหลัก + วงเงินเพิ่ม) แยกยอดแล้วรวมให้
+export function msgPostponeApproval({ name, items, dateStr }) {
   if (!items.length || !items.every((item) => isPostponed(item.postponedFrom, dateStr))) return ''
-  const scope = items.length === 1 ? `งวดที่ ${items[0].installment}` : 'งวดดังกล่าว'
+  const partial = (item) => (item.balance?.state === 'partial' ? ' (ส่วนที่ยังขาด)' : '')
+  const topupName = (item) => `วงเงินเพิ่ม ${formatMoney(item.topupAmount)} บาท `
+  const [first] = items
+  const amounts = items.length === 1
+    ? [
+      `• ${isTopup(first) ? topupName(first) : ''}งวดที่: ${first.installment}`,
+      `• ยอดดอกเบี้ยที่ต้องชำระ : ${formatMoney(first.amount)} บาท${partial(first)}`,
+    ]
+    : [
+      ...items.map((item) => `• ${isTopup(item) ? topupName(item) : 'สัญญาหลัก '}งวดที่ ${item.installment} : ${formatMoney(item.amount)} บาท${partial(item)}`),
+      `• ยอดดอกเบี้ยที่ต้องชำระรวม : ${formatMoney(items.reduce((sum, item) => sum + (Number(item.amount) || 0), 0))} บาท`,
+    ]
   return [
-    '✅ แจ้งอนุมัติการเลื่อนกำหนดชำระ',
     `เรียน คุณ${name}`,
-    `ตามที่ท่านแจ้งขอเลื่อนกำหนดชำระ${subjectOf(type, items)}\n${COMPANY} อนุมัติการเลื่อนเรียบร้อยแล้วครับ`,
-    detailLines(items, dateStr),
-    ...(items.length > 1 ? [totalSection(items)] : []),
-    `การเลื่อนนี้เฉพาะ${scope} กำหนดชำระงวดอื่นและวันครบกำหนดสัญญายังคงเดิม\nรบกวนตอบกลับเพื่อยืนยันกำหนดชำระใหม่ด้วยครับ`,
-    `ขอบคุณครับ🙏\n${COMPANY} 🏠`,
+    'อนุมัติการเลื่อนชำระดอกเบี้ยตามที่แจ้งมาครับ ขอสรุปเงื่อนไขดังนี้',
+    [
+      ...amounts,
+      `• กำหนดชำระเดิม : ${formatThaiLong(first.postponedFrom)}`,
+      `• กำหนดชำระใหม่ : ไม่เกินวันที่ ${formatThaiLong(dateStr)}`,
+    ].join('\n'),
+    'กรุณาชำระภายในกำหนดดังกล่าวนะครับ เพื่อไม่ให้กระทบต่อสัญญา',
+    'ขอบคุณครับ 🙏\nAssetX Estate Co., Ltd.',
   ].join('\n\n')
 }

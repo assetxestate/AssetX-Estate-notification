@@ -68,15 +68,24 @@ test('งวดที่ไม่ได้เลื่อน หรือเล�
   assert.match(msgPaymentGroup(customer, group({ mains: [partial], extras: [] }), 'early'), /งวดที่ 8: 4,000 บาท \(ส่วนที่ยังขาด\)/)
 })
 
-test('ข้อความอนุมัติ: รวมเฉพาะรายการที่เลื่อนจากวันเดียวกัน ไม่มีเหตุผลภายใน ไม่มีเลขบัญชี', () => {
-  const both = msgPostponeApprovalFor(customer, group(), from)
-  assert.match(both, /^✅ แจ้งอนุมัติการเลื่อนกำหนดชำระ/)
-  assert.match(both, /𝟐𝟗,𝟎𝟎𝟎 บาท/)
-  assert.match(both, /การเลื่อนนี้เฉพาะงวดดังกล่าว/)
-  const one = msgPostponeApprovalFor(customer, group({ extras: [], mains: [{ installment: 7, dateStr, postponedFrom: from, postponeNote: 'บันทึกภายใน' }, { installment: 8, dateStr }] }), from)
-  assert.match(one, /ดอกจำนองงวดที่ 7\n/)
-  assert.match(one, /การเลื่อนนี้เฉพาะงวดที่ 7 /)
-  assert.doesNotMatch(one, /งวดที่ 8|บันทึกภายใน|เลขบัญชี/)
+test('ข้อความอนุมัติตรงกับแบบของเจ้าของ: รายการเดียว · หลายรายการแยกยอดและรวม · ขายฝากกับจำนองเหมือนกัน', () => {
+  const one = group({ extras: [], mains: [{ installment: 7, dateStr, postponedFrom: from, postponeNote: 'บันทึกภายใน' }, { installment: 8, dateStr }] })
+  assert.equal(msgPostponeApprovalFor(customer, one, from), `เรียน คุณทดสอบ ระบบ
+
+อนุมัติการเลื่อนชำระดอกเบี้ยตามที่แจ้งมาครับ ขอสรุปเงื่อนไขดังนี้
+
+• งวดที่: 7
+• ยอดดอกเบี้ยที่ต้องชำระ : 20,000 บาท
+• กำหนดชำระเดิม : 30 พฤศจิกายน 2569
+• กำหนดชำระใหม่ : ไม่เกินวันที่ 17 ธันวาคม 2569
+
+กรุณาชำระภายในกำหนดดังกล่าวนะครับ เพื่อไม่ให้กระทบต่อสัญญา
+
+ขอบคุณครับ 🙏
+AssetX Estate Co., Ltd.`)
+  assert.equal(msgPostponeApprovalFor({ ...customer, type: 'ขายฝาก' }, one, from), msgPostponeApprovalFor(customer, one, from))
+  assert.match(msgPostponeApprovalFor(customer, group(), from), /• สัญญาหลัก งวดที่ 8 : 20,000 บาท\n• วงเงินเพิ่ม 500,000 บาท งวดที่ 3 : 9,000 บาท\n• ยอดดอกเบี้ยที่ต้องชำระรวม : 29,000 บาท\n• กำหนดชำระเดิม : 30 พฤศจิกายน 2569/)
+  assert.match(msgPostponeApprovalFor(customer, group({ mains: [] }), from), /• วงเงินเพิ่ม 500,000 บาท งวดที่: 3\n• ยอดดอกเบี้ยที่ต้องชำระ : 9,000 บาท/)
   assert.equal(msgPostponeApprovalFor(customer, group({ mains: [], extras: [] }), from), '')
 })
 

@@ -118,7 +118,7 @@ const groupItems = (c, { mains, extras }) => [
 // รวมเฉพาะรายการที่เลื่อนมาจากวันเดิมเดียวกัน (เช่น สัญญาหลัก + วงเงินเพิ่ม) · งวดปกติที่ครบวันนั้นอยู่แล้วไม่เกี่ยว
 export function msgPostponeApprovalFor(c, group, originalDate) {
   const items = groupItems(c, group).filter((item) => item.postponedFrom === originalDate);
-  return msgPostponeApproval({ name: c.name, type: c.type, items, dateStr: group.dateStr });
+  return msgPostponeApproval({ name: c.name, items, dateStr: group.dateStr });
 }
 
 // ข้อความฉบับเดียวของกลุ่ม "ลูกค้า + วันครบกำหนด" (จาก sameDayGroup) เลือกแบบเดียวกับงานเตือนตอนเช้า:
