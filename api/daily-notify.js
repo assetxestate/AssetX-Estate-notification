@@ -5,6 +5,7 @@ import { getNotificationMode, resolveAutomaticRecipient } from './_notification-
 import { boldAmount, amountDue } from '../src/lib/combinedPayment.js';
 import { planPaymentReminders } from '../src/lib/paymentReminderPlan.js';
 import { additionFromRow } from '../src/lib/installmentBalance.js';
+import { hasPostponed, msgPostponedReminder } from '../src/lib/postponeMessages.js';
 import { fetchAllAdditionRows } from '../server/paymentAdditions.js';
 
 const supabase = createClient(process.env.VITE_SUPABASE_URL, process.env.VITE_SUPABASE_ANON_KEY);
@@ -152,6 +153,30 @@ function buildCombinedPaymentMsg(customer, dateStr, diff, mains, extras) {
   ].join('\n');
 }
 
+// ข้อความของกลุ่ม "ลูกค้า + วันครบกำหนด" · มีงวดที่เลื่อนนัดมา → บอกทั้งกำหนดชำระเดิมและกำหนดชำระใหม่ (ถ้อยคำชุดเดียวกับหน้าเว็บ)
+export function buildPaymentGroupMsg({ customer, dateStr, diff, mains, extras }) {
+  const items = [
+    ...mains.map(({ installment, balance, postponedFrom }) => ({ installment, balance, postponedFrom, amount: amountDue(customer.amount, balance) })),
+    ...extras.map(({ topup, installment, balance, postponedFrom }) => ({ installment, balance, postponedFrom, amount: amountDue(topup.interest_amount, balance), topupAmount: topup.topup_amount })),
+  ];
+  if (hasPostponed(items, dateStr)) {
+    return msgPostponedReminder({ name: customer.name, type: customer.type, items, dateStr, diff }, diff === 0 ? 'due' : 'early');
+  }
+  const [main] = mains;
+  const [extra] = extras;
+  if (mains.length === 1 && extras.length === 0) {
+    return diff === 0
+      ? buildDueMsg(customer.name, main.installment, amountDue(customer.amount, main.balance), customer.freq, dateStr, main.balance)
+      : buildEarlyMsg(customer.name, main.installment, amountDue(customer.amount, main.balance), customer.freq, dateStr, 7, main.balance);
+  }
+  if (mains.length === 0 && extras.length === 1) {
+    return diff === 0
+      ? buildTopupDueMsg(customer.name, extra.installment, amountDue(extra.topup.interest_amount, extra.balance), extra.topup.topup_amount, extra.topup.freq, dateStr, extra.balance)
+      : buildTopupEarlyMsg(customer.name, extra.installment, amountDue(extra.topup.interest_amount, extra.balance), extra.topup.topup_amount, extra.topup.freq, dateStr, 7, extra.balance);
+  }
+  return buildCombinedPaymentMsg(customer, dateStr, diff, mains, extras);
+}
+
 function buildContractMsg(name, type, principal, amount, contractEndDate, daysLeft) {
   const timing = daysLeft === 0 ? 'วันนี้' : `ในอีก ${daysLeft} วัน`;
   const principalAmount = Number(principal) || 0;
@@ -255,19 +280,9 @@ export default async function handler(req, res) {
     skipCount += plan.skipped;
 
     for (const group of plan.groups) {
-      const { customer, dateStr, diff, mains, extras } = group;
+      const { customer, dateStr } = group;
       try {
-        const [main] = mains;
-        const [extra] = extras;
-        const message = mains.length === 1 && extras.length === 0
-          ? diff === 0
-            ? buildDueMsg(customer.name, main.installment, amountDue(customer.amount, main.balance), customer.freq, dateStr, main.balance)
-            : buildEarlyMsg(customer.name, main.installment, amountDue(customer.amount, main.balance), customer.freq, dateStr, 7, main.balance)
-          : mains.length === 0 && extras.length === 1
-            ? diff === 0
-              ? buildTopupDueMsg(customer.name, extra.installment, amountDue(extra.topup.interest_amount, extra.balance), extra.topup.topup_amount, extra.topup.freq, dateStr, extra.balance)
-              : buildTopupEarlyMsg(customer.name, extra.installment, amountDue(extra.topup.interest_amount, extra.balance), extra.topup.topup_amount, extra.topup.freq, dateStr, 7, extra.balance)
-            : buildCombinedPaymentMsg(customer, dateStr, diff, mains, extras);
+        const message = buildPaymentGroupMsg(group);
         await sendLine(resolveAutomaticRecipient(customer.line_user_id), message);
         sentCount++;
       } catch (e) {

@@ -1,5 +1,6 @@
 import { parseDate, formatThai, formatThaiLong, formatMoney, fmtCal } from "./utils.js";
 import { boldAmount, paymentTotal, amountDue } from "./combinedPayment.js";
+import { PAYMENT_CLOSING, hasPostponed, msgPostponedReminder, msgPostponeApproval } from "./postponeMessages.js";
 
 // ── ImgBB Config ─────────────────────────────────────────────────
 // SECURITY: key เดิมรั่วใน git แล้ว — แนะนำ regenerate ที่ api.imgbb.com แล้วใส่ใน .env.local
@@ -16,12 +17,6 @@ export const IMGBB_ALBUMS = {
   "2026-11": "KxKbwv",
   "2026-12": "r20fDp",
 };
-
-const PAYMENT_CLOSING = `📩 เพื่อรักษาสถานะสัญญา รบกวนดำเนินการภายในวันที่กำหนด
-และกรุณาแจ้งหลักฐานการโอนเงินเพื่อยืนยันรายการครับ
-
-ขอบคุณครับ🙏
-บริษัท แอสเสท เอ็กซ์ เอสเตท จำกัด 🏠`;
 
 // ── Google Calendar Link ─────────────────────────────────────────
 export function gcalPayment(c, p, isReminder) {
@@ -114,11 +109,26 @@ export function msgCombinedPayment(c, mainOrMains, topupEntries, type, diff) {
   return lines.join("\n\n");
 }
 
+const groupItems = (c, { mains, extras }) => [
+  ...mains.map((p) => ({ installment: p.installment, amount: amountDue(c.amount, p.balance), balance: p.balance, postponedFrom: p.postponedFrom })),
+  ...extras.map(({ topup, payment, balance }) => ({ installment: payment.installment, amount: amountDue(topup.interestAmount, balance), balance, postponedFrom: payment.postponedFrom, topupAmount: topup.topupAmount })),
+];
+
+// ข้อความแจ้งอนุมัติการเลื่อน (ให้คัดลอกไปส่งเองหลังบันทึกการเลื่อน) · group = รายการที่ยังไม่จบของวันนัดใหม่
+// รวมเฉพาะรายการที่เลื่อนมาจากวันเดิมเดียวกัน (เช่น สัญญาหลัก + วงเงินเพิ่ม) · งวดปกติที่ครบวันนั้นอยู่แล้วไม่เกี่ยว
+export function msgPostponeApprovalFor(c, group, originalDate) {
+  const items = groupItems(c, group).filter((item) => item.postponedFrom === originalDate);
+  return msgPostponeApproval({ name: c.name, type: c.type, items, dateStr: group.dateStr });
+}
+
 // ข้อความฉบับเดียวของกลุ่ม "ลูกค้า + วันครบกำหนด" (จาก sameDayGroup) เลือกแบบเดียวกับงานเตือนตอนเช้า:
 // งวดสัญญาหลักงวดเดียว → msgPayment · วงเงินเพิ่มงวดเดียว → msgTopupPayment · มากกว่านั้น → ข้อความรวม
 export function msgPaymentGroup(c, group, type) {
   const { mains, extras, diff } = group;
   if (!mains.length && !extras.length) return "";
+  // มีงวดที่เลื่อนนัดมาในวันนั้น → ข้อความที่บอกทั้งกำหนดชำระเดิมและกำหนดชำระใหม่
+  const items = groupItems(c, group);
+  if (hasPostponed(items, group.dateStr)) return msgPostponedReminder({ name: c.name, type: c.type, items, dateStr: group.dateStr, diff }, type);
   if (mains.length === 1 && extras.length === 0) return msgPayment(c, mains[0], type);
   if (mains.length === 0 && extras.length === 1) {
     const [{ topup, payment, balance }] = extras;

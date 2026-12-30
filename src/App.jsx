@@ -31,7 +31,7 @@ import {
 } from "./lib/utils.js";
 import {
   IMGBB_KEY, IMGBB_ALBUMS, gcalPayment, gcalTopupPayment,
-  msgPayment, msgPaymentGroup, msgContract,
+  msgPayment, msgPaymentGroup, msgPostponeApprovalFor, msgContract,
 } from "./lib/messages.js";
 import { printNotice } from "./lib/notice.js";
 import { getUpfrontDeductionEntries } from "./lib/advanceDeduction.js";
@@ -667,6 +667,20 @@ export default function App({ initialView = "main", onLogout }) {
     if (chaseShortfalls) return group;
     return { ...group, mains: group.mains.filter((p) => p.balance?.state !== "partial"), extras: group.extras.filter((e) => e.balance?.state !== "partial") };
   }, [enrichedById, customerTopups, topupBalanceOf, chaseShortfalls]);
+  // ข้อความแจ้งอนุมัติการเลื่อนของงวดที่เปิดอยู่ + รายการอื่นที่ยังครบกำหนดวันเดิม (สัญญาหลักกับวงเงินเพิ่มต้องกดเลื่อนแยกกัน)
+  const postponeApprovalOf = ({ customer: c, payment: p }) => {
+    if (!p.postponedFrom) return null;
+    const text = msgPostponeApprovalFor(c, paymentGroupOf(c, p.dateStr, 0), p.postponedFrom);
+    if (!text) return null;
+    const rest = paymentGroupOf(c, p.postponedFrom, 0);
+    return {
+      text,
+      notMoved: [
+        ...rest.mains.map((m) => `สัญญาหลัก งวดที่ ${m.installment}`),
+        ...rest.extras.map((e) => `วงเงินเพิ่ม งวดที่ ${e.payment.installment}`),
+      ],
+    };
+  };
   const activeCustomers = useMemo(
     () => enriched.filter((c) => !c.isClosed && !c.isVoided && !c.isHiddenDraft),
     [enriched]
@@ -2913,8 +2927,13 @@ export default function App({ initialView = "main", onLogout }) {
           customer={postponeModal.customer}
           payment={postponeModal.payment}
           topup={postponeModal.topup || null}
+          saved={Boolean(postponeModal.saved)}
+          approval={postponeApprovalOf(postponeModal)}
+          onCopy={copy}
           onSave={({ newDate, note }) => {
             const { customer: c, payment: p, topup } = postponeModal;
+            // หน้าต่างอยู่ต่อเพื่อแสดงข้อความแจ้งอนุมัติให้คัดลอก
+            const showSaved = () => setPostponeModal({ ...postponeModal, saved: true, payment: { ...p, dateStr: newDate, postponedFrom: p.postponedFrom || p.dateStr, postponeNote: note } });
             if (topup) {
               // งวดของวงเงินเพิ่ม: ฐานข้อมูลบันทึกแล้วใน modal — อัปเดตตาราง JSON ของ top-up นั้นใน state ให้ตรงกัน
               setCustomerTopups(prev => ({
@@ -2923,7 +2942,7 @@ export default function App({ initialView = "main", onLogout }) {
                   t.id !== topup.id ? t : { ...t, payments: postponeTopupInstallment(t.payments, p.installment, newDate, note) }
                 ),
               }));
-              setPostponeModal(null);
+              showSaved();
               return;
             }
             setCustomers(prev => prev.map(cust =>
@@ -2939,7 +2958,7 @@ export default function App({ initialView = "main", onLogout }) {
                 ),
               }
             ));
-            setPostponeModal(null);
+            showSaved();
           }}
           onClose={() => setPostponeModal(null)}
         />

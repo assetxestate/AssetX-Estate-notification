@@ -55,7 +55,7 @@ export function planPaymentReminders({
     if (settled(balance)) { skipped++; continue }
     if (!canNotify(c)) { skipped++; continue }
     const diff = diffDays(p.date_str, today)
-    if (offsets.includes(diff)) groupFor(c, p.date_str, diff).mains.push({ installment: p.installment, balance })
+    if (offsets.includes(diff)) groupFor(c, p.date_str, diff).mains.push({ installment: p.installment, balance, postponedFrom: p.postponed_from || null })
   }
 
   for (const topup of topups) {
@@ -66,7 +66,7 @@ export function planPaymentReminders({
       const balance = balanceOf.topup(c, topup, payment.installment)
       if (settled(balance)) { skipped++; continue }
       const diff = diffDays(payment.dateStr, today)
-      if (offsets.includes(diff)) groupFor(c, payment.dateStr, diff).extras.push({ topup, installment: payment.installment, balance })
+      if (offsets.includes(diff)) groupFor(c, payment.dateStr, diff).extras.push({ topup, installment: payment.installment, balance, postponedFrom: payment.postponedFrom || null })
     }
   }
 
