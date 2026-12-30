@@ -222,6 +222,7 @@ export const STATUS_LABEL = Object.freeze({
 
 export const INCOME_TYPE_LABEL = Object.freeze({
   commission: 'รับค่าคอมมิชชั่น (มี Advance 2%)',
+  commission_no_advance: 'รับค่าคอมมิชชั่น (ไม่มี Advance)', // ค่าบริการตามใบเสร็จเป็นค่านายหน้าทั้งก้อน ไม่แยก 2% (เจ้าของขอ 30 ธ.ค. 2569)
   interest: 'รับดอกเบี้ยแทน (ไม่มี Advance)',
   company: 'เงินทุนของบริษัท',
 })

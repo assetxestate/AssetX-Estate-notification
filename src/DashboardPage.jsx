@@ -194,6 +194,8 @@ export default function DashboardPage({ customers = [], paymentRecords = {}, pay
   // คิดจากวงเงินรวมวงเงินเพิ่ม (advanceCommission) ให้ตรงกับหน้า /finance — 14 ธ.ค. 2569 เคยคิดจากวงเงินหลักอย่างเดียวจึงขาด 2% ของวงเงินเพิ่ม
   const commissionCases = active.filter(c => (c.incomeType || 'commission') === 'commission')
   const interestCases = active.filter(c => c.incomeType === 'interest' || c.incomeType === 'company')
+  // รับค่าคอมมิชชั่นแต่นายทุน/กรรมการไม่ได้จ่าย Advance 2% (เจ้าของขอ 30 ธ.ค. 2569) — ไม่นับเข้ายอด Advance
+  const noAdvanceCases = active.filter(c => c.incomeType === 'commission_no_advance')
   const totalAdvance = commissionCases.reduce((s, c) => s + advanceCommission(c), 0)
   const closedCommissionCases = customers.filter(c => c.isClosed && !c.isVoided && (c.incomeType || 'commission') === 'commission')
   const closedAdvance = closedCommissionCases.reduce((s, c) => s + advanceCommission(c), 0)
@@ -570,7 +572,7 @@ export default function DashboardPage({ customers = [], paymentRecords = {}, pay
           <div>
             <div style={{ fontSize: 13, fontWeight: 700, color: BRAND.textPri, marginBottom: 4 }}>🏦 Advance 2% รายเคส</div>
             <div style={{ fontSize: 11, color: BRAND.textSec }}>
-              รวม ฿{fmtFull(Math.round(stackedAdvance))} · มี Advance {commissionCases.length + closedCommissionCases.length} ฉบับ (active {commissionCases.length} · ปิดแล้ว {closedCommissionCases.length}) · ไม่มี Advance {interestCases.length} ฉบับ
+              รวม ฿{fmtFull(Math.round(stackedAdvance))} · มี Advance {commissionCases.length + closedCommissionCases.length} ฉบับ (active {commissionCases.length} · ปิดแล้ว {closedCommissionCases.length}) · ไม่มี Advance {interestCases.length + noAdvanceCases.length} ฉบับ
             </div>
           </div>
           <SectionToggle open={expandedSections.advance} onClick={() => toggleSection('advance')} />
@@ -579,7 +581,7 @@ export default function DashboardPage({ customers = [], paymentRecords = {}, pay
         {expandedSections.advance && (
         <>
         {(commissionCases.length > 0 || closedCommissionCases.length > 0) && (
-          <div style={{ marginBottom: interestCases.length > 0 ? 16 : 0 }}>
+          <div style={{ marginBottom: interestCases.length + noAdvanceCases.length > 0 ? 16 : 0 }}>
             <div style={{ fontSize: 11, fontWeight: 700, color: BRAND.purple, marginBottom: 8 }}>รับค่าคอมมิชชั่น (มี Advance 2%)</div>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
               {commissionCases.map(c => (
@@ -625,6 +627,25 @@ export default function DashboardPage({ customers = [], paymentRecords = {}, pay
           </div>
         )}
 
+        {noAdvanceCases.length > 0 && (
+          <div style={{ marginBottom: interestCases.length > 0 ? 16 : 0 }}>
+            <div style={{ fontSize: 11, fontWeight: 700, color: BRAND.teal, marginBottom: 8 }}>รับค่าคอมมิชชั่น (ไม่มี Advance)</div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+              {noAdvanceCases.map(c => (
+                <div key={c.id} style={{ display: 'grid', gridTemplateColumns: '1fr auto', gap: 12, alignItems: 'center', padding: '8px 12px', borderRadius: 8, background: BRAND.bg, border: `1px solid ${BRAND.border}` }}>
+                  <div>
+                    <div style={{ fontSize: 12, fontWeight: 600, color: BRAND.textPri }}>{c.name}</div>
+                    <div style={{ fontSize: 11, color: BRAND.textSec }}>{c.type} · วงเงิน ฿{fmtFull(principalWithTopups(c))}</div>
+                  </div>
+                  <div style={{ padding: '3px 8px', borderRadius: 6, background: withAlpha(BRAND.teal, '22'), border: `1px solid ${withAlpha(BRAND.teal, '55')}` }}>
+                    <div style={{ fontSize: 10, color: BRAND.teal, whiteSpace: 'nowrap' }}>ไม่มี Advance</div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
         {interestCases.length > 0 && (
           <div>
             <div style={{ fontSize: 11, fontWeight: 700, color: BRAND.gold, marginBottom: 8 }}>รับดอกเบี้ย (ไม่มี Advance) · รวมสัญญาเงินทุนของบริษัท</div>
@@ -648,7 +669,7 @@ export default function DashboardPage({ customers = [], paymentRecords = {}, pay
           </div>
         )}
 
-        {commissionCases.length === 0 && interestCases.length === 0 && closedCommissionCases.length === 0 && (
+        {commissionCases.length === 0 && interestCases.length === 0 && noAdvanceCases.length === 0 && closedCommissionCases.length === 0 && (
           <div style={{ fontSize: 12, color: BRAND.textMut, textAlign: 'center', padding: '12px 0' }}>ไม่มีข้อมูล Advance 2%</div>
         )}
         </>

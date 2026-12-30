@@ -3,7 +3,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { expenseDocTags, hasExpenseItems } from './financeSummary.js'
 import {
-  ADVANCE_RATE, DEFAULT_PREFS, EXPENSE_BASES, buildContracts, buildFinanceSummary, describeFormula, inPeriod, matchReceipts,
+  ADVANCE_RATE, DEFAULT_PREFS, EXPENSE_BASES, INCOME_TYPE_LABEL, buildContracts, buildFinanceSummary, describeFormula, inPeriod, matchReceipts,
   monthEnd, monthRange, normalizeName, excludedReasonLine, formatAmount, pnlExpensesForPeriod, resolvePeriod, thaiDate, thaiMonth, validateSnapshot,
 } from './financeSummary.js'
 
@@ -459,4 +459,24 @@ test('excludedReasonLine สรุปเหตุที่ไม่นับเ�
   assert.equal(formatAmount(0.1 + 0.2), '0.30')
   assert.equal(formatAmount(1000.004), '1,000')
   assert.equal(formatAmount(null), '0')
+})
+
+test('รับค่าคอมมิชชั่น (ไม่มี Advance): ใบเสร็จเป็นค่านายหน้าทั้งก้อน ไม่แยก 2% และดอกเบี้ยหักล่วงหน้าไม่ใช่รายได้บริษัท', () => {
+  const make = (incomeType) => buildFinanceSummary({
+    customers: [{ id: 'N', name: 'สมศรี ตัวอย่าง', fullLabel: 'จำนอง N', type: 'จำนอง', principal: 1000000, amount: 12500, freq: 'รายเดือน', incomeType, payments: [{ dateStr: '2026-07-01' }], disbursement: {} }],
+    statuses: {},
+    paymentRecords: { N: { 1: { amountPaid: 12500, paidAt: '2026-06-01', slipId: 'ADVANCE_DEDUCTION' } } },
+    paymentAdditions: [],
+    topups: [],
+    snapshot: { ...snapshot, receipts: [{ serial: 'REN', date: '2026-06-01', contact: 'สมศรี ตัวอย่าง', total: 30000 }] },
+  }).rows.find((r) => r.id === 'N')
+  const row = make('commission_no_advance')
+  assert.equal(row.fee, 30000)
+  assert.equal(row.advanceEstimate, 0)
+  assert.equal(row.serviceEstimate, 30000)
+  assert.equal(row.included, true)
+  assert.equal(row.counted, 30000)
+  assert.equal(row.upfront, 12500)
+  assert.equal(make('commission').advanceEstimate, 20000, 'ประเภทเดิมยังแยก Advance 2%')
+  assert.equal(INCOME_TYPE_LABEL.commission_no_advance, 'รับค่าคอมมิชชั่น (ไม่มี Advance)')
 })

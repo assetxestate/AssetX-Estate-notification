@@ -18,7 +18,7 @@ CREATE TABLE IF NOT EXISTS customers (
   deeds           JSONB DEFAULT '[]',
   disbursement    JSONB DEFAULT '{}',
   is_cancelled    BOOLEAN DEFAULT FALSE,
-  income_type     TEXT DEFAULT 'commission',  -- 'commission' = มีค่าคอม+Advance 2%, 'interest' = รับดอกเบี้ยแทน, 'company' = บริษัทปล่อยเงินเอง ดอกเบี้ยเข้าบัญชีบริษัท
+  income_type     TEXT DEFAULT 'commission',  -- 'commission' = มีค่าคอม+Advance 2%, 'commission_no_advance' = มีค่าคอม ไม่มี Advance, 'interest' = รับดอกเบี้ยแทน, 'company' = บริษัทปล่อยเงินเอง ดอกเบี้ยเข้าบัญชีบริษัท
   created_at      TIMESTAMPTZ DEFAULT NOW(),
   updated_at      TIMESTAMPTZ DEFAULT NOW()
 );

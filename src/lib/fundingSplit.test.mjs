@@ -16,6 +16,7 @@ test('เฉพาะประเภท company เป็นสัญญาข�
   assert.equal(fundingOf({ incomeType: 'company' }), FUNDING_COMPANY)
   assert.equal(fundingOf({ incomeType: 'interest' }), FUNDING_INVESTOR)
   assert.equal(fundingOf({ incomeType: 'commission' }), FUNDING_INVESTOR)
+  assert.equal(fundingOf({ incomeType: 'commission_no_advance' }), FUNDING_INVESTOR)
   assert.equal(fundingOf({}), FUNDING_INVESTOR)
 })
 

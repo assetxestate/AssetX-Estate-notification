@@ -1997,7 +1997,7 @@ export default function App({ initialView = "main", onLogout }) {
                                       {/* Preview โฉนดแปลงแรก เมื่อยังไม่ขยาย */}
                                       {!expandedDeeds[c.id] && (
                                         <span style={{ fontSize: 11, color: BRAND.textSec }}>
-                                          น.ส.4 เลขที่ {c.deeds[0].no} · ต.{c.deeds[0].tambon} จ.{c.deeds[0].province}
+                                          น.ส.4 เลขที่ {c.deeds[0].no} · ต.{c.deeds[0].tambon} {c.deeds[0].amphoe ? `อ.${c.deeds[0].amphoe} ` : ""}จ.{c.deeds[0].province}
                                           {c.deeds.length > 1 ? ` +${c.deeds.length - 1}` : ""}
                                         </span>
                                       )}
